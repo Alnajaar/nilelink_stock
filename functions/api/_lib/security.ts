@@ -20,10 +20,16 @@ export interface AuthEnv {
   BOOTSTRAP_ADMIN_EMAIL?: string;
   BOOTSTRAP_ADMIN_TOKEN?: string;
   BOOTSTRAP_ADMIN_TOTP_SECRET?: string;
+  SUPER_ADMIN_PIN?: string;
   TURNSTILE_SECRET_KEY?: string;
   TURNSTILE_SITE_KEY?: string;
   SESSION_TTL_HOURS?: string;
   EMPLOYEE_PIN_PEPPER?: string;
+  EMAIL_API_TOKEN?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  RESEND_API_KEY?: string;
+  MAIL_FROM?: string;
+  APP_BASE_URL?: string;
 }
 
 export interface AuthenticatedUser {
@@ -33,6 +39,7 @@ export interface AuthenticatedUser {
   role: 'platform_admin' | 'owner' | 'admin' | 'manager' | 'teamlead' | 'staff';
   tenantId: string | null;
   employeeId?: string | null;
+  emailVerified?: boolean;
 }
 
 export class HttpError extends Error {
@@ -42,7 +49,7 @@ export class HttpError extends Error {
 }
 
 const encoder = new TextEncoder();
-const PBKDF2_ITERATIONS = 310_000;
+const PBKDF2_ITERATIONS = 100_000;
 const MAX_BODY_BYTES = 32_768;
 
 export function json(data: unknown, status = 200, extraHeaders?: HeadersInit): Response {
@@ -173,19 +180,26 @@ export async function getSession(request: Request, env: AuthEnv): Promise<Authen
   if (!token) return null;
   const db = requireDatabase(env);
   const row = await db.prepare(
-    `SELECT u.id, u.email, u.name, u.role, u.tenant_id AS tenantId, u.employee_id AS employeeId
+    `SELECT u.id, u.email, u.name, u.role, u.tenant_id AS tenantId, u.employee_id AS employeeId,
+            u.email_verified AS emailVerified
      FROM sessions s JOIN users u ON u.id = s.user_id
-     WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`
-  ).bind(await sha256(token), new Date().toISOString()).first<AuthenticatedUser>();
-  if (row && row.role !== 'platform_admin') {
-    const today = new Date().toISOString().slice(0, 10);
-    const tenant = await db.prepare(
-      `SELECT id FROM tenants WHERE id = ? AND status IN ('ACTIVE', 'TRIAL')
-       AND (paid_until IS NULL OR paid_until >= ?)`
-    ).bind(row.tenantId, today).first<{ id: string }>();
-    if (!tenant) return null;
+     LEFT JOIN tenants t ON t.id = u.tenant_id
+     WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1
+       AND (u.tenant_id IS NULL OR t.status != 'SUSPENDED')`
+  ).bind(await sha256(token), new Date().toISOString()).first<AuthenticatedUser & { emailVerified?: number }>();
+  if (!row) return null;
+  // Billing-expired tenants keep a valid session so they can access read-only data and
+  // exports; mutating endpoints enforce writability via entitlements. Suspended tenants
+  // are administratively banned and are rejected above.
+  return { ...row, emailVerified: Number(row.emailVerified) === 1 };
+}
+
+export function verifySuperAdminPin(env: AuthEnv, candidate: unknown): boolean {
+  if (!env.SUPER_ADMIN_PIN || env.SUPER_ADMIN_PIN.length < 4) {
+    throw new HttpError(503, 'Super Admin access is not configured.');
   }
-  return row || null;
+  if (typeof candidate !== 'string' || !/^\d{6,8}$/.test(candidate)) return false;
+  return constantTimeEqual(candidate, env.SUPER_ADMIN_PIN);
 }
 
 export async function requireSession(request: Request, env: AuthEnv): Promise<AuthenticatedUser> {

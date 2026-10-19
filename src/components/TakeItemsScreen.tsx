@@ -31,13 +31,15 @@ interface TakeItemsScreenProps {
   onConfirmTake: (cart: { name: string; qty: number }[], destination?: string) => void;
   staffName: string;
   cafeName?: string;
+  onUnknownBarcode?: (code: string) => void;
 }
 
 export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
   items,
   onConfirmTake,
   staffName,
-  cafeName = 'Cafe'
+  cafeName = 'Cafe',
+  onUnknownBarcode
 }) => {
   const [destination, setDestination] = useState<DispenseDestination>('Bar / Espresso Station');
   const [searchQuery, setSearchQuery] = useState('');
@@ -52,6 +54,15 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
   const categories = useMemo(() => {
     const cats = Array.from(new Set(items.map(i => i.category || 'General')));
     return ['All', ...cats.filter(Boolean)];
+  }, [items]);
+
+  // Current storage quantity per item name — used to stop taking more than exists
+  const stockByName = useMemo(() => {
+    const map: { [name: string]: number } = {};
+    items.forEach(i => {
+      map[i.name] = Math.max(0, i.currentStock);
+    });
+    return map;
   }, [items]);
 
   // Filter items
@@ -70,9 +81,11 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
   }, [items, searchQuery, selectedCategory]);
 
   const handleUpdateQty = (name: string, delta: number) => {
+    const available = stockByName[name] ?? 0;
+    if (available <= 0 && delta > 0) return;
     setCart(prev => {
       const current = prev[name] || 0;
-      const next = Math.max(0, current + delta);
+      const next = Math.max(0, Math.min(available, current + delta));
       if (next === 0) {
         const copy = { ...prev };
         delete copy[name];
@@ -252,13 +265,18 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
         ) : (
           filteredItems.map(item => {
             const inCart = cart[item.name] || 0;
+            const available = stockByName[item.name] ?? 0;
             const isLow = item.currentStock <= item.minLevel;
+            const outOfStock = available <= 0;
+            const atMax = inCart >= available;
 
             return (
               <div
                 key={item.id}
                 className={`bg-white rounded-2xl border p-3.5 sm:p-4 flex items-center justify-between gap-3 transition-all ${
-                  inCart > 0
+                  outOfStock
+                    ? 'border-red-200 bg-red-50/40 opacity-80'
+                    : inCart > 0
                     ? 'border-amber-400/90 bg-amber-50/25 shadow-xs ring-1 ring-amber-400/30'
                     : 'border-slate-200 hover:border-slate-300 shadow-xs'
                 }`}
@@ -269,6 +287,11 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
                     <h3 className="text-sm font-semibold text-slate-900 truncate">
                       {item.name}
                     </h3>
+                    {outOfStock && (
+                      <span className="shrink-0 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-red-100 text-red-700">
+                        Out of stock
+                      </span>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
                     <span>{item.category || 'General'}</span>
@@ -315,7 +338,12 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
 
                   <button
                     onClick={() => handleUpdateQty(item.name, 1)}
-                    className="w-11 h-11 rounded-xl bg-slate-900 hover:bg-slate-800 text-white flex items-center justify-center active:scale-95 transition-all shadow-xs"
+                    disabled={outOfStock || atMax}
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center transition-all shadow-xs ${
+                      outOfStock || atMax
+                        ? 'bg-slate-100 text-slate-300 cursor-not-allowed'
+                        : 'bg-slate-900 hover:bg-slate-800 text-white active:scale-95'
+                    }`}
                     aria-label={`Increase ${item.name}`}
                   >
                     <Plus className="w-4 h-4" />
@@ -323,7 +351,12 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
 
                   <button
                     onClick={() => handleUpdateQty(item.name, 5)}
-                    className="h-11 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-mono font-bold hidden sm:flex items-center justify-center transition-colors active:scale-95"
+                    disabled={outOfStock || atMax}
+                    className={`h-11 px-2.5 rounded-xl text-xs font-mono font-bold hidden sm:flex items-center justify-center transition-colors ${
+                      outOfStock || atMax
+                        ? 'bg-slate-50 text-slate-300 cursor-not-allowed'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700 active:scale-95'
+                    }`}
                     title="Quick add +5 units"
                   >
                     +5
@@ -376,6 +409,10 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
         isOpen={isScannerOpen}
         onClose={() => setIsScannerOpen(false)}
         onScanItem={handleItemScanned}
+        onUnknownCode={(code) => {
+          setIsScannerOpen(false);
+          onUnknownBarcode?.(code);
+        }}
         items={items}
         title={`Scan to Take to ${destination}`}
         subtitle="Aim camera at shelf labels, bags, or barcodes"

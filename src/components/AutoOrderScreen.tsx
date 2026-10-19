@@ -16,34 +16,56 @@ import {
   ExternalLink,
   Phone,
   Sparkles,
-  Brain
+  Brain,
+  Mail,
+  FileSpreadsheet,
+  PackageCheck,
+  Clock,
+  Ban,
+  Truck
 } from 'lucide-react';
-import { StockItem, Supplier, StockOutLog, WasteLog } from '../types/stock';
+import { StockItem, Supplier, StockOutLog, WasteLog, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus } from '../types/stock';
 import { ExcelService } from '../services/excelService';
 import { MLStockPredictionService } from '../services/mlStockPredictionService';
+import { StorageService } from '../services/storageService';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import * as XLSX from '@e965/xlsx';
 
 interface AutoOrderScreenProps {
   items: StockItem[];
   suppliers: Supplier[];
   cafeName: string;
+  cafeId: string;
+  currency?: string;
+  logoUrl?: string;
+  staffName?: string;
   stockOutLogs?: StockOutLog[];
   wasteLogs?: WasteLog[];
   prefillItemNames?: string[];
   onShowToast: (msg: string, type?: 'ok' | 'err') => void;
+  onReceiveOrder?: (lines: PurchaseOrderLine[], supplierName: string, poNumber: string) => void;
 }
 
 export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
   items,
   suppliers,
   cafeName,
+  cafeId,
+  currency = '$',
+  logoUrl,
+  staffName,
   stockOutLogs = [],
   wasteLogs = [],
   prefillItemNames,
-  onShowToast
+  onShowToast,
+  onReceiveOrder
 }) => {
   const [copiedSupplierId, setCopiedSupplierId] = useState<string | null>(null);
   const [activePoSupplierId, setActivePoSupplierId] = useState<string | null>(null);
   const [includeMLPreMinimum, setIncludeMLPreMinimum] = useState(true);
+  const [taxRate, setTaxRate] = useState(0);
+  const [orders, setOrders] = useState<PurchaseOrder[]>(() => StorageService.getPurchaseOrders(cafeId));
   const [whatsAppModalData, setWhatsAppModalData] = useState<{
     title: string;
     phone: string;
@@ -97,6 +119,196 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
     );
   };
 
+  const orderQtyFor = (it: StockItem): number => {
+    const pred = predictionsMap.get(it.id);
+    return Math.max(pred?.suggestedRestockQty || 0, Math.max(0, it.maxLevel - it.currentStock));
+  };
+
+  const buildLines = (supItems: StockItem[]): PurchaseOrderLine[] =>
+    supItems.map(it => ({
+      itemId: it.id,
+      name: it.name,
+      unit: it.unit,
+      qty: orderQtyFor(it),
+      unitCost: it.unitCost || 0
+    }));
+
+  const totalsFor = (lines: PurchaseOrderLine[], rate: number) => {
+    const subtotal = lines.reduce((sum, l) => sum + l.unitCost * l.qty, 0);
+    const taxAmount = subtotal * (rate / 100);
+    return { subtotal, taxAmount, total: subtotal + taxAmount };
+  };
+
+  const poNumberFor = (supplierId: string) =>
+    `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${supplierId.toUpperCase().slice(0, 3)}`;
+
+  const persistOrders = (next: PurchaseOrder[]) => {
+    StorageService.savePurchaseOrders(cafeId, next);
+    setOrders(next);
+  };
+
+  // Create (or reuse today's open) draft order for a supplier
+  const ensureDraftOrder = (supplierId: string): PurchaseOrder => {
+    const supplier = getSupplierInfo(supplierId);
+    const lines = buildLines(groupedBySupplier[supplierId] || []);
+    const today = new Date().toISOString().slice(0, 10);
+    const existing = orders.find(
+      o =>
+        o.supplierId === supplierId &&
+        (o.status === 'Draft' || o.status === 'Sent') &&
+        o.createdAt.slice(0, 10) === today
+    );
+    const { subtotal, taxAmount, total } = totalsFor(lines, taxRate);
+    if (existing) {
+      const updated: PurchaseOrder = {
+        ...existing,
+        lines,
+        subtotal,
+        taxRate,
+        taxAmount,
+        total,
+        updatedAt: new Date().toISOString()
+      };
+      const next = orders.map(o => (o.id === existing.id ? updated : o));
+      persistOrders(next);
+      return updated;
+    }
+    const order: PurchaseOrder = {
+      id: `po-${Date.now()}`,
+      poNumber: poNumberFor(supplierId),
+      supplierId,
+      supplierName: supplier.name,
+      status: 'Draft',
+      lines,
+      subtotal,
+      taxRate,
+      taxAmount,
+      total,
+      currency,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      createdBy: staffName
+    };
+    persistOrders([order, ...orders]);
+    return order;
+  };
+
+  const markOrderStatus = (orderId: string, status: PurchaseOrderStatus) => {
+    const now = new Date().toISOString();
+    const next = orders.map(o =>
+      o.id === orderId
+        ? { ...o, status, updatedAt: now, sentAt: status === 'Sent' ? o.sentAt || now : o.sentAt }
+        : o
+    );
+    persistOrders(next);
+  };
+
+  // Called whenever an order is dispatched by any channel (single supplier)
+  const registerOrderSent = (supplierId: string) => {
+    const now = new Date().toISOString();
+    const today = now.slice(0, 10);
+    const lines = buildLines(groupedBySupplier[supplierId] || []);
+    const { subtotal, taxAmount, total } = totalsFor(lines, taxRate);
+    const idx = orders.findIndex(
+      o => o.supplierId === supplierId && (o.status === 'Draft' || o.status === 'Sent') && o.createdAt.slice(0, 10) === today
+    );
+    let next: PurchaseOrder[];
+    if (idx >= 0) {
+      next = orders.map((o, i) =>
+        i === idx
+          ? { ...o, lines, subtotal, taxRate, taxAmount, total, status: 'Sent', sentAt: o.sentAt || now, updatedAt: now }
+          : o
+      );
+    } else {
+      const order: PurchaseOrder = {
+        id: `po-${Date.now()}`,
+        poNumber: poNumberFor(supplierId),
+        supplierId,
+        supplierName: getSupplierInfo(supplierId).name,
+        status: 'Sent',
+        lines,
+        subtotal,
+        taxRate,
+        taxAmount,
+        total,
+        currency,
+        createdAt: now,
+        sentAt: now,
+        updatedAt: now,
+        createdBy: staffName
+      };
+      next = [order, ...orders];
+    }
+    persistOrders(next);
+    return next;
+  };
+
+  const registerOrdersSent = (supplierIds: string[]) => {
+    const now = new Date().toISOString();
+    const today = now.slice(0, 10);
+    let next = [...orders];
+    supplierIds.forEach(sid => {
+      const lines = buildLines(groupedBySupplier[sid] || []);
+      const { subtotal, taxAmount, total } = totalsFor(lines, taxRate);
+      const idx = next.findIndex(
+        o => o.supplierId === sid && (o.status === 'Draft' || o.status === 'Sent') && o.createdAt.slice(0, 10) === today
+      );
+      if (idx >= 0) {
+        next[idx] = { ...next[idx], lines, subtotal, taxRate, taxAmount, total, status: 'Sent', sentAt: next[idx].sentAt || now, updatedAt: now };
+      } else {
+        next = [
+          {
+            id: `po-${Date.now()}-${sid}`,
+            poNumber: poNumberFor(sid),
+            supplierId: sid,
+            supplierName: getSupplierInfo(sid).name,
+            status: 'Sent',
+            lines,
+            subtotal,
+            taxRate,
+            taxAmount,
+            total,
+            currency,
+            createdAt: now,
+            sentAt: now,
+            updatedAt: now,
+            createdBy: staffName
+          },
+          ...next
+        ];
+      }
+    });
+    persistOrders(next);
+  };
+
+  const receiveOrder = (order: PurchaseOrder) => {
+    if (onReceiveOrder) {
+      onReceiveOrder(order.lines, order.supplierName, order.poNumber);
+    } else {
+      onShowToast('Order received — destination handler unavailable.', 'err');
+    }
+    markOrderStatus(order.id, 'Received');
+  };
+
+  const handleEmailPo = (supplier: Supplier, supItems: StockItem[]) => {
+    const lines = buildLines(supItems);
+    const poNum = poNumberFor(supplier.id);
+    const subject = `Purchase Order ${poNum} — ${cafeName}`;
+    const bodyLines = lines.map(l => `- ${l.name}: ${l.qty} ${l.unit}`).join('\n');
+    const body =
+      `Hello ${supplier.contactPerson || supplier.name},\n\n` +
+      `Please supply the following items for ${cafeName} (PO ${poNum}):\n\n${bodyLines}\n\n` +
+      `Please confirm availability and delivery ETA. Thank you!\n— ${cafeName}`;
+    const url = `mailto:${supplier.email || ''}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    window.location.href = url;
+    registerOrderSent(supplier.id);
+    onShowToast(`Email draft opened for ${supplier.name}!`, 'ok');
+  };
+
+  const handleBackdrop = (e: React.MouseEvent<HTMLDivElement>, close: () => void) => {
+    if (e.target === e.currentTarget) close();
+  };
+
   // 1. WhatsApp Message for ALL items in order list
   const handleSendAllViaWhatsApp = () => {
     let msg = `*PURCHASE ORDER: ${cafeName.toUpperCase()}*\n`;
@@ -115,6 +327,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
 
     msg += `Please reply with confirmation & delivery ETA.\nThank you! — ${cafeName}`;
 
+    registerOrdersSent(Object.keys(groupedBySupplier));
     setWhatsAppModalData({
       title: 'Master Restock Order (All Vendors)',
       phone: '',
@@ -154,6 +367,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
 
   const handleOpenWhatsAppGroup = (supplier: Supplier, supItems: StockItem[]) => {
     const msg = generateSupplierWhatsApp(supplier, supItems);
+    registerOrderSent(supplier.id);
     setWhatsAppModalData({
       title: `Vendor Order: ${supplier.name}`,
       phone: supplier.phone || '',
@@ -182,28 +396,115 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
     const sup = getSupplierInfo(supplierId);
     const supItems = groupedBySupplier[supplierId] || [];
 
-    const headers = ['PO Number', 'Date', 'Supplier', 'Item Name', 'Unit', 'Order Qty', 'Unit Cost', 'Line Total'];
+    const headers = ['PO Number', 'Date', 'Supplier', 'Item Name', 'Unit', 'Order Qty'];
     const poNum = `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${supplierId.toUpperCase().slice(0, 3)}`;
     const dateStr = new Date().toLocaleDateString();
 
     const rows = supItems.map(it => {
       const qty = Math.max(0, it.maxLevel - it.currentStock);
-      const cost = (it.unitCost || 0) * qty;
       return [
         poNum,
         dateStr,
         `"${sup.name}"`,
         `"${it.name}"`,
         `"${it.unit}"`,
-        qty,
-        (it.unitCost || 0).toFixed(2),
-        cost.toFixed(2)
+        qty
       ].join(',');
     });
 
     const csv = [headers.join(','), ...rows].join('\n');
     ExcelService.downloadCsv(csv, `${poNum}_${sup.name.replace(/[^a-zA-Z0-9]/g, '_')}.csv`);
     onShowToast(`Purchase Order CSV downloaded for ${sup.name}!`, 'ok');
+  };
+
+  // Download a formal PO as Excel (.xlsx) with a proper order-style table
+  const handleDownloadPoExcel = (supplierId: string) => {
+    const sup = getSupplierInfo(supplierId);
+    const supItems = groupedBySupplier[supplierId] || [];
+    const lines = buildLines(supItems);
+    const poNum = poNumberFor(supplierId);
+
+    const aoa: (string | number)[][] = [
+      [cafeName],
+      ['PURCHASE ORDER'],
+      [`PO Number: ${poNum}`, '', '', `Date: ${new Date().toLocaleDateString()}`],
+      [],
+      ['VENDOR', sup.name],
+      ['Representative', sup.contactPerson || ''],
+      ['Phone / WhatsApp', sup.phone || ''],
+      ['Payment Terms', sup.paymentTerms || ''],
+      [],
+      ['#', 'Description', 'Unit', 'Order Qty'],
+      ...lines.map((l, i) => [i + 1, l.name, l.unit, l.qty])
+    ];
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [{ wch: 5 }, { wch: 32 }, { wch: 10 }, { wch: 12 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Purchase Order');
+    XLSX.writeFile(wb, `${poNum}_${sup.name.replace(/[^a-zA-Z0-9]/g, '_')}.xlsx`);
+    registerOrderSent(supplierId);
+    onShowToast(`Purchase Order Excel downloaded for ${sup.name}!`, 'ok');
+  };
+
+  // Download a formal PO as PDF
+  const handleDownloadPoPdf = (supplierId: string) => {
+    const sup = getSupplierInfo(supplierId);
+    const supItems = groupedBySupplier[supplierId] || [];
+    const lines = buildLines(supItems);
+    const poNum = poNumberFor(supplierId);
+
+    const doc = new jsPDF('p', 'mm', 'a4');
+    const pageW = doc.internal.pageSize.getWidth();
+    let y = 18;
+
+    doc.setFontSize(18);
+    doc.setFont('helvetica', 'bold');
+    doc.text(cafeName, 14, y);
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(120);
+    doc.text('PURCHASE ORDER', 14, y + 6);
+
+    doc.setFontSize(11);
+    doc.setTextColor(30);
+    doc.text(poNum, pageW - 14, y, { align: 'right' });
+    doc.setFontSize(9);
+    doc.setTextColor(120);
+    doc.text(`Date: ${new Date().toLocaleDateString()}`, pageW - 14, y + 6, { align: 'right' });
+
+    y += 16;
+    doc.setTextColor(30);
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'bold');
+    doc.text('VENDOR', 14, y);
+    doc.setFont('helvetica', 'normal');
+    y += 5;
+    doc.text(sup.name, 14, y);
+    y += 5;
+    doc.text(`Rep: ${sup.contactPerson || 'N/A'}`, 14, y);
+    y += 5;
+    doc.text(`Phone/WA: ${sup.phone || 'N/A'}  |  Terms: ${sup.paymentTerms || 'COD'}`, 14, y);
+    y += 8;
+
+    autoTable(doc, {
+      startY: y,
+      head: [['#', 'Description', 'Unit', 'Qty']],
+      body: lines.map((l, i) => [
+        String(i + 1),
+        l.name,
+        l.unit,
+        String(l.qty)
+      ]),
+      theme: 'striped',
+      headStyles: { fillColor: [15, 23, 42] },
+      styles: { fontSize: 9 },
+      columnStyles: { 0: { cellWidth: 10 }, 3: { halign: 'right' } }
+    });
+
+    doc.save(`${poNum}_${sup.name.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`);
+    registerOrderSent(supplierId);
+    onShowToast(`Purchase Order PDF downloaded for ${sup.name}!`, 'ok');
   };
 
   return (
@@ -310,11 +611,6 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
             const supplier = getSupplierInfo(supplierId);
             const isCopied = copiedSupplierId === supplier.id;
 
-            const totalEstimatedOrderCost = supItems.reduce((sum, it) => {
-              const qty = Math.max(0, it.maxLevel - it.currentStock);
-              return sum + (it.unitCost || 0) * qty;
-            }, 0);
-
             return (
               <div
                 key={supplierId}
@@ -340,16 +636,16 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                           · Delivery: <strong className="text-slate-700">{supplier.deliveryDays}</strong>
                         </span>
                       )}
-                      <span>
-                        · Est. Cost: <strong className="text-slate-800 font-mono">${totalEstimatedOrderCost.toFixed(2)}</strong>
-                      </span>
                     </div>
                   </div>
 
                   {/* Actions for this Supplier */}
                   <div className="flex flex-wrap items-center gap-2">
                     <button
-                      onClick={() => setActivePoSupplierId(supplierId)}
+                      onClick={() => {
+                        ensureDraftOrder(supplierId);
+                        setActivePoSupplierId(supplierId);
+                      }}
                       className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs"
                       title="View formal Purchase Order sheet"
                     >
@@ -374,6 +670,33 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                       <MessageSquare className="w-3.5 h-3.5" />
                       <span>WhatsApp Order ({supItems.length})</span>
                     </button>
+
+                    <button
+                      onClick={() => handleEmailPo(supplier, supItems)}
+                      className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs"
+                      title="Email this purchase order"
+                    >
+                      <Mail className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Email</span>
+                    </button>
+
+                    <button
+                      onClick={() => handleDownloadPoPdf(supplierId)}
+                      className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs"
+                      title="Download purchase order as PDF"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-slate-500" />
+                      <span>PDF</span>
+                    </button>
+
+                    <button
+                      onClick={() => handleDownloadPoExcel(supplierId)}
+                      className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs"
+                      title="Download purchase order as Excel"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Excel</span>
+                    </button>
                   </div>
                 </div>
 
@@ -387,7 +710,6 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                         <th className="py-2.5 px-3 font-medium text-right">Min Level</th>
                         <th className="py-2.5 px-3 font-medium text-right">Max Level</th>
                         <th className="py-2.5 px-3 font-medium text-right font-sans">Order Qty</th>
-                        <th className="py-2.5 px-3 font-medium text-right">Est. Cost</th>
                         <th className="py-2.5 px-4 font-medium text-right font-sans">1-by-1 Action</th>
                       </tr>
                     </thead>
@@ -396,7 +718,6 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                         const pred = predictionsMap.get(it.id);
                         const isPreMinAlert = it.currentStock > it.minLevel && pred?.isPredictedLowBeforeMin;
                         const orderQty = Math.max(pred?.suggestedRestockQty || 0, Math.max(0, it.maxLevel - it.currentStock));
-                        const lineCost = (it.unitCost || 0) * orderQty;
                         return (
                           <tr key={it.id} className={`hover:bg-slate-50 ${isPreMinAlert ? 'bg-amber-50/50' : ''}`}>
                             <td className="py-2.5 px-4 font-sans">
@@ -429,9 +750,6 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                                 +{orderQty} {it.unit}
                               </span>
                             </td>
-                            <td className="py-2.5 px-3 text-right text-slate-600 tabular-nums">
-                              ${lineCost.toFixed(2)}
-                            </td>
                             {/* Line-by-line send action */}
                             <td className="py-2.5 px-4 text-right font-sans">
                               <button
@@ -452,6 +770,99 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* ORDERS LIFECYCLE PANEL */}
+      {orders.length > 0 && (
+        <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-xs">
+          <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <PackageCheck className="w-4 h-4 text-amber-600" />
+              <h3 className="text-sm font-bold text-slate-900">Purchase Order History</h3>
+              <span className="text-[11px] font-semibold text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded-md">
+                {orders.length} {orders.length === 1 ? 'order' : 'orders'}
+              </span>
+            </div>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {orders.map(order => {
+              const statusStyles: Record<PurchaseOrderStatus, string> = {
+                Draft: 'bg-slate-100 text-slate-600 border-slate-200',
+                Sent: 'bg-blue-50 text-blue-700 border-blue-200',
+                Confirmed: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+                'Partially received': 'bg-amber-50 text-amber-700 border-amber-200',
+                Received: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                Cancelled: 'bg-red-50 text-red-600 border-red-200'
+              };
+              const isFinal = order.status === 'Received' || order.status === 'Cancelled';
+              return (
+                <div key={order.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-slate-900">{order.poNumber}</span>
+                      <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-md border ${statusStyles[order.status]}`}>
+                        {order.status}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500 mt-1 truncate">
+                      {order.supplierName} · {order.lines.length} {order.lines.length === 1 ? 'line' : 'lines'} ·{' '}
+                      {new Date(order.createdAt).toLocaleDateString()}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {order.status === 'Draft' && (
+                      <button
+                        onClick={() => markOrderStatus(order.id, 'Sent')}
+                        className="h-8 px-3 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-semibold inline-flex items-center gap-1 border border-blue-200"
+                      >
+                        <Send className="w-3 h-3" /> Mark Sent
+                      </button>
+                    )}
+                    {order.status === 'Sent' && (
+                      <button
+                        onClick={() => markOrderStatus(order.id, 'Confirmed')}
+                        className="h-8 px-3 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold inline-flex items-center gap-1 border border-indigo-200"
+                      >
+                        <CheckCircle2 className="w-3 h-3" /> Confirm
+                      </button>
+                    )}
+                    {(order.status === 'Sent' || order.status === 'Confirmed') && (
+                      <button
+                        onClick={() => markOrderStatus(order.id, 'Partially received')}
+                        className="h-8 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-[11px] font-semibold inline-flex items-center gap-1 border border-amber-200"
+                      >
+                        <Clock className="w-3 h-3" /> Partial
+                      </button>
+                    )}
+                    {(order.status === 'Sent' || order.status === 'Confirmed' || order.status === 'Partially received') && (
+                      <button
+                        onClick={() => receiveOrder(order)}
+                        className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                        title="Record these goods into stock via Stock-In"
+                      >
+                        <Truck className="w-3 h-3" /> Receive into Stock
+                      </button>
+                    )}
+                    {!isFinal && (
+                      <button
+                        onClick={() => markOrderStatus(order.id, 'Cancelled')}
+                        className="h-8 px-3 rounded-lg bg-white hover:bg-red-50 text-red-600 text-[11px] font-semibold inline-flex items-center gap-1 border border-red-200"
+                      >
+                        <Ban className="w-3 h-3" /> Cancel
+                      </button>
+                    )}
+                    {isFinal && (
+                      <span className="text-[11px] text-slate-400 inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        {new Date(order.updatedAt).toLocaleDateString()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -539,20 +950,44 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
 
       {/* MODAL: FORMAL PURCHASE ORDER (PO SHEET) VIEW */}
       {activePoSupplierId && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+          onClick={e => handleBackdrop(e, () => setActivePoSupplierId(null))}
+        >
           <div className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 flex flex-col max-h-[92vh] overflow-y-auto">
             {/* Modal Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100 shrink-0">
+            <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100 shrink-0">
               <div className="text-xs font-bold uppercase tracking-wider text-amber-600">
                 Official Purchase Order Sheet
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => handleDownloadPoPdf(activePoSupplierId)}
+                  className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 shadow-xs"
+                >
+                  <FileText className="w-3.5 h-3.5 text-slate-500" />
+                  <span>PDF</span>
+                </button>
+                <button
+                  onClick={() => handleDownloadPoExcel(activePoSupplierId)}
+                  className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 shadow-xs"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Excel</span>
+                </button>
                 <button
                   onClick={() => handleDownloadPoCsv(activePoSupplierId)}
                   className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 shadow-xs"
                 >
                   <Download className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Download CSV</span>
+                  <span>CSV</span>
+                </button>
+                <button
+                  onClick={() => handleEmailPo(getSupplierInfo(activePoSupplierId), groupedBySupplier[activePoSupplierId] || [])}
+                  className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 shadow-xs"
+                >
+                  <Mail className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Email</span>
                 </button>
                 <button
                   onClick={() => window.print()}
@@ -563,6 +998,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                 </button>
                 <button
                   onClick={() => setActivePoSupplierId(null)}
+                  aria-label="Close purchase order sheet"
                   className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
@@ -574,19 +1010,32 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
             {(() => {
               const sup = getSupplierInfo(activePoSupplierId);
               const supItems = groupedBySupplier[activePoSupplierId] || [];
-              const poNumber = `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${activePoSupplierId.toUpperCase().slice(0, 3)}`;
-              const grandTotal = supItems.reduce((acc, it) => {
-                const qty = Math.max(0, it.maxLevel - it.currentStock);
-                return acc + (it.unitCost || 0) * qty;
-              }, 0);
+              const lines = buildLines(supItems);
+              const poNumber = poNumberFor(activePoSupplierId);
 
               return (
-                <div className="py-6 space-y-6 text-xs text-slate-700">
+                <div className="po-print-area py-6 space-y-6 text-xs text-slate-700">
                   <div className="flex items-start justify-between">
-                    <div>
-                      <h2 className="text-xl font-bold text-slate-900">{cafeName}</h2>
-                      <div className="text-slate-500 mt-1">Specialty Hospitality &amp; Coffee</div>
-                      <div className="text-slate-500">Contact: orders@{cafeName.toLowerCase().replace(/[^a-z]/g, '')}.com</div>
+                    <div className="flex items-start gap-3">
+                      {logoUrl ? (
+                        <img
+                          src={logoUrl}
+                          alt={cafeName}
+                          className="w-12 h-12 rounded-xl object-contain border border-slate-200 bg-white"
+                          onError={e => {
+                            (e.currentTarget as HTMLImageElement).style.display = 'none';
+                          }}
+                        />
+                      ) : (
+                        <div className="w-12 h-12 rounded-xl bg-amber-500/15 text-amber-600 flex items-center justify-center font-bold text-lg">
+                          {cafeName.charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <div>
+                        <h2 className="text-xl font-bold text-slate-900">{cafeName}</h2>
+                        <div className="text-slate-500 mt-1">Specialty Hospitality &amp; Coffee</div>
+                        <div className="text-slate-500">Contact: orders@{cafeName.toLowerCase().replace(/[^a-z]/g, '')}.com</div>
+                      </div>
                     </div>
                     <div className="text-right">
                       <div className="text-sm font-bold text-slate-900 font-mono">{poNumber}</div>
@@ -610,49 +1059,42 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                         <th className="py-2.5 px-3 font-semibold">#</th>
                         <th className="py-2.5 px-3 font-semibold">Description</th>
                         <th className="py-2.5 px-3 font-semibold text-right">Order Qty</th>
-                        <th className="py-2.5 px-3 font-semibold text-right">Unit Price</th>
-                        <th className="py-2.5 px-3 font-semibold text-right">Line Total</th>
+                        <th className="py-2.5 px-3 font-semibold">Unit</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono">
-                      {supItems.map((it, idx) => {
-                        const qty = Math.max(0, it.maxLevel - it.currentStock);
-                        const cost = (it.unitCost || 0) * qty;
-                        return (
-                          <tr key={it.id}>
-                            <td className="py-2 px-3 text-slate-400">{idx + 1}</td>
-                            <td className="py-2 px-3 font-sans font-semibold text-slate-900">{it.name}</td>
-                            <td className="py-2 px-3 text-right font-bold text-slate-900">{qty} {it.unit}</td>
-                            <td className="py-2 px-3 text-right">${(it.unitCost || 0).toFixed(2)}</td>
-                            <td className="py-2 px-3 text-right font-bold">${cost.toFixed(2)}</td>
-                          </tr>
-                        );
-                      })}
-                      <tr className="bg-slate-50 font-sans font-bold text-slate-900">
-                        <td colSpan={4} className="py-2.5 px-3 text-right">
-                          Estimated PO Grand Total:
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono text-emerald-700">
-                          ${grandTotal.toFixed(2)}
-                        </td>
-                      </tr>
+                      {lines.map((l, idx) => (
+                        <tr key={`${l.name}-${idx}`}>
+                          <td className="py-2 px-3 text-slate-400">{idx + 1}</td>
+                          <td className="py-2 px-3 font-sans font-semibold text-slate-900">{l.name}</td>
+                          <td className="py-2 px-3 text-right font-bold text-slate-900">{l.qty}</td>
+                          <td className="py-2 px-3 text-slate-500">{l.unit}</td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
 
-                  {/* WhatsApp Quick Dispatch from PO Sheet */}
-                  <div className="flex items-center justify-between p-3.5 bg-emerald-50/70 border border-emerald-200/70 rounded-xl">
+                  {/* Dispatch actions from PO Sheet */}
+                  <div className="no-print flex flex-wrap items-center justify-between gap-2 p-3.5 bg-emerald-50/70 border border-emerald-200/70 rounded-xl">
                     <div className="text-emerald-950 font-medium">
-                      Ready to send this PO directly to vendor via WhatsApp?
+                      Send this PO to the vendor via WhatsApp or Email, or download it.
                     </div>
-                    <button
-                      onClick={() => {
-                        handleOpenWhatsAppGroup(sup, supItems);
-                      }}
-                      className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      <span>WhatsApp This PO</span>
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => handleEmailPo(sup, supItems)}
+                        className="h-8 px-3 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5"
+                      >
+                        <Mail className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Email PO</span>
+                      </button>
+                      <button
+                        onClick={() => handleOpenWhatsAppGroup(sup, supItems)}
+                        className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>WhatsApp This PO</span>
+                      </button>
+                    </div>
                   </div>
 
                   {/* Sign-off section */}

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ShieldAlert,
   AlertTriangle,
@@ -64,6 +64,49 @@ export const SmartInventoryAuditScreen: React.FC<SmartInventoryAuditScreenProps>
   const [selectedItem, setSelectedItem] = useState<ShrinkageAuditItem | null>(null);
   const [reconcileNotes, setReconcileNotes] = useState('');
   const [isReconciling, setIsReconciling] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!selectedItem) return;
+    lastFocusedRef.current = (document.activeElement as HTMLElement) ?? null;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSelectedItem(null);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const root = dialogRef.current;
+      if (!root) return;
+      const focusable = Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], textarea, input, select, [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter(el => el.offsetParent !== null);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    const focusTimer = window.setTimeout(() => {
+      const root = dialogRef.current;
+      root?.querySelector<HTMLElement>(
+        'button:not([disabled]), textarea, input, [tabindex]:not([tabindex="-1"])'
+      )?.focus();
+    }, 50);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      window.clearTimeout(focusTimer);
+      lastFocusedRef.current?.focus?.();
+    };
+  }, [selectedItem]);
 
   // Run audit engine
   const { items: auditItems, summary } = useMemo(() => {
@@ -448,8 +491,9 @@ export const SmartInventoryAuditScreen: React.FC<SmartInventoryAuditScreenProps>
                       <div className="flex items-center gap-1.5">
                         <button
                           onClick={() => setSelectedItem(item)}
-                          className="h-8 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors flex items-center gap-1"
+                          className="h-11 sm:h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors flex items-center gap-1"
                           title="Investigate discrepancy & reconcile"
+                          aria-label={`Investigate discrepancy for ${item.itemName}`}
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>Investigate</span>
@@ -466,9 +510,21 @@ export const SmartInventoryAuditScreen: React.FC<SmartInventoryAuditScreenProps>
 
       {/* Deep Investigation & Reconciliation Modal */}
       {selectedItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-start sm:items-center justify-center overflow-y-auto p-3 sm:p-4"
+          onClick={event => {
+            if (event.target === event.currentTarget) setSelectedItem(null);
+          }}
+        >
+          <div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="audit-investigate-title"
+            aria-describedby="audit-investigate-desc"
+            className="bg-white rounded-3xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl border border-slate-200 my-auto animate-in fade-in zoom-in-95 duration-150"
+          >
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100 sticky top-0 bg-white z-10">
               <div className="flex items-center gap-2">
                 <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${
                   selectedItem.severity === 'critical'
@@ -480,31 +536,32 @@ export const SmartInventoryAuditScreen: React.FC<SmartInventoryAuditScreenProps>
                   <ShieldAlert className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">{selectedItem.itemName}</h3>
-                  <p className="text-xs text-slate-500">Inventory Discrepancy Investigation</p>
+                  <h3 id="audit-investigate-title" className="text-base font-bold text-slate-900">{selectedItem.itemName}</h3>
+                  <p id="audit-investigate-desc" className="text-xs text-slate-500">Inventory Discrepancy Investigation</p>
                 </div>
               </div>
               <button
                 onClick={() => setSelectedItem(null)}
+                aria-label="Close investigation dialog"
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Metrics Breakdown */}
-            <div className="grid grid-cols-3 gap-2 my-4 p-3 bg-slate-50 rounded-2xl text-center border border-slate-100">
-              <div>
+            {/* Metrics Breakdown (responsive cards) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 my-4">
+              <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between sm:block sm:text-center">
                 <span className="text-[10px] text-slate-400 font-bold uppercase block">Theoretical Ledger</span>
-                <span className="text-xs font-bold text-slate-700">{selectedItem.expectedStock} {selectedItem.unit}</span>
+                <span className="text-sm font-bold text-slate-700">{selectedItem.expectedStock} {selectedItem.unit}</span>
               </div>
-              <div>
+              <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between sm:block sm:text-center">
                 <span className="text-[10px] text-slate-400 font-bold uppercase block">Current Physical</span>
-                <span className="text-xs font-bold text-slate-900">{selectedItem.currentStock} {selectedItem.unit}</span>
+                <span className="text-sm font-bold text-slate-900">{selectedItem.currentStock} {selectedItem.unit}</span>
               </div>
-              <div>
+              <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between sm:block sm:text-center">
                 <span className="text-[10px] text-slate-400 font-bold uppercase block">Dollar Impact</span>
-                <span className={`text-xs font-black ${selectedItem.varianceUnits < 0 ? 'text-red-600' : 'text-blue-600'}`}>
+                <span className={`text-sm font-black ${selectedItem.varianceUnits < 0 ? 'text-red-600' : 'text-blue-600'}`}>
                   {selectedItem.varianceUnits < 0 ? `-$${selectedItem.dollarImpact.toFixed(2)}` : `+$${selectedItem.dollarImpact.toFixed(2)}`}
                 </span>
               </div>

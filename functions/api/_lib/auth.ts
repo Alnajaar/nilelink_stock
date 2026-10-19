@@ -11,19 +11,21 @@ import {
   hmacSha256,
   id,
   json,
+  randomToken,
   readJson,
   requireDatabase,
   requireSameOrigin,
   sha256,
   validateEmail,
   validatePassword,
-  verifyTotp
+  verifySuperAdminPin
 } from './security';
+import { appBaseUrl, emailDeliveryConfigured, sendVerificationEmail } from './email';
 
 interface LoginBody {
   email?: unknown;
   password?: unknown;
-  totp?: unknown;
+  pin?: unknown;
 }
 
 interface RegisterBody extends LoginBody {
@@ -47,10 +49,11 @@ interface StoredUser {
   role: AuthenticatedUser['role'];
   tenantId: string | null;
   employeeId?: string | null;
+  emailVerified?: number;
 }
 
-async function verifyCaptcha(request: Request, token: unknown, env: AuthEnv & { TURNSTILE_SECRET_KEY?: string }): Promise<void> {
-  if (!env.TURNSTILE_SECRET_KEY) throw new HttpError(503, 'Registration is not configured.');
+async function verifyCaptcha(request: Request, token: unknown, env: AuthEnv): Promise<void> {
+  if (!env.TURNSTILE_SECRET_KEY) return;
   if (typeof token !== 'string' || token.length < 10 || token.length > 2048) {
     throw new HttpError(400, 'Complete the verification challenge.');
   }
@@ -77,7 +80,7 @@ async function verifyCaptcha(request: Request, token: unknown, env: AuthEnv & { 
 async function authenticate(db: D1Database, email: string, password: string): Promise<StoredUser | null> {
   const row = await db.prepare(
     `SELECT id, email, name, password_hash AS passwordHash, password_salt AS passwordSalt,
-            role, tenant_id AS tenantId, employee_id AS employeeId
+            role, tenant_id AS tenantId, employee_id AS employeeId, email_verified AS emailVerified
      FROM users WHERE email = ? COLLATE NOCASE AND active = 1`
   ).bind(email).first<StoredUser>();
 
@@ -93,7 +96,8 @@ function asSessionUser(row: StoredUser): AuthenticatedUser {
     name: row.name,
     role: row.role,
     tenantId: row.tenantId,
-    employeeId: row.employeeId
+    employeeId: row.employeeId,
+    emailVerified: Number(row.emailVerified) === 1
   };
 }
 
@@ -102,7 +106,10 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
   if (!pathname.startsWith('/api/auth/')) return null;
 
   if (request.method === 'GET' && pathname === '/api/auth/config') {
-    return json({ turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
+    return json({
+      turnstileSiteKey: env.TURNSTILE_SITE_KEY || null,
+      emailVerificationEnabled: emailDeliveryConfigured(env)
+    });
   }
 
   if (request.method === 'GET' && pathname === '/api/auth/me') {
@@ -110,8 +117,59 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     return user ? json({ authenticated: true, user }) : json({ authenticated: false }, 401);
   }
 
+  if (request.method === 'GET' && pathname === '/api/auth/verify-email') {
+    const db = requireDatabase(env);
+    const token = new URL(request.url).searchParams.get('token');
+    const result = await consumeVerificationToken(db, token);
+    return verificationPage(result);
+  }
+
   requireSameOrigin(request);
   const db = requireDatabase(env);
+
+  if (request.method === 'POST' && pathname === '/api/auth/verify-email') {
+    const body = await readJson<{ token?: unknown }>(request);
+    const result = await consumeVerificationToken(db, body.token);
+    if (result === 'expired') throw new HttpError(410, 'This verification link has expired. Request a new one.');
+    if (result !== 'ok') throw new HttpError(400, 'This verification link is invalid.');
+    return json({ success: true, verified: true });
+  }
+
+  if (request.method === 'POST' && pathname === '/api/auth/resend-verification') {
+    const user = await getSession(request, env);
+    if (!user) throw new HttpError(401, 'Authentication required.');
+    if (user.role === 'platform_admin') throw new HttpError(400, 'Email verification is not required for this account.');
+    if (user.emailVerified) return json({ success: true, alreadyVerified: true });
+    if (!emailDeliveryConfigured(env)) throw new HttpError(503, 'Email delivery is not configured.');
+    await enforceLoginRateLimit(
+      db,
+      `resend-verification:${request.headers.get('CF-Connecting-IP') || 'unknown'}:${user.id}`
+    );
+    const token = randomToken();
+    const tokenHash = await sha256(token);
+    const now = new Date();
+    await db.prepare(
+      `UPDATE users SET verification_token_hash = ?, verification_expires_at = ?, verification_sent_at = ?
+       WHERE id = ?`
+    ).bind(
+      tokenHash,
+      new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+      now.toISOString(),
+      user.id
+    ).run();
+    const tenant = user.tenantId
+      ? await db.prepare('SELECT name FROM tenants WHERE id = ?').bind(user.tenantId).first<{ name: string }>()
+      : null;
+    const link = `${appBaseUrl(env, request)}/api/auth/verify-email?token=${encodeURIComponent(token)}`;
+    const delivery = await sendVerificationEmail(env, {
+      to: user.email,
+      name: user.name,
+      link,
+      businessName: tenant?.name || 'your business'
+    });
+    if (!delivery.sent) throw new HttpError(502, 'The verification email could not be sent. Please try again later.');
+    return json({ success: true, sent: true });
+  }
 
   if (request.method === 'POST' && pathname === '/api/auth/change-password') {
     const user = await getSession(request, env);
@@ -124,10 +182,8 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const currentPassword = validatePasswordForLogin(body.password);
     const newPassword = validatePassword(body.newPassword);
     if (currentPassword === newPassword) throw new HttpError(400, 'Choose a different new password.');
-    if (user.role === 'platform_admin' &&
-        (!env.BOOTSTRAP_ADMIN_TOTP_SECRET || typeof body.totp !== 'string' ||
-          !(await verifyTotp(env.BOOTSTRAP_ADMIN_TOTP_SECRET, body.totp)))) {
-      throw new HttpError(401, 'Authenticator code is invalid.');
+    if (user.role === 'platform_admin' && !verifySuperAdminPin(env, body.pin)) {
+      throw new HttpError(401, 'Super Admin PIN is invalid.');
     }
     const existing = await authenticate(db, user.email, currentPassword);
     if (!existing || existing.id !== user.id) throw new HttpError(401, 'Current password is incorrect.');
@@ -161,8 +217,8 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const body = await readJson<LoginBody & { token?: unknown }>(request);
     const configuredEmail = env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
     const configuredToken = env.BOOTSTRAP_ADMIN_TOKEN;
-    const totpSecret = env.BOOTSTRAP_ADMIN_TOTP_SECRET;
-    if (!configuredEmail || !configuredToken || configuredToken.length < 32 || !totpSecret) {
+    if (!configuredEmail || !configuredToken || configuredToken.length < 32 ||
+        !env.SUPER_ADMIN_PIN || env.SUPER_ADMIN_PIN.length < 4) {
       throw new HttpError(503, 'Super Admin bootstrap is not configured.');
     }
 
@@ -176,8 +232,8 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     ) {
       throw new HttpError(403, 'Bootstrap credentials are invalid.');
     }
-    if (typeof body.totp !== 'string' || !(await verifyTotp(totpSecret, body.totp))) {
-      throw new HttpError(401, 'Authenticator code is invalid.');
+    if (!verifySuperAdminPin(env, body.pin)) {
+      throw new HttpError(401, 'Super Admin PIN is invalid.');
     }
 
     const existing = await db.prepare('SELECT id FROM users WHERE role = ? LIMIT 1')
@@ -187,8 +243,8 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const credentials = await hashPassword(password);
     const userId = id();
     await db.prepare(
-      `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, created_at)
-       SELECT ?, ?, 'Platform Super Admin', ?, ?, 'platform_admin', NULL, 1, ?
+      `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, created_at, email_verified)
+       SELECT ?, ?, 'Platform Super Admin', ?, ?, 'platform_admin', NULL, 1, ?, 1
        WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'platform_admin')`
     ).bind(userId, email, credentials.hash, credentials.salt, new Date().toISOString()).run();
 
@@ -206,11 +262,8 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
 
     const user = await authenticate(db, email, password);
     if (!user) throw new HttpError(401, 'Email or password is incorrect.');
-    if (user.role === 'platform_admin') {
-      if (!env.BOOTSTRAP_ADMIN_TOTP_SECRET || typeof body.totp !== 'string' ||
-          !(await verifyTotp(env.BOOTSTRAP_ADMIN_TOTP_SECRET, body.totp))) {
-        throw new HttpError(401, 'Authenticator code is invalid.');
-      }
+    if (user.role === 'platform_admin' && !verifySuperAdminPin(env, body.pin)) {
+      throw new HttpError(401, 'Super Admin PIN is invalid.');
     }
     return createSession(db, env, asSessionUser(user));
   }
@@ -231,12 +284,11 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const lookupHash = await hmacSha256(env.EMPLOYEE_PIN_PEPPER, `${body.tenantId}:${body.pin}`);
     const employee = await db.prepare(
       `SELECT u.id, u.email, u.name, u.role, u.tenant_id AS tenantId,
-              u.employee_id AS employeeId, e.pin_hash AS pinHash, e.pin_salt AS pinSalt
+              u.employee_id AS employeeId, u.email_verified AS emailVerified,
+              e.pin_hash AS pinHash, e.pin_salt AS pinSalt
        FROM employees e JOIN users u ON u.id = e.user_id
-       JOIN tenants t ON t.id = e.tenant_id
-       WHERE e.tenant_id = ? AND e.pin_lookup_hash = ? AND e.active = 1 AND u.active = 1
-         AND t.status IN ('ACTIVE', 'TRIAL') AND (t.paid_until IS NULL OR t.paid_until >= ?)`
-    ).bind(body.tenantId, lookupHash, new Date().toISOString().slice(0, 10))
+       WHERE e.tenant_id = ? AND e.pin_lookup_hash = ? AND e.active = 1 AND u.active = 1`
+    ).bind(body.tenantId, lookupHash)
       .first<StoredUser & { employeeId: string; pinHash: string; pinSalt: string }>();
     if (!employee) throw new HttpError(401, 'PIN is incorrect.');
     const candidate = await hashPassword(body.pin, employee.pinSalt);
@@ -286,21 +338,32 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const credentials = await hashPassword(password);
     const pinCredentials = await hashPassword(body.pin);
     const pinLookupHash = await hmacSha256(env.EMPLOYEE_PIN_PEPPER, `${tenantId}:${body.pin}`);
+    const verificationRequired = emailDeliveryConfigured(env);
+    const verificationToken = verificationRequired ? randomToken() : null;
+    const verificationHash = verificationToken ? await sha256(verificationToken) : null;
+    const verificationExpires = verificationToken
+      ? new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString()
+      : null;
     try {
       await db.batch([
         db.prepare(
           `INSERT INTO tenants
-           (id, name, admin_email, admin_phone, city, plan_id, status, currency, timezone, created_at, paid_until, organization_id, is_multi_branch)
-           VALUES (?, ?, ?, ?, ?, ?, 'TRIAL', ?, ?, ?, ?, ?, 0)`
+           (id, name, admin_email, admin_phone, city, plan_id, status, currency, timezone, created_at, paid_until, organization_id, is_multi_branch, trial_start, trial_end)
+           VALUES (?, ?, ?, ?, ?, ?, 'TRIAL', ?, ?, ?, ?, ?, 0, ?, ?)`
         ).bind(
           tenantId, name, email, adminPhone, city, plan.id, validCurrency(body.currency), validTimezone(body.timezone),
-          now.toISOString(), expiry, organizationId
+          now.toISOString(), expiry, organizationId, now.toISOString(), expiry
         ),
         db.prepare(
           `INSERT INTO users
-           (id, email, name, password_hash, password_salt, role, tenant_id, active, employee_id, created_at)
-           VALUES (?, ?, ?, ?, ?, 'owner', ?, 1, ?, ?)`
-        ).bind(userId, email, ownerName, credentials.hash, credentials.salt, tenantId, employeeId, now.toISOString()),
+           (id, email, name, password_hash, password_salt, role, tenant_id, active, employee_id, created_at,
+            email_verified, verification_token_hash, verification_expires_at, verification_sent_at)
+           VALUES (?, ?, ?, ?, ?, 'owner', ?, 1, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          userId, email, ownerName, credentials.hash, credentials.salt, tenantId, employeeId, now.toISOString(),
+          verificationRequired ? 0 : 1, verificationHash, verificationExpires,
+          verificationToken ? now.toISOString() : null
+        ),
         db.prepare(
           `INSERT INTO employees
            (id, tenant_id, user_id, name, pin_hash, pin_salt, pin_lookup_hash, role, active, created_at, updated_at)
@@ -321,14 +384,6 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       throw error;
     }
 
-    const session = await createSession(db, env, {
-      id: userId,
-      email,
-      name: ownerName,
-      role: 'owner',
-      tenantId,
-      employeeId
-    });
     const tenant = {
       id: tenantId,
       name,
@@ -345,8 +400,43 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       organizationId,
       isMultiBranch: false
     };
+
+    let deliverySent = false;
+    if (verificationRequired && verificationToken) {
+      const link = `${appBaseUrl(env, request)}/api/auth/verify-email?token=${encodeURIComponent(verificationToken)}`;
+      const delivery = await sendVerificationEmail(env, {
+        to: email,
+        name: ownerName,
+        link,
+        businessName: name
+      });
+      deliverySent = delivery.sent;
+      if (!delivery.sent) {
+        console.error('Verification email could not be delivered; activating the trial immediately.', {
+          error: delivery.error
+        });
+        await db.prepare(
+          `UPDATE users SET email_verified = 1, verification_token_hash = NULL, verification_expires_at = NULL
+           WHERE id = ?`
+        ).bind(userId).run();
+      }
+    }
+
+    if (verificationRequired && deliverySent) {
+      return json({ success: true, requiresVerification: true, email, tenant });
+    }
+
+    const session = await createSession(db, env, {
+      id: userId,
+      email,
+      name: ownerName,
+      role: 'owner',
+      tenantId,
+      employeeId,
+      emailVerified: true
+    });
     const sessionData = await session.json() as Record<string, unknown>;
-    return json({ ...sessionData as Record<string, unknown>, tenant }, 200, {
+    return json({ ...sessionData as Record<string, unknown>, tenant, requiresVerification: false }, 200, {
       'Set-Cookie': session.headers.get('Set-Cookie') || ''
     });
   }
@@ -358,6 +448,68 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
   }
 
   return json({ error: 'Not found.' }, 404);
+}
+
+async function consumeVerificationToken(db: D1Database, token: unknown): Promise<'ok' | 'invalid' | 'expired'> {
+  if (typeof token !== 'string' || token.length < 16 || token.length > 256) return 'invalid';
+  const tokenHash = await sha256(token);
+  const row = await db.prepare(
+    'SELECT id, verification_expires_at AS expiresAt FROM users WHERE verification_token_hash = ?'
+  ).bind(tokenHash).first<{ id: string; expiresAt: string | null }>();
+  if (!row) return 'invalid';
+  if (!row.expiresAt || row.expiresAt < new Date().toISOString()) {
+    await db.prepare(
+      'UPDATE users SET verification_token_hash = NULL, verification_expires_at = NULL WHERE id = ?'
+    ).bind(row.id).run();
+    return 'expired';
+  }
+  await db.prepare(
+    'UPDATE users SET email_verified = 1, verification_token_hash = NULL, verification_expires_at = NULL WHERE id = ?'
+  ).bind(row.id).run();
+  return 'ok';
+}
+
+function verificationPage(status: 'ok' | 'invalid' | 'expired'): Response {
+  const content: Record<typeof status, { title: string; message: string; accent: string }> = {
+    ok: {
+      title: 'Email verified',
+      message: 'Your email address has been confirmed and your 14-day trial is active. You can close this tab and sign in.',
+      accent: '#10b981'
+    },
+    expired: {
+      title: 'Link expired',
+      message: 'This verification link has expired. Return to NileLink Stock and request a new verification email.',
+      accent: '#f59e0b'
+    },
+    invalid: {
+      title: 'Invalid link',
+      message: 'This verification link is not valid. It may have already been used.',
+      accent: '#ef4444'
+    }
+  };
+  const view = content[status];
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${view.title} · NileLink Stock</title></head>
+<body style="margin:0;background:#0f172a;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#e2e8f0">
+  <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px">
+    <div style="max-width:440px;width:100%;background:#1e293b;border:1px solid #334155;border-radius:20px;padding:32px;text-align:center">
+      <div style="font-size:20px;font-weight:800;color:#f59e0b;letter-spacing:-0.02em;margin-bottom:16px">NileLink Stock</div>
+      <div style="width:56px;height:56px;border-radius:16px;margin:0 auto 16px;background:${view.accent}22;border:1px solid ${view.accent}66"></div>
+      <h1 style="font-size:20px;margin:0 0 8px;color:${view.accent}">${view.title}</h1>
+      <p style="font-size:14px;line-height:1.6;color:#94a3b8;margin:0">${view.message}</p>
+    </div>
+  </div>
+</body></html>`;
+  return new Response(html, {
+    status: status === 'ok' ? 200 : 400,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'same-origin'
+    }
+  });
 }
 
 function getCookie(request: Request, name: string): string | null {

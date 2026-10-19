@@ -62,33 +62,6 @@ class SqliteD1 implements D1Database {
   }
 }
 
-async function currentTotp(secret: string): Promise<string> {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let bits = '';
-  for (const character of secret) {
-    bits += alphabet.indexOf(character).toString(2).padStart(5, '0');
-  }
-  const secretBytes: number[] = [];
-  for (let index = 0; index + 8 <= bits.length; index += 8) {
-    secretBytes.push(parseInt(bits.slice(index, index + 8), 2));
-  }
-  const secretBuffer = new Uint8Array(secretBytes);
-  const key = await crypto.subtle.importKey(
-    'raw',
-    secretBuffer,
-    { name: 'HMAC', hash: 'SHA-1' },
-    false,
-    ['sign']
-  );
-  const counter = new ArrayBuffer(8);
-  new DataView(counter).setBigUint64(0, BigInt(Math.floor(Date.now() / 30_000)));
-  const digest = new Uint8Array(await crypto.subtle.sign('HMAC', key, counter));
-  const offset = digest[digest.length - 1] & 0x0f;
-  const number = ((digest[offset] & 0x7f) << 24) |
-    (digest[offset + 1] << 16) | (digest[offset + 2] << 8) | digest[offset + 3];
-  return String(number % 1_000_000).padStart(6, '0');
-}
-
 test('Cloudflare API registration, PIN timekeeping, approval, and CSV export work on SQLite', async () => {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON;');
@@ -98,6 +71,12 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
   sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0003_editable_landing_details.sql', 'utf8')));
   sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0004_editable_public_page_labels.sql', 'utf8')));
   sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0005_time_entry_compensation_snapshot.sql', 'utf8')));
+  sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0006_email_verification.sql', 'utf8')));
+  sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0007_rebrand_nilelink_stock.sql', 'utf8')));
+  sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0008_plan_presentation_fields.sql', 'utf8')));
+    sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0009_tenant_welcome.sql', 'utf8')));
+    sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0010_shift_overtime.sql', 'utf8')));
+  sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0011_entitlements_trial_invites.sql', 'utf8')));
   const migratedContentRow = sqlite.prepare(
     'SELECT published_json FROM site_content WHERE id = ?'
   ).get('landing') as { published_json: string };
@@ -112,7 +91,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     DB: db,
     BOOTSTRAP_ADMIN_EMAIL: 'platform@example.com',
     BOOTSTRAP_ADMIN_TOKEN: 'test-bootstrap-token-that-is-long-enough-32',
-    BOOTSTRAP_ADMIN_TOTP_SECRET: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+    SUPER_ADMIN_PIN: '426850',
     EMPLOYEE_PIN_PEPPER: 'test-pin-pepper-that-is-at-least-32-characters',
     TURNSTILE_SECRET_KEY: 'test-turnstile-secret',
     TURNSTILE_SITE_KEY: 'test-turnstile-site'
@@ -300,6 +279,145 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
       [8, 2, 3, 1]
     );
 
+    const overStockOut = await call('/api/sync', 'POST', {
+      cafeId: registrationData.tenant.id,
+      actions: [{
+        id: 'operation-over-stock-out-1',
+        actionType: 'STOCK_OUT',
+        payload: { cartItems: [{ itemId: 'milk-item-1', name: 'Whole Milk', qty: 999 }] }
+      }]
+    }, cookie);
+    assert.equal(overStockOut.status, 409, await overStockOut.clone().text());
+    const overWaste = await call('/api/sync', 'POST', {
+      cafeId: registrationData.tenant.id,
+      actions: [{
+        id: 'operation-over-waste-1',
+        actionType: 'WASTE',
+        payload: { itemId: 'milk-item-1', itemName: 'Whole Milk', qty: 999 }
+      }]
+    }, cookie);
+    assert.equal(overWaste.status, 409, await overWaste.clone().text());
+    const inventoryAfterRejected = await call(
+      `/api/inventory?tenantId=${registrationData.tenant.id}`,
+      'GET',
+      undefined,
+      cookie
+    );
+    const rejectedTotals = (await inventoryAfterRejected.json()) as {
+      items: Array<{ currentStock: number; totalOut: number; totalWaste: number }>;
+    };
+    assert.deepEqual(
+      [
+        rejectedTotals.items[0].currentStock,
+        rejectedTotals.items[0].totalOut,
+        rejectedTotals.items[0].totalWaste
+      ],
+      [8, 3, 1]
+    );
+
+    const countDownAction = {
+      id: 'operation-count-down-1',
+      actionType: 'STOCK_COUNT',
+      payload: { itemId: 'milk-item-1', itemName: 'Whole Milk', physicalQty: 5 }
+    };
+    const countDown = await call('/api/sync', 'POST', {
+      cafeId: registrationData.tenant.id,
+      actions: [countDownAction]
+    }, cookie);
+    assert.equal(countDown.status, 200, await countDown.clone().text());
+    const inventoryAfterCountDown = await call(
+      `/api/inventory?tenantId=${registrationData.tenant.id}`,
+      'GET',
+      undefined,
+      cookie
+    );
+    const countDownTotals = (await inventoryAfterCountDown.json()) as {
+      items: Array<{ currentStock: number; totalIn: number; totalOut: number; totalWaste: number }>;
+    };
+    assert.deepEqual(
+      [
+        countDownTotals.items[0].currentStock,
+        countDownTotals.items[0].totalIn,
+        countDownTotals.items[0].totalOut,
+        countDownTotals.items[0].totalWaste
+      ],
+      [5, 2, 3, 4]
+    );
+
+    const repeatedCount = await call('/api/sync', 'POST', {
+      cafeId: registrationData.tenant.id,
+      actions: [countDownAction]
+    }, cookie);
+    assert.equal(repeatedCount.status, 200);
+    const inventoryAfterRepeatedCount = await call(
+      `/api/inventory?tenantId=${registrationData.tenant.id}`,
+      'GET',
+      undefined,
+      cookie
+    );
+    assert.equal(
+      ((await inventoryAfterRepeatedCount.json()) as { items: Array<{ currentStock: number }> }).items[0].currentStock,
+      5
+    );
+
+    const countUp = await call('/api/sync', 'POST', {
+      cafeId: registrationData.tenant.id,
+      actions: [{
+        id: 'operation-count-up-1',
+        actionType: 'STOCK_COUNT',
+        payload: { itemId: 'milk-item-1', itemName: 'Whole Milk', physicalQty: 9 }
+      }]
+    }, cookie);
+    assert.equal(countUp.status, 200, await countUp.clone().text());
+    const countEqual = await call('/api/sync', 'POST', {
+      cafeId: registrationData.tenant.id,
+      actions: [{
+        id: 'operation-count-equal-1',
+        actionType: 'STOCK_COUNT',
+        payload: { itemId: 'milk-item-1', itemName: 'Whole Milk', physicalQty: 9 }
+      }]
+    }, cookie);
+    assert.equal(countEqual.status, 200, await countEqual.clone().text());
+    const inventoryAfterCounts = await call(
+      `/api/inventory?tenantId=${registrationData.tenant.id}`,
+      'GET',
+      undefined,
+      cookie
+    );
+    const countedTotals = (await inventoryAfterCounts.json()) as {
+      items: Array<{ currentStock: number; totalIn: number; totalOut: number; totalWaste: number }>;
+    };
+    assert.deepEqual(
+      [
+        countedTotals.items[0].currentStock,
+        countedTotals.items[0].totalIn,
+        countedTotals.items[0].totalOut,
+        countedTotals.items[0].totalWaste
+      ],
+      [9, 6, 3, 4]
+    );
+
+    const negativeCount = await call('/api/sync', 'POST', {
+      cafeId: registrationData.tenant.id,
+      actions: [{
+        id: 'operation-count-negative-1',
+        actionType: 'STOCK_COUNT',
+        payload: { itemId: 'milk-item-1', itemName: 'Whole Milk', physicalQty: -4 }
+      }]
+    }, cookie);
+    assert.equal(negativeCount.status, 400, await negativeCount.clone().text());
+
+    // Restore the shelf quantity so downstream assertions keep their baseline.
+    const countRestore = await call('/api/sync', 'POST', {
+      cafeId: registrationData.tenant.id,
+      actions: [{
+        id: 'operation-count-restore-1',
+        actionType: 'STOCK_COUNT',
+        payload: { itemId: 'milk-item-1', itemName: 'Whole Milk', physicalQty: 8 }
+      }]
+    }, cookie);
+    assert.equal(countRestore.status, 200, await countRestore.clone().text());
+
     const unsupportedBranchTransfer = await call('/api/sync', 'POST', {
       cafeId: registrationData.tenant.id,
       actions: [{
@@ -446,6 +564,21 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     }, pinCookie);
     assert.equal(duplicateClockIn.status, 409);
 
+    const overtimeRequest = await call('/api/workforce/overtime/request', 'POST', {
+      tenantId: registrationData.tenant.id,
+      minutes: 60
+    }, pinCookie);
+    assert.equal(overtimeRequest.status, 200, await overtimeRequest.clone().text());
+    const overtimeTooSmall = await call('/api/workforce/overtime/request', 'POST', {
+      tenantId: registrationData.tenant.id,
+      minutes: 5
+    }, pinCookie);
+    assert.equal(overtimeTooSmall.status, 400);
+    const myTime = await call('/api/workforce/my-time', 'GET', undefined, pinCookie);
+    const myTimeBody = await myTime.json() as { entry: { overtimeStatus: string; overtimeMinutes: number } | null };
+    assert.equal(myTimeBody.entry?.overtimeStatus, 'requested');
+    assert.equal(myTimeBody.entry?.overtimeMinutes, 60);
+
     assert.equal((await call('/api/workforce/clock', 'POST', {
       tenantId: registrationData.tenant.id,
       action: 'start_break'
@@ -470,6 +603,28 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     assert.equal(entriesResponse.status, 200);
     assert.equal(entries.entries.length, 1);
     assert.equal(entries.entries[0].status, 'submitted');
+
+    const overtimeReview = await call('/api/workforce/overtime/review', 'POST', {
+      tenantId: registrationData.tenant.id,
+      entryId: entries.entries[0].id,
+      decision: 'approved'
+    }, cookie);
+    assert.equal(overtimeReview.status, 200, await overtimeReview.clone().text());
+    const duplicateOvertimeReview = await call('/api/workforce/overtime/review', 'POST', {
+      tenantId: registrationData.tenant.id,
+      entryId: entries.entries[0].id,
+      decision: 'approved'
+    }, cookie);
+    assert.equal(duplicateOvertimeReview.status, 404);
+    const entriesWithOvertime = await call(
+      `/api/workforce/time-entries?tenantId=${registrationData.tenant.id}&from=${today}&to=${today}`,
+      'GET',
+      undefined,
+      cookie
+    );
+    const overtimeEntry = (await entriesWithOvertime.json() as { entries: Array<{ overtimeStatus: string; overtimeMinutes: number }> }).entries[0];
+    assert.equal(overtimeEntry.overtimeStatus, 'approved');
+    assert.equal(overtimeEntry.overtimeMinutes, 60);
 
     const correctionEnd = new Date();
     const correctionStart = new Date(Math.max(
@@ -530,12 +685,11 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     assert.match(csv, new RegExp(`,"1250","${expectedGrossMinor}","USD"$`));
     assert.equal((await call('/api/tenants', 'GET', undefined, pinCookie)).status, 200);
 
-    const totp = await currentTotp(env.BOOTSTRAP_ADMIN_TOTP_SECRET);
     const setup = await call('/api/auth/setup', 'POST', {
       email: env.BOOTSTRAP_ADMIN_EMAIL,
       password: 'platform admin password is sufficiently long',
       token: env.BOOTSTRAP_ADMIN_TOKEN,
-      totp
+      pin: env.SUPER_ADMIN_PIN
     });
     assert.equal(setup.status, 200, await setup.clone().text());
     const adminCookie = setup.headers.get('set-cookie')?.split(';')[0];
@@ -544,7 +698,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
       email: env.BOOTSTRAP_ADMIN_EMAIL,
       password: 'platform admin password is sufficiently long',
       token: env.BOOTSTRAP_ADMIN_TOKEN,
-      totp: await currentTotp(env.BOOTSTRAP_ADMIN_TOTP_SECRET)
+      pin: env.SUPER_ADMIN_PIN
     });
     assert.equal(repeatSetup.status, 409);
 
@@ -717,7 +871,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     const passwordChange = await call('/api/auth/change-password', 'POST', {
       password: 'platform admin password is sufficiently long',
       newPassword: 'a different platform administrator password',
-      totp: await currentTotp(env.BOOTSTRAP_ADMIN_TOTP_SECRET)
+      pin: env.SUPER_ADMIN_PIN
     }, adminCookie);
     assert.equal(passwordChange.status, 200);
     const refreshedAdminCookie = passwordChange.headers.get('set-cookie')?.split(';')[0];
@@ -726,16 +880,267 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     assert.equal((await call('/api/auth/login', 'POST', {
       email: env.BOOTSTRAP_ADMIN_EMAIL,
       password: 'platform admin password is sufficiently long',
-      totp: await currentTotp(env.BOOTSTRAP_ADMIN_TOTP_SECRET)
+      pin: '000000'
     })).status, 401);
     const updatedPasswordLogin = await call('/api/auth/login', 'POST', {
       email: env.BOOTSTRAP_ADMIN_EMAIL,
       password: 'a different platform administrator password',
-      totp: await currentTotp(env.BOOTSTRAP_ADMIN_TOTP_SECRET)
+      pin: env.SUPER_ADMIN_PIN
     });
     assert.equal(updatedPasswordLogin.status, 200);
   } finally {
     globalThis.fetch = originalFetch;
+    sqlite.close();
+  }
+});
+
+test('registration defers trial activation until the email link is verified', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  for (const file of [
+    '0001_core.sql',
+    '0002_public_site_controls.sql',
+    '0003_editable_landing_details.sql',
+    '0004_editable_public_page_labels.sql',
+    '0005_time_entry_compensation_snapshot.sql',
+    '0006_email_verification.sql',
+    '0007_rebrand_nilelink_stock.sql',
+    '0008_plan_presentation_fields.sql',
+    '0009_tenant_welcome.sql',
+    '0010_shift_overtime.sql',
+    '0011_entitlements_trial_invites.sql'
+  ]) {
+    sqlite.exec(await import('node:fs').then(fs => fs.readFileSync(`migrations/${file}`, 'utf8')));
+  }
+
+  const db = new SqliteD1(sqlite);
+  const env = {
+    DB: db,
+    BOOTSTRAP_ADMIN_EMAIL: 'platform@example.com',
+    BOOTSTRAP_ADMIN_TOKEN: 'test-bootstrap-token-that-is-long-enough-32',
+    SUPER_ADMIN_PIN: '426850',
+    EMPLOYEE_PIN_PEPPER: 'test-pin-pepper-that-is-at-least-32-characters',
+    TURNSTILE_SECRET_KEY: 'test-turnstile-secret',
+    TURNSTILE_SITE_KEY: 'test-turnstile-site',
+    RESEND_API_KEY: 'resend-test-key',
+    MAIL_FROM: 'NileLink <no-reply@nilelink.app>',
+    APP_BASE_URL: 'https://app.example'
+  };
+  const originalFetch = globalThis.fetch;
+  let deliveredBody: string | null = null;
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input
+      : input instanceof URL ? input.href
+      : input.url;
+    if (url.includes('challenges.cloudflare.com')) {
+      return new Response(JSON.stringify({ success: true, hostname: 'app.example', action: 'register' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    if (url.includes('api.resend.com')) {
+      deliveredBody = typeof init?.body === 'string' ? init.body : null;
+      return new Response(JSON.stringify({ id: 'email-1' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  const call = (path: string, method = 'GET', body?: unknown, cookie?: string) => {
+    const headers = new Headers();
+    if (method !== 'GET') {
+      headers.set('origin', 'https://app.example');
+      headers.set('content-type', 'application/json');
+    }
+    if (cookie) headers.set('cookie', cookie);
+    const request = new Request(`https://app.example${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    return onRequest({ request, env, params: {} });
+  };
+
+  try {
+    const registration = await call('/api/auth/register', 'POST', {
+      name: 'Verified Cafe',
+      ownerName: 'Owner Person',
+      email: 'verify-owner@example.com',
+      password: 'a sufficiently long password',
+      pin: '123456',
+      turnstileToken: 'test-turnstile-token',
+      planId: 'plan-starter',
+      currency: 'USD'
+    });
+    assert.equal(registration.status, 200, await registration.clone().text());
+    const registrationData = await registration.json() as {
+      requiresVerification: boolean;
+      user?: unknown;
+      tenant: { id: string };
+    };
+    assert.equal(registrationData.requiresVerification, true);
+    assert.equal(registrationData.user, undefined);
+    assert.equal(registration.headers.get('set-cookie'), null);
+    assert.ok(deliveredBody, 'verification email should be sent');
+    const delivered = JSON.parse(deliveredBody) as { html: string };
+    const match = delivered.html.match(/verify-email\?token=([^"&\s]+)/);
+    assert.ok(match, 'email should contain a verification link');
+    const token = decodeURIComponent(match[1]);
+
+    const unverifiedLogin = await call('/api/auth/login', 'POST', {
+      email: 'verify-owner@example.com',
+      password: 'a sufficiently long password'
+    });
+    assert.equal(unverifiedLogin.status, 200);
+    const unverifiedUser = (await unverifiedLogin.json() as { user: { emailVerified: boolean } }).user;
+    assert.equal(unverifiedUser.emailVerified, false);
+
+    const verified = await call(`/api/auth/verify-email?token=${encodeURIComponent(token)}`);
+    assert.equal(verified.status, 200);
+    assert.match(await verified.text(), /Email verified/);
+
+    const reused = await call(`/api/auth/verify-email?token=${encodeURIComponent(token)}`);
+    assert.equal(reused.status, 400);
+
+    const verifiedLogin = await call('/api/auth/login', 'POST', {
+      email: 'verify-owner@example.com',
+      password: 'a sufficiently long password'
+    });
+    assert.equal(verifiedLogin.status, 200);
+    const verifiedUser = (await verifiedLogin.json() as { user: { emailVerified: boolean } }).user;
+    assert.equal(verifiedUser.emailVerified, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    sqlite.close();
+  }
+});
+
+test('entitlements, invite links, PIN lockout, and expired-trial read-only mode work on SQLite', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  for (const file of [
+    '0001_core.sql',
+    '0002_public_site_controls.sql',
+    '0003_editable_landing_details.sql',
+    '0004_editable_public_page_labels.sql',
+    '0005_time_entry_compensation_snapshot.sql',
+    '0006_email_verification.sql',
+    '0007_rebrand_nilelink_stock.sql',
+    '0008_plan_presentation_fields.sql',
+    '0009_tenant_welcome.sql',
+    '0010_shift_overtime.sql',
+    '0011_entitlements_trial_invites.sql'
+  ]) {
+    sqlite.exec(await import('node:fs').then(fs => fs.readFileSync(`migrations/${file}`, 'utf8')));
+  }
+
+  const db = new SqliteD1(sqlite);
+  const env = {
+    DB: db,
+    EMPLOYEE_PIN_PEPPER: 'test-pin-pepper-that-is-at-least-32-characters',
+    APP_BASE_URL: 'https://app.example'
+  } as never;
+
+  const call = (path: string, method = 'GET', body?: unknown, cookie?: string) => {
+    const headers = new Headers();
+    if (method !== 'GET') {
+      headers.set('origin', 'https://app.example');
+      headers.set('content-type', 'application/json');
+    }
+    if (cookie) headers.set('cookie', cookie);
+    const request = new Request(`https://app.example${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    return onRequest({ request, env, params: {} });
+  };
+
+  try {
+    // Register an owner on the Starter plan (no Turnstile/Resend keys → immediate session).
+    const registration = await call('/api/auth/register', 'POST', {
+      name: 'Invite Test Cafe',
+      ownerName: 'Owner Person',
+      email: 'invite-owner@example.com',
+      password: 'a sufficiently long password',
+      pin: '123456',
+      planId: 'plan-starter',
+      currency: 'USD'
+    });
+    assert.equal(registration.status, 200, await registration.clone().text());
+    const cookie = registration.headers.get('set-cookie')?.split(';')[0] || '';
+    assert.ok(cookie, 'registration should return a session cookie');
+    const tenantId = (await registration.json() as { tenant: { id: string } }).tenant.id;
+
+    // Entitlements reflect the seeded Starter plan and full trial access.
+    const entitlements = await call(`/api/tenant/entitlements?tenantId=${encodeURIComponent(tenantId)}`, 'GET', undefined, cookie);
+    assert.equal(entitlements.status, 200, await entitlements.clone().text());
+    const access = (await entitlements.json() as { entitlements: Record<string, unknown> }).entitlements;
+    assert.equal(access.planId, 'plan-starter');
+    assert.equal(access.mode, 'full');
+    assert.equal(access.billingStatus, 'trialing');
+    assert.equal((access.entitlements as { limits: Record<string, number> }).limits.max_employees, 3);
+    assert.equal((access.entitlements as { features: Record<string, boolean> }).features.auto_order, false);
+
+    // Starter allows 3 employees; the owner is 1, so two more new-hire invites fit and a third is refused.
+    const firstInvite = await call('/api/workforce/invites', 'POST', {
+      tenantId, name: 'New Barista', role: 'staff'
+    }, cookie);
+    assert.equal(firstInvite.status, 201, await firstInvite.clone().text());
+    const firstInviteData = await firstInvite.json() as { invite: { token: string; requiresSetup: boolean; employeeId: string | null } };
+    assert.equal(firstInviteData.invite.requiresSetup, true);
+    assert.equal(firstInviteData.invite.employeeId, null);
+    assert.ok(firstInviteData.invite.token.length >= 16);
+
+    const secondInvite = await call('/api/workforce/invites', 'POST', {
+      tenantId, name: 'Second Barista', role: 'staff'
+    }, cookie);
+    assert.equal(secondInvite.status, 201, await secondInvite.clone().text());
+
+    const thirdInvite = await call('/api/workforce/invites', 'POST', {
+      tenantId, name: 'Third Barista', role: 'staff'
+    }, cookie);
+    assert.equal(thirdInvite.status, 409, await thirdInvite.clone().text());
+
+    // Public invite info is readable without a session.
+    const inviteInfo = await call(`/api/invite/${encodeURIComponent(firstInviteData.invite.token)}`);
+    assert.equal(inviteInfo.status, 200, await inviteInfo.clone().text());
+    const inviteInfoData = await inviteInfo.json() as { invite: { employeeName: string; requiresPinSetup: boolean } };
+    assert.equal(inviteInfoData.invite.employeeName, 'New Barista');
+    assert.equal(inviteInfoData.invite.requiresPinSetup, true);
+
+    // First open: the invitee chooses a PIN, which creates the employee and signs them in.
+    const setup = await call(`/api/invite/${encodeURIComponent(firstInviteData.invite.token)}`, 'POST', { pin: '654321' });
+    assert.equal(setup.status, 200, await setup.clone().text());
+    const setupCookie = setup.headers.get('set-cookie')?.split(';')[0] || '';
+    assert.ok(setupCookie, 'invite setup should return a session cookie');
+    const setupUser = (await setup.json() as { user: { role: string; tenantId: string } }).user;
+    assert.equal(setupUser.tenantId, tenantId);
+
+    // Wrong PINs accumulate until the fifth failure locks the account.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const failed = await call(`/api/invite/${encodeURIComponent(firstInviteData.invite.token)}/login`, 'POST', { pin: '000000' });
+      assert.equal(failed.status, 401, await failed.clone().text());
+    }
+    const locked = await call(`/api/invite/${encodeURIComponent(firstInviteData.invite.token)}/login`, 'POST', { pin: '654321' });
+    assert.equal(locked.status, 429, await locked.clone().text());
+
+    // Expire the trial → the workspace drops to read-only and writes are rejected with 402.
+    sqlite.exec(`UPDATE tenants SET paid_until = '2000-01-01', trial_end = '2000-01-01' WHERE id = '${tenantId.replace(/'/g, "''")}'`);
+    const readOnlyWrite = await call('/api/workforce/invites', 'POST', {
+      tenantId, name: 'Blocked Barista', role: 'staff'
+    }, cookie);
+    assert.equal(readOnlyWrite.status, 402, await readOnlyWrite.clone().text());
+
+    // Reads still work in read-only mode and report the expired billing status.
+    const readOnlyEntitlements = await call(`/api/tenant/entitlements?tenantId=${encodeURIComponent(tenantId)}`, 'GET', undefined, cookie);
+    assert.equal(readOnlyEntitlements.status, 200, await readOnlyEntitlements.clone().text());
+    const readOnlyAccess = (await readOnlyEntitlements.json() as { entitlements: Record<string, unknown> }).entitlements;
+    assert.equal(readOnlyAccess.mode, 'readonly');
+    assert.equal(readOnlyAccess.billingStatus, 'expired');
+  } finally {
     sqlite.close();
   }
 });

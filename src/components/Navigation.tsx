@@ -16,7 +16,8 @@ import {
   Building2,
   Brain,
   ArrowLeftRight,
-  Clock3
+  Clock3,
+  Settings2
 } from 'lucide-react';
 import { UserRole } from '../types/stock';
 
@@ -31,6 +32,7 @@ export type TabId =
   | 'transfer'
   | 'suppliers'
   | 'overview'
+  | 'manage'
   | 'audit'
   | 'stock'
   | 'excel'
@@ -50,6 +52,7 @@ interface NavItem {
 const ALL_NAV_ITEMS: NavItem[] = [
   { id: 'take', label: 'Take to Bar/Kitchen', icon: Coffee, minRole: 'staff' },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, minRole: 'manager' },
+  { id: 'manage', label: 'Manage', icon: Settings2, minRole: 'manager' },
   { id: 'audit', label: 'Smart Audit', icon: ShieldAlert, minRole: 'admin' },
   { id: 'stock', label: 'Stock Levels', icon: Layers, minRole: 'teamlead' },
   { id: 'prediction', label: 'ML Prediction', icon: Brain, minRole: 'manager' },
@@ -63,7 +66,7 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { id: 'workforce', label: 'Working Hours', icon: Clock3, minRole: 'staff' },
   { id: 'suppliers', label: 'Suppliers', icon: Truck, minRole: 'manager' },
   { id: 'team', label: 'Team PINs', icon: Users, minRole: 'admin' },
-  { id: 'license', label: 'License & Security', icon: ShieldAlert, minRole: 'admin' },
+  { id: 'license', label: 'License & Security', icon: ShieldAlert, minRole: 'superadmin' },
   { id: 'superadmin', label: 'Super Admin', icon: Building2, minRole: 'superadmin' }
 ];
 
@@ -89,6 +92,9 @@ export const Navigation: React.FC<NavigationProps> = ({
   };
   const userLevel = roleLevel[userRole] || 1;
 
+  const resolveLabel = (item: NavItem): string =>
+    item.id === 'workforce' && userRole === 'staff' ? 'My Shift' : item.label;
+
   // Strict multi-tenant security: store admin can NEVER see superadmin
   const accessibleItems = ALL_NAV_ITEMS.filter(item => {
     if (item.minRole === 'superadmin' && userRole !== 'superadmin') return false;
@@ -98,7 +104,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   // Mobile layout ordering optimization:
   let orderedItems = [...accessibleItems];
   if (userRole === 'admin') {
-    const adminPrios: TabId[] = ['overview', 'audit', 'stock', 'prediction'];
+    const adminPrios: TabId[] = ['overview', 'manage', 'audit', 'stock'];
     orderedItems = [
       ...accessibleItems.filter(it => adminPrios.includes(it.id)),
       ...accessibleItems.filter(it => !adminPrios.includes(it.id))
@@ -146,7 +152,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                   }`}
                 >
                   <Icon className="w-4 h-4" />
-                  <span>{item.label}</span>
+                  <span>{resolveLabel(item)}</span>
                   {showBadge && (
                     <span className="w-5 h-5 rounded-full bg-red-600 text-white text-[10px] flex items-center justify-center font-bold">
                       {reorderCount}
@@ -187,7 +193,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                   )}
                 </div>
                 <span className="text-[10px] font-medium tracking-tight mt-1 whitespace-nowrap truncate max-w-[58px]">
-                  {item.label.split(' ')[0]}
+                  {resolveLabel(item).split(' ')[0]}
                 </span>
               </button>
             );
@@ -243,7 +249,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0 text-amber-500" />
-                    <span className="text-xs font-medium truncate">{item.label}</span>
+                    <span className="text-xs font-medium truncate">{resolveLabel(item)}</span>
                     {showBadge && (
                       <span className="ml-auto w-4 h-4 rounded-full bg-red-600 text-white text-[9px] flex items-center justify-center font-bold">
                         {reorderCount}

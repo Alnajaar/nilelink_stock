@@ -71,7 +71,7 @@ export interface PublicSiteContent {
 }
 
 export const DEFAULT_PUBLIC_SITE_CONTENT: PublicSiteContent = {
-  brandName: 'BarStock.OS',
+  brandName: 'NileLink Stock',
   logoUrl: '',
   tagline: 'Cafe & Restaurant Inventory SaaS',
   heroEyebrow: 'Built Exclusively for Coffee Shops, Roasteries & Restaurant Chains',

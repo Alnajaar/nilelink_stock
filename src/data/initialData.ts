@@ -1,4 +1,36 @@
-import { StockItem, Employee, Supplier, CafeTenant, SubscriptionPlan, StockOutLog } from '../types/stock';
+import { StockItem, Employee, Supplier, CafeTenant, SubscriptionPlan, StockOutLog, Entitlements } from '../types/stock';
+
+const starterEntitlements: Entitlements = {
+  features: {
+    barcode_scanning: true, reports: true, web_push: false, ai_forecast: false,
+    waste_audit: false, auto_order: false, pdf_export: false, excel_export: true,
+    timesheets: true, branch_transfer: false, api_access: false
+  },
+  limits: { max_items: 150, max_employees: 3, max_branches: 1, max_terminals: 2 }
+};
+
+const proEntitlements: Entitlements = {
+  features: {
+    barcode_scanning: true, reports: true, web_push: true, ai_forecast: true,
+    waste_audit: true, auto_order: true, pdf_export: true, excel_export: true,
+    timesheets: true, branch_transfer: false, api_access: false
+  },
+  limits: { max_items: 750, max_employees: 10, max_branches: 2, max_terminals: 6 }
+};
+
+const enterpriseEntitlements: Entitlements = {
+  features: {
+    barcode_scanning: true, reports: true, web_push: true, ai_forecast: true,
+    waste_audit: true, auto_order: true, pdf_export: true, excel_export: true,
+    timesheets: true, branch_transfer: true, api_access: true
+  },
+  limits: { max_items: 5000, max_employees: 50, max_branches: 10, max_terminals: 25 }
+};
+
+const lifetimeEntitlements: Entitlements = {
+  features: { ...enterpriseEntitlements.features },
+  limits: { max_items: 99999, max_employees: 500, max_branches: 50, max_terminals: 99 }
+};
 
 export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
   {
@@ -9,6 +41,8 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     maxTerminals: 2,
     maxItems: 150,
     maxBranches: 1,
+    maxEmployees: 3,
+    entitlements: starterEntitlements,
     badge: 'Single Coffee Shop',
     idealFor: 'Small cafes, specialty kiosks, and boutique coffee carts with limited stock items.',
     features: [
@@ -30,6 +64,8 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     maxTerminals: 6,
     maxItems: 750,
     maxBranches: 2,
+    maxEmployees: 10,
+    entitlements: proEntitlements,
     badge: 'Most Popular',
     idealFor: 'Busy coffee shops, high-volume brunch bistros, and roasteries with expanding catalogs.',
     features: [
@@ -52,6 +88,8 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     maxTerminals: 25,
     maxItems: 5000,
     maxBranches: 10,
+    maxEmployees: 50,
+    entitlements: enterpriseEntitlements,
     badge: 'Multi-Location Chains',
     idealFor: 'Owners managing 3, 4, 5+ coffee shops or restaurant chains from one unified command platform.',
     features: [
@@ -74,6 +112,8 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     maxTerminals: 99,
     maxItems: 99999,
     maxBranches: 50,
+    maxEmployees: 500,
+    entitlements: lifetimeEntitlements,
     badge: 'Lifetime Founder',
     idealFor: 'Franchise founders and multi-unit investors wanting perpetual software ownership.',
     features: [

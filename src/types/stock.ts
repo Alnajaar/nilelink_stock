@@ -118,6 +118,59 @@ export interface Supplier {
   minimumOrder?: string;
 }
 
+export interface ShiftSchedule {
+  id: string;
+  name: string;
+  startTime: string; // "HH:MM" 24h
+  endTime: string; // "HH:MM" 24h
+  days: string[]; // ['Mon','Tue',...]
+  color?: string;
+  active: boolean;
+}
+
+export type PurchaseOrderStatus =
+  | 'Draft'
+  | 'Sent'
+  | 'Confirmed'
+  | 'Partially received'
+  | 'Received'
+  | 'Cancelled';
+
+export interface PurchaseOrderLine {
+  itemId?: string;
+  name: string;
+  unit: string;
+  qty: number;
+  unitCost: number;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  poNumber: string;
+  supplierId: string;
+  supplierName: string;
+  status: PurchaseOrderStatus;
+  lines: PurchaseOrderLine[];
+  subtotal: number;
+  taxRate: number; // percentage, e.g. 5 for 5%
+  taxAmount: number;
+  total: number;
+  currency?: string;
+  createdAt: string;
+  sentAt?: string;
+  updatedAt: string;
+  createdBy?: string;
+  notes?: string;
+}
+
+export interface Entitlements {
+  features: Record<string, boolean>;
+  limits: Record<string, number>;
+}
+
+export type BillingStatus = 'trialing' | 'active' | 'past_due' | 'canceled' | 'expired';
+export type AccessMode = 'full' | 'readonly';
+
 export interface SubscriptionPlan {
   id: string;
   name: string;
@@ -127,11 +180,58 @@ export interface SubscriptionPlan {
   maxTerminals: number;
   maxItems: number;
   maxBranches: number; // 1 for Solo, 2 for Pro, 10+ for Enterprise
+  maxEmployees?: number;
   features: string[];
+  entitlements?: Entitlements;
   description: string;
   popular?: boolean;
   badge?: string;
   idealFor?: string;
+}
+
+export interface TenantEntitlements {
+  tenantId: string;
+  planId: string;
+  planName: string;
+  status: CafeTenant['status'];
+  billingStatus: BillingStatus;
+  mode: AccessMode;
+  trialStart: string | null;
+  trialEnd: string | null;
+  paidUntil: string | null;
+  daysLeft: number;
+  grandfathered: boolean;
+  entitlements: Entitlements;
+  usage: { items: number; employees: number };
+}
+
+export interface EmployeeInvite {
+  id: string;
+  employeeId?: string | null;
+  name: string;
+  role: UserRole;
+  expiresAt: string;
+  requiresSetup: boolean;
+  usedAt?: string | null;
+  revoked: boolean;
+  createdAt: string;
+}
+
+export interface AdminAuditEntry {
+  id: string;
+  actorId: string | null;
+  action: string;
+  entityType: string | null;
+  entityId: string | null;
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface TenantWelcome {
+  title?: string;
+  body?: string;
+  imageUrl?: string;
+  highlights?: string[];
 }
 
 export interface CafeTenant {
@@ -150,6 +250,9 @@ export interface CafeTenant {
   created: string;
   organizationId?: string; // Grouping for multi-branch organizations
   isMultiBranch?: boolean; // When true, owner can switch between branches in their group
+  welcome?: TenantWelcome;
+  trialStart?: string;
+  trialEnd?: string;
 }
 
 export interface LicenseInfo {

@@ -1,6 +1,34 @@
-import { CafeTenant, Employee, StockItem, SubscriptionPlan, UserRole } from '../types/stock';
+import {
+  AdminAuditEntry,
+  CafeTenant,
+  Employee,
+  EmployeeInvite,
+  StockItem,
+  SubscriptionPlan,
+  TenantEntitlements,
+  UserRole
+} from '../types/stock';
 import { StorageService } from './storageService';
 import { PublicSiteContent } from '../types/content';
+
+export interface CreatedInvite {
+  id: string;
+  token: string;
+  url: string;
+  employeeId: string | null;
+  name: string;
+  role: UserRole;
+  expiresAt: string;
+  requiresSetup: boolean;
+}
+
+export interface PublicInviteInfo {
+  tenantName: string;
+  employeeName: string;
+  role: UserRole;
+  requiresPinSetup: boolean;
+  expiresAt: string;
+}
 
 export interface WorkforceTimeEntry {
   id: string;
@@ -12,8 +40,24 @@ export interface WorkforceTimeEntry {
   breakStartedAt?: string | null;
   status: 'open' | 'submitted' | 'approved' | 'rejected';
   hours?: number | null;
+  regularHours?: number | null;
+  overtimeHours?: number | null;
+  overtimeMinutes?: number;
+  overtimeStatus?: 'none' | 'requested' | 'approved' | 'rejected';
+  overtimeRequestedAt?: string | null;
+  overtimeReviewedBy?: string | null;
+  overtimeReviewedAt?: string | null;
   grossPayMinor?: number | null;
   currency?: string;
+}
+
+export interface SessionUser {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  tenantId: string | null;
+  emailVerified?: boolean;
 }
 
 export class ApiService {
@@ -113,6 +157,30 @@ export class ApiService {
     await this.readResponse(response);
   }
 
+  public static async requestOvertime(tenantId: string, minutes: number): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/overtime/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ tenantId, minutes })
+    });
+    await this.readResponse(response);
+  }
+
+  public static async reviewOvertime(
+    tenantId: string,
+    entryId: string,
+    decision: 'approved' | 'rejected'
+  ): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/overtime/review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ tenantId, entryId, decision })
+    });
+    await this.readResponse(response);
+  }
+
   public static async correctTimeEntry(input: {
     tenantId: string;
     entryId: string;
@@ -142,40 +210,177 @@ export class ApiService {
     return response.text();
   }
 
+  public static async getEntitlements(tenantId: string): Promise<TenantEntitlements> {
+    const query = new URLSearchParams({ tenantId });
+    const response = await fetch(`${this.baseUrl}/tenant/entitlements?${query}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ entitlements: TenantEntitlements }>(response);
+    return data.entitlements;
+  }
+
+  public static async getInvites(tenantId: string): Promise<EmployeeInvite[]> {
+    const query = new URLSearchParams({ tenantId });
+    const response = await fetch(`${this.baseUrl}/workforce/invites?${query}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ invites: EmployeeInvite[] }>(response);
+    return data.invites;
+  }
+
+  public static async createInvite(input: {
+    tenantId: string;
+    employeeId?: string;
+    name?: string;
+    role?: Exclude<UserRole, 'superadmin'>;
+    pin?: string;
+  }): Promise<CreatedInvite> {
+    const response = await fetch(`${this.baseUrl}/workforce/invites`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    const data = await this.readResponse<{ invite: CreatedInvite }>(response);
+    return data.invite;
+  }
+
+  public static async revokeInvite(tenantId: string, inviteId: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/invites/${encodeURIComponent(inviteId)}/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ tenantId })
+    });
+    await this.readResponse(response);
+  }
+
+  public static async regenerateInvite(tenantId: string, inviteId: string): Promise<CreatedInvite> {
+    const response = await fetch(`${this.baseUrl}/workforce/invites/${encodeURIComponent(inviteId)}/regenerate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ tenantId })
+    });
+    const data = await this.readResponse<{ invite: CreatedInvite }>(response);
+    return data.invite;
+  }
+
+  public static async deleteInvite(tenantId: string, inviteId: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/invites/${encodeURIComponent(inviteId)}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ tenantId })
+    });
+    await this.readResponse(response);
+  }
+
+  public static async resetEmployeePin(tenantId: string, employeeId: string, pin: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/employees/${encodeURIComponent(employeeId)}/pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ tenantId, pin })
+    });
+    await this.readResponse(response);
+  }
+
+  public static async disableEmployeePin(tenantId: string, employeeId: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/employees/${encodeURIComponent(employeeId)}/pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ tenantId, disable: true })
+    });
+    await this.readResponse(response);
+  }
+
+  public static async getInviteInfo(token: string): Promise<PublicInviteInfo> {
+    const response = await fetch(`${this.baseUrl}/invite/${encodeURIComponent(token)}`);
+    const data = await this.readResponse<{ invite: PublicInviteInfo }>(response);
+    return data.invite;
+  }
+
+  public static async acceptInvite(token: string, pin: string): Promise<SessionUser> {
+    const response = await fetch(`${this.baseUrl}/invite/${encodeURIComponent(token)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ pin })
+    });
+    const data = await this.readResponse<{ user: SessionUser }>(response);
+    return data.user;
+  }
+
+  public static async signInWithInvite(token: string, pin: string): Promise<SessionUser> {
+    const response = await fetch(`${this.baseUrl}/invite/${encodeURIComponent(token)}/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ pin })
+    });
+    const data = await this.readResponse<{ user: SessionUser }>(response);
+    return data.user;
+  }
+
+  public static async getAuditLog(limit = 100): Promise<AdminAuditEntry[]> {
+    const query = new URLSearchParams({ limit: String(limit) });
+    const response = await fetch(`${this.baseUrl}/superadmin/audit?${query}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ entries: AdminAuditEntry[] }>(response);
+    return data.entries;
+  }
+
   public static async signIn(
     email: string,
     password: string,
-    totp?: string
-  ): Promise<{ id: string; email: string; name: string; role: string; tenantId: string | null }> {
+    pin?: string
+  ): Promise<SessionUser> {
     const response = await fetch(`${this.baseUrl}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ email, password, totp })
+      body: JSON.stringify({ email, password, pin })
     });
-    const data = await this.readResponse<{ user: { id: string; email: string; name: string; role: string; tenantId: string | null } }>(response);
+    const data = await this.readResponse<{ user: SessionUser }>(response);
     return data.user;
   }
 
   public static async signInWithPin(
     tenantId: string,
     pin: string
-  ): Promise<{ id: string; email: string; name: string; role: string; tenantId: string | null }> {
+  ): Promise<SessionUser> {
     const response = await fetch(`${this.baseUrl}/auth/pin`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
       body: JSON.stringify({ tenantId, pin })
     });
-    const data = await this.readResponse<{ user: { id: string; email: string; name: string; role: string; tenantId: string | null } }>(response);
+    const data = await this.readResponse<{ user: SessionUser }>(response);
     return data.user;
   }
 
-  public static async getSession(): Promise<{ id: string; email: string; name: string; role: string; tenantId: string | null } | null> {
+  public static async getSession(): Promise<SessionUser | null> {
     const response = await fetch(`${this.baseUrl}/auth/me`, { credentials: 'same-origin' });
     if (response.status === 401) return null;
-    const data = await this.readResponse<{ user: { id: string; email: string; name: string; role: string; tenantId: string | null } }>(response);
+    const data = await this.readResponse<{ user: SessionUser }>(response);
     return data.user;
+  }
+
+  public static async verifyEmail(token: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/auth/verify-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ token })
+    });
+    await this.readResponse(response);
+  }
+
+  public static async resendVerification(): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/auth/resend-verification`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: '{}'
+    });
+    await this.readResponse(response);
   }
 
   public static async signOut(): Promise<void> {
@@ -188,12 +393,12 @@ export class ApiService {
     await this.readResponse(response);
   }
 
-  public static async changePassword(currentPassword: string, newPassword: string, totp: string): Promise<void> {
+  public static async changePassword(currentPassword: string, newPassword: string, pin: string): Promise<void> {
     const response = await fetch(`${this.baseUrl}/auth/change-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ password: currentPassword, newPassword, totp })
+      body: JSON.stringify({ password: currentPassword, newPassword, pin })
     });
     await this.readResponse(response);
   }
@@ -342,8 +547,9 @@ export class ApiService {
     currency?: string;
   }): Promise<{
     success: true;
+    requiresVerification: boolean;
     tenant: CafeTenant;
-    user: { id: string; email: string; name: string; role: string; tenantId: string };
+    user?: { id: string; email: string; name: string; role: string; tenantId: string };
   }> {
     const response = await fetch(`${this.baseUrl}/auth/register`, {
       method: 'POST',
@@ -353,11 +559,16 @@ export class ApiService {
     });
     const data = await this.readResponse<{
       tenant: CafeTenant;
-      user: { id: string; email: string; name: string; role: string; tenantId: string };
+      user?: { id: string; email: string; name: string; role: string; tenantId: string };
+      requiresVerification?: boolean;
     }>(response);
-    if (!data.tenant || !data.user) throw new Error('The server returned an incomplete registration response.');
+    if (!data.tenant) throw new Error('The server returned an incomplete registration response.');
     StorageService.saveTenants([data.tenant]);
-    return { success: true, tenant: data.tenant, user: data.user };
+    const requiresVerification = Boolean(data.requiresVerification);
+    if (!requiresVerification && !data.user) {
+      throw new Error('The server returned an incomplete registration response.');
+    }
+    return { success: true, requiresVerification, tenant: data.tenant, user: data.user };
   }
 
   public static async updateTenant(

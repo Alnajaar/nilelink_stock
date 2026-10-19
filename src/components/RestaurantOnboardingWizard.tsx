@@ -20,7 +20,8 @@ import {
   Calendar,
   X,
   Smartphone,
-  ScanLine
+  ScanLine,
+  Mail
 } from 'lucide-react';
 import { CafeTenant, SubscriptionPlan, Employee, StockItem } from '../types/stock';
 import { ApiService } from '../services/apiService';
@@ -74,8 +75,36 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
   // Step 4: Submission
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [verificationSent, setVerificationSent] = useState(false);
+  const [captchaRequired, setCaptchaRequired] = useState<boolean | null>(null);
 
   if (!isOpen) return null;
+
+  if (verificationSent) {
+    return (
+      <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+        <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-7 shadow-2xl text-center space-y-5">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/40 flex items-center justify-center">
+            <Mail className="w-7 h-7" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-lg font-bold text-white">Verify your email</h2>
+            <p className="text-sm text-slate-400">
+              We sent a verification link to <span className="font-semibold text-slate-200">{adminEmail.trim()}</span>.
+              Open it to activate your 14-day free trial. You can sign in now, but the trial activates once your email is confirmed.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full h-11 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-slate-950 font-black text-xs shadow-xl shadow-amber-950/50 transition-all active:scale-95"
+          >
+            Continue to sign in
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const selectedPlan = plans.find(p => p.id === selectedPlanId) || plans[1] || plans[0];
 
@@ -132,9 +161,15 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
 
       const tenant = res.tenant;
 
+      if (res.requiresVerification) {
+        setVerificationSent(true);
+        setIsSubmitting(false);
+        return;
+      }
+
       const ownerUser: Employee = {
-        id: res.user.id,
-        name: res.user.name,
+        id: res.user!.id,
+        name: res.user!.name,
         pin: '',
         role: 'admin',
         active: true
@@ -894,7 +929,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
               <p className="text-[11px] leading-relaxed text-amber-200/80">
                 Branch names, zones, and starter inventory are not yet stored in the Cloudflare database. Starter items, if selected, remain on this device and will not appear on other terminals.
               </p>
-              <TurnstileChallenge token={turnstileToken} onTokenChange={setTurnstileToken} />
+              <TurnstileChallenge token={turnstileToken} onTokenChange={setTurnstileToken} onStatus={setCaptchaRequired} />
 
               <div className="pt-2 flex items-center justify-between">
                 <button
@@ -909,7 +944,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
                 <button
                   type="button"
                   onClick={handleFinishOnboarding}
-                  disabled={isSubmitting || password.length < 14 || !/^\d{6,8}$/.test(ownerPin) || !turnstileToken}
+                  disabled={isSubmitting || password.length < 14 || !/^\d{6,8}$/.test(ownerPin) || (captchaRequired === true && !turnstileToken)}
                   className="px-7 h-11 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-slate-950 font-black text-xs shadow-xl shadow-amber-950/50 flex items-center gap-2 transition-all active:scale-95"
                 >
                   <span>{isSubmitting ? 'Creating workspace...' : 'Create Owner Account & Workspace'}</span>

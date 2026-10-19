@@ -10,6 +10,7 @@ interface WasteScreenProps {
   onRecordWaste: (itemName: string, qty: number, reason: string, shift?: 'Morning' | 'Afternoon' | 'Night') => void;
   staffName: string;
   currency?: string;
+  onUnknownBarcode?: (code: string) => void;
 }
 
 export const WasteScreen: React.FC<WasteScreenProps> = ({
@@ -17,7 +18,8 @@ export const WasteScreen: React.FC<WasteScreenProps> = ({
   wasteLogs,
   onRecordWaste,
   staffName,
-  currency = '$'
+  currency = '$',
+  onUnknownBarcode
 }) => {
   const [selectedItemName, setSelectedItemName] = useState('');
   const [qty, setQty] = useState('');
@@ -237,6 +239,10 @@ export const WasteScreen: React.FC<WasteScreenProps> = ({
         isOpen={isScannerOpen}
         onClose={() => setIsScannerOpen(false)}
         onScanItem={handleItemScanned}
+        onUnknownCode={(code) => {
+          setIsScannerOpen(false);
+          onUnknownBarcode?.(code);
+        }}
         items={items}
         title="Scan Spoilage Item Barcode"
         subtitle="Aim camera at packaging to quickly select item"

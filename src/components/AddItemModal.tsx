@@ -1,29 +1,38 @@
-import React, { useState } from 'react';
-import { X, Plus, Layers } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Plus, Layers, ScanLine } from 'lucide-react';
 import { StockItem, Supplier } from '../types/stock';
+import { CameraScannerModal } from './CameraScannerModal';
 
 interface AddItemModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAddItem: (item: Partial<StockItem>) => void;
   suppliers: Supplier[];
+  initialBarcode?: string;
 }
 
 export const AddItemModal: React.FC<AddItemModalProps> = ({
   isOpen,
   onClose,
   onAddItem,
-  suppliers
+  suppliers,
+  initialBarcode
 }) => {
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Dairy');
   const [customCategory, setCustomCategory] = useState('');
   const [unit, setUnit] = useState('Liters');
+  const [barcode, setBarcode] = useState(initialBarcode || '');
   const [openingStock, setOpeningStock] = useState('50');
   const [minLevel, setMinLevel] = useState('30');
   const [maxLevel, setMaxLevel] = useState('100');
   const [unitCost, setUnitCost] = useState('2.50');
   const [supplierId, setSupplierId] = useState('');
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) setBarcode(initialBarcode || '');
+  }, [isOpen, initialBarcode]);
 
   if (!isOpen) return null;
 
@@ -37,6 +46,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       name: name.trim(),
       category: finalCat,
       unit: unit.trim() || 'pcs',
+      barcode: barcode.trim() || undefined,
       openingStock: parseFloat(openingStock) || 0,
       currentStock: parseFloat(openingStock) || 0,
       minLevel: parseFloat(minLevel) || 0,
@@ -79,6 +89,29 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
               required
             />
+          </div>
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">Barcode / SKU</label>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={barcode}
+                onChange={e => setBarcode(e.target.value)}
+                placeholder="Scan or type barcode (auto-generated if left blank)"
+                className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-800 focus:outline-none focus:border-slate-800"
+              />
+              <button
+                type="button"
+                onClick={() => setIsScannerOpen(true)}
+                className="h-[38px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold flex items-center gap-1.5 shrink-0"
+                aria-label="Scan barcode with camera"
+                title="Scan barcode / QR with camera"
+              >
+                <ScanLine className="w-4 h-4 text-amber-400" />
+                <span className="hidden sm:inline">Scan</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -219,6 +252,19 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
           </div>
         </form>
       </div>
+
+      <CameraScannerModal
+        isOpen={isScannerOpen}
+        onClose={() => setIsScannerOpen(false)}
+        onScanItem={() => {}}
+        items={[]}
+        title="Scan New Product Barcode"
+        subtitle="Capture the barcode / QR to tag this new product"
+        onRawCode={code => {
+          setBarcode(code.trim());
+          setIsScannerOpen(false);
+        }}
+      />
     </div>
   );
 };

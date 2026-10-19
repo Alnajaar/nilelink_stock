@@ -32,6 +32,8 @@ interface HeaderProps {
   onReturnToSuperAdmin?: () => void;
   onOpenNotificationsModal?: () => void;
   onGoToLanding?: () => void;
+  logoUrl?: string;
+  brandName?: string;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -46,11 +48,14 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSyncModal,
   onReturnToSuperAdmin,
   onOpenNotificationsModal,
-  onGoToLanding
+  onGoToLanding,
+  logoUrl,
+  brandName
 }) => {
   const isExpiringSoon = license.status === 'warning';
   const [syncStatus, setSyncStatus] = useState<SyncStatusInfo>(StorageService.getSyncStatus());
   const [showBranchDropdown, setShowBranchDropdown] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
 
   useEffect(() => {
     const unsub = StorageService.subscribeToSyncStatus(status => {
@@ -74,7 +79,7 @@ export const Header: React.FC<HeaderProps> = ({
       {isExpiringSoon && (
         <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-200 px-4 py-1.5 text-xs text-center flex items-center justify-center gap-2">
           <span>License expiring in {license.daysLeft} days.</span>
-          {user.role === 'admin' && (
+          {isSuperAdmin && (
             <button
               onClick={onOpenLicenseModal}
               className="underline font-semibold hover:text-white ml-1"
@@ -106,17 +111,26 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
         {/* Zone 1: Brand Wordmark & Cafe (with multi-branch selector if eligible) */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
-          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border overflow-hidden ${
             isOffline
               ? 'bg-amber-500/30 border-amber-500/60 text-amber-300'
               : 'bg-amber-500/20 border-amber-500/40 text-amber-400'
           }`}>
-            <Coffee className="w-4 h-4" />
+            {logoUrl && !logoFailed ? (
+              <img
+                src={logoUrl}
+                alt={`${brandName || 'NileLink Stock'} logo`}
+                className="w-full h-full object-contain"
+                onError={() => setLogoFailed(true)}
+              />
+            ) : (
+              <Coffee className="w-4 h-4" />
+            )}
           </div>
           <div className="flex flex-col min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="text-sm sm:text-base font-bold tracking-tight text-white whitespace-nowrap">
-                NileLink Stock
+                {brandName || 'NileLink Stock'}
               </span>
               {isSuperAdmin && (
                 <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-400 border border-amber-500/40">

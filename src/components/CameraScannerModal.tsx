@@ -21,6 +21,8 @@ interface CameraScannerModalProps {
   items: StockItem[];
   title?: string;
   subtitle?: string;
+  onUnknownCode?: (code: string) => void;
+  onRawCode?: (code: string) => void;
 }
 
 export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
@@ -29,12 +31,16 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   onScanItem,
   items,
   title = 'Scan Item QR / Barcode',
-  subtitle = 'Point camera at shelf label, container sticker, or packaging'
+  subtitle = 'Point camera at shelf label, container sticker, or packaging',
+  onUnknownCode,
+  onRawCode
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const animFrameRef = useRef<number | null>(null);
+  const manualInputRef = useRef<HTMLInputElement | null>(null);
+  const wedgeBufferRef = useRef<{ text: string; last: number }>({ text: '', last: 0 });
 
   const [hasCameraPermission, setHasCameraPermission] = useState<boolean | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>('');
@@ -96,6 +102,8 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
       }
       lastScannedCodeRef.current = { code: trimmed, time: now };
 
+      onRawCode?.(code);
+
       const matched = items.find(it => {
         const b = (it.barcode || '').toLowerCase();
         const s = (it.sku || '').toLowerCase();
@@ -113,12 +121,19 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
         if (!continuousMode) {
           onClose();
         }
+      } else if (onUnknownCode) {
+        setErrorMessage(`Scanned "${code}" — not in inventory. Choose how to add it.`);
+        setTimeout(() => setErrorMessage(''), 3000);
+        onUnknownCode(code);
+        if (!continuousMode) {
+          onClose();
+        }
       } else {
         setErrorMessage(`Scanned "${code}" — not in current inventory catalog.`);
         setTimeout(() => setErrorMessage(''), 3000);
       }
     },
-    [items, onScanItem, playBeep, continuousMode, onClose]
+    [items, onScanItem, playBeep, continuousMode, onClose, onUnknownCode, onRawCode]
   );
 
   // Start Camera Stream
@@ -264,11 +279,73 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     };
   }, [isOpen, startCamera, handleCodeFound]);
 
+  // Auto-focus the manual field so hardware (keyboard-wedge) scanners land here.
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = setTimeout(() => manualInputRef.current?.focus(), 150);
+    return () => clearTimeout(timer);
+  }, [isOpen]);
+
+  // Escape closes the scanner; focus is restored to the previously active element.
+  useEffect(() => {
+    if (!isOpen) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      previouslyFocused?.focus?.();
+    };
+  }, [isOpen, onClose]);
+
+  // Capture fast keystroke bursts from USB/Bluetooth scanners even when the
+  // manual field is not focused (scanners type the code then press Enter).
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isEditable = Boolean(
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      );
+      const now = Date.now();
+      const buffer = wedgeBufferRef.current;
+      if (now - buffer.last > 300) buffer.text = '';
+      buffer.last = now;
+
+      if (event.key === 'Enter') {
+        const code = buffer.text.trim();
+        buffer.text = '';
+        if (code.length >= 3 && !isEditable) {
+          event.preventDefault();
+          handleCodeFound(code);
+        }
+        return;
+      }
+      if (event.key.length === 1) {
+        buffer.text += event.key;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, handleCodeFound]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+      onClick={event => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="camera-scanner-title"
+        className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]"
+      >
         {/* Modal Header */}
         <div className="p-4 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -276,7 +353,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
               <ScanLine className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-white tracking-tight">{title}</h3>
+              <h3 id="camera-scanner-title" className="text-sm font-bold text-white tracking-tight">{title}</h3>
               <p className="text-[11px] text-slate-400 truncate max-w-[220px]">{subtitle}</p>
             </div>
           </div>
@@ -284,6 +361,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => setSoundEnabled(!soundEnabled)}
+              aria-label={soundEnabled ? 'Mute scan beep' : 'Enable scan beep'}
               className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center transition-colors"
               title={soundEnabled ? 'Mute beep' : 'Enable beep'}
             >
@@ -291,6 +369,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
             </button>
             <button
               onClick={onClose}
+              aria-label="Close scanner"
               className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-colors"
             >
               <X className="w-4 h-4" />
@@ -387,6 +466,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
               <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
               <input
                 type="text"
+                ref={manualInputRef}
                 value={manualCode}
                 onChange={e => setManualCode(e.target.value)}
                 placeholder="Or type SKU / Barcode / Name..."

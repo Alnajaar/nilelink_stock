@@ -20,6 +20,7 @@ interface StockInScreenProps {
   suppliers: Supplier[];
   onRecordStockIn: (itemName: string, qty: number, supplier: string, invoice?: string) => void;
   staffName: string;
+  onUnknownBarcode?: (code: string) => void;
 }
 
 interface BatchRestockItem {
@@ -32,7 +33,8 @@ export const StockInScreen: React.FC<StockInScreenProps> = ({
   items,
   suppliers,
   onRecordStockIn,
-  staffName
+  staffName,
+  onUnknownBarcode
 }) => {
   const [mode, setMode] = useState<'single' | 'batch'>('single');
 
@@ -455,6 +457,10 @@ export const StockInScreen: React.FC<StockInScreenProps> = ({
         isOpen={isScannerOpen}
         onClose={() => setIsScannerOpen(false)}
         onScanItem={handleItemScanned}
+        onUnknownCode={(code) => {
+          setIsScannerOpen(false);
+          onUnknownBarcode?.(code);
+        }}
         items={items}
         title="Scan Arriving Delivery Package"
         subtitle="Aim camera at barcode on vendor packaging, boxes, or shelf tags"

@@ -21,11 +21,14 @@ import {
   CheckCircle2,
   AlertTriangle,
   Globe,
-  Pencil
+  Pencil,
+  Upload
 } from 'lucide-react';
 import { CafeTenant, SubscriptionPlan } from '../types/stock';
 import { DEFAULT_SUBSCRIPTION_PLANS } from '../data/initialData';
 import { PublicSiteContent } from '../types/content';
+import { EntitlementsEditor, normalizeEntitlements } from './EntitlementsEditor';
+import { AuditLogPanel } from './AuditLogPanel';
 
 interface SuperAdminPortalProps {
   tenants: CafeTenant[];
@@ -72,7 +75,7 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
   onShowToast,
   onGoToLanding
 }) => {
-  const [activeTab, setActiveTab] = useState<'clients' | 'plans' | 'content' | 'security' | 'deploy'>('clients');
+  const [activeTab, setActiveTab] = useState<'clients' | 'plans' | 'content' | 'security' | 'deploy' | 'audit'>('clients');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
 
@@ -97,6 +100,7 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
   const [planTerminals, setPlanTerminals] = useState('2');
   const [planMaxItems, setPlanMaxItems] = useState('150');
   const [planDesc, setPlanDesc] = useState('');
+  const [newPlanEntitlements, setNewPlanEntitlements] = useState<import('../types/stock').Entitlements | undefined>(undefined);
   const [editingPlan, setEditingPlan] = useState<SubscriptionPlan | null>(null);
   const [contentDraft, setContentDraft] = useState(publicContent);
   const [isSavingContent, setIsSavingContent] = useState(false);
@@ -126,6 +130,80 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
 
   const updateContentField = <K extends keyof PublicSiteContent>(key: K, value: PublicSiteContent[K]) => {
     setContentDraft(current => ({ ...current, [key]: value }));
+  };
+
+  const handleLogoFile = (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setContentDraftError('Please choose an image file for the logo.');
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      setContentDraftError('Logo image is too large. Choose an image under 4 MB.');
+      return;
+    }
+    setContentDraftError('');
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        const max = 256;
+        const scale = Math.min(1, max / Math.max(image.width, image.height));
+        const width = Math.max(1, Math.round(image.width * scale));
+        const height = Math.max(1, Math.round(image.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext('2d');
+        if (!context) {
+          setContentDraftError('Could not process the logo image.');
+          return;
+        }
+        context.drawImage(image, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/png');
+        setContentDraft(current => ({ ...current, logoUrl: dataUrl }));
+      };
+      image.onerror = () => setContentDraftError('Could not read that image file.');
+      image.src = typeof reader.result === 'string' ? reader.result : '';
+    };
+    reader.onerror = () => setContentDraftError('Could not read that image file.');
+    reader.readAsDataURL(file);
+  };
+
+  const handleWelcomeImage = (file: File | undefined) => {
+    if (!file || !editingTenant) return;
+    if (!file.type.startsWith('image/')) {
+      onShowToast('Choose an image file for the welcome screen.', 'err');
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      onShowToast('Image is too large. Choose one under 4 MB.', 'err');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        const max = 640;
+        const scale = Math.min(1, max / Math.max(image.width, image.height));
+        const width = Math.max(1, Math.round(image.width * scale));
+        const height = Math.max(1, Math.round(image.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext('2d');
+        if (!context) {
+          onShowToast('Could not process that image.', 'err');
+          return;
+        }
+        context.drawImage(image, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        setEditingTenant(current => current ? { ...current, welcome: { ...(current.welcome || {}), imageUrl: dataUrl } } : current);
+      };
+      image.onerror = () => onShowToast('Could not read that image file.', 'err');
+      image.src = typeof reader.result === 'string' ? reader.result : '';
+    };
+    reader.readAsDataURL(file);
   };
 
   // Calculate platform financial stats
@@ -291,6 +369,7 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
       maxTerminals: parseInt(planTerminals, 10) || 1,
       maxItems: parseInt(planMaxItems, 10) || 100,
       maxBranches: 1,
+      entitlements: normalizeEntitlements(newPlanEntitlements),
       features: ['Take Screen', 'QR Scanner', 'Auto Order', 'WhatsApp Dispatch'],
       description: planDesc.trim() || 'Custom commercial subscription plan.'
     };
@@ -301,6 +380,7 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
       setIsAddingPlan(false);
       setPlanName('');
       setPlanDesc('');
+      setNewPlanEntitlements(undefined);
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : 'Could not save the plan.', 'err');
     }
@@ -461,6 +541,16 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
             }`}
           >
             Security
+          </button>
+          <button
+            onClick={() => setActiveTab('audit')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+              activeTab === 'audit'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            Audit Log
           </button>
         </div>
       </div>
@@ -651,12 +741,37 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
               <input value={contentDraft.brandName} maxLength={80} onChange={event => updateContentField('brandName', event.target.value)}
                 className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" />
             </label>
-            <label className="block text-xs font-semibold text-slate-700">
-              Logo URL (HTTPS or same-origin path)
-              <input value={contentDraft.logoUrl} maxLength={2048} placeholder="https://... or /images/logo.png"
-                onChange={event => updateContentField('logoUrl', event.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" />
-            </label>
+            <div className="block text-xs font-semibold text-slate-700">
+              Brand logo
+              <div className="mt-1.5 flex items-center gap-3">
+                <span className="w-12 h-12 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
+                  {contentDraft.logoUrl ? (
+                    <img src={contentDraft.logoUrl} alt="Logo preview" className="w-full h-full object-contain"
+                      onError={event => { (event.target as HTMLImageElement).style.visibility = 'hidden'; }} />
+                  ) : (
+                    <span className="text-[10px] text-slate-400">No logo</span>
+                  )}
+                </span>
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <input value={contentDraft.logoUrl} maxLength={300000} placeholder="https://... , /images/logo.png, or upload"
+                    onChange={event => updateContentField('logoUrl', event.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" />
+                  <div className="flex items-center gap-2">
+                    <label className="cursor-pointer h-8 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold flex items-center gap-1.5">
+                      <Upload className="w-3.5 h-3.5" /> Upload image
+                      <input type="file" accept="image/*" className="hidden"
+                        onChange={event => handleLogoFile(event.target.files?.[0])} />
+                    </label>
+                    {contentDraft.logoUrl && (
+                      <button type="button" onClick={() => updateContentField('logoUrl', '')}
+                        className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold">
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
             <label className="block text-xs font-semibold text-slate-700">
               Brand tagline
               <input value={contentDraft.tagline} maxLength={160} onChange={event => updateContentField('tagline', event.target.value)}
@@ -946,7 +1061,7 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
         <section className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-5 max-w-2xl">
           <div>
             <h3 className="text-base font-bold text-slate-900">Administrator password</h3>
-            <p className="text-xs text-slate-500 mt-1">Set or rotate your platform administrator password. Your authenticator code is required and other active sessions will be revoked.</p>
+            <p className="text-xs text-slate-500 mt-1">Set or rotate your platform administrator password. Your Super Admin PIN is required and other active sessions will be revoked.</p>
           </div>
           <form onSubmit={handleChangePassword} className="space-y-4">
             <label className="block text-xs font-semibold text-slate-700">
@@ -968,9 +1083,9 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
                 className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" />
             </label>
             <label className="block text-xs font-semibold text-slate-700">
-              Six-digit authenticator code
-              <input required inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6}
-                value={passwordTotp} onChange={event => setPasswordTotp(event.target.value.replace(/\D/g, '').slice(0, 6))}
+              Super Admin PIN
+              <input required inputMode="numeric" pattern="[0-9]{4,8}" minLength={4} maxLength={8}
+                value={passwordTotp} onChange={event => setPasswordTotp(event.target.value.replace(/\D/g, '').slice(0, 8))}
                 className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-mono tracking-[0.3em]" />
             </label>
             <button disabled={isSavingPassword}
@@ -1074,6 +1189,9 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
           </div>
         </div>
       )}
+
+      {/* TAB: ADMIN AUDIT LOG */}
+      {activeTab === 'audit' && <AuditLogPanel />}
 
       {/* TAB 3: CLOUDFLARE DEPLOYMENT GUIDE */}
       {activeTab === 'deploy' && (
@@ -1304,6 +1422,34 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
                   onChange={event => setEditingPlan({ ...editingPlan, description: event.target.value })}
                   className="mt-1 w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800" />
               </label>
+              <div className="rounded-xl border border-slate-200 p-3">
+                <EntitlementsEditor
+                  value={editingPlan.entitlements}
+                  onChange={next => setEditingPlan({ ...editingPlan, entitlements: next })}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block font-semibold text-slate-700">
+                  Badge (optional)
+                  <input maxLength={120} value={editingPlan.badge ?? ''}
+                    placeholder="e.g. Most Popular"
+                    onChange={event => setEditingPlan({ ...editingPlan, badge: event.target.value })}
+                    className="mt-1 w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800" />
+                </label>
+                <label className="flex items-center gap-2 self-end h-9 font-semibold text-slate-700">
+                  <input type="checkbox" checked={Boolean(editingPlan.popular)}
+                    onChange={event => setEditingPlan({ ...editingPlan, popular: event.target.checked })}
+                    className="w-4 h-4 rounded border-slate-300" />
+                  Mark as most popular
+                </label>
+              </div>
+              <label className="block font-semibold text-slate-700">
+                Ideal for (optional)
+                <input maxLength={120} value={editingPlan.idealFor ?? ''}
+                  placeholder="e.g. Busy coffee shops with expanding catalogs"
+                  onChange={event => setEditingPlan({ ...editingPlan, idealFor: event.target.value })}
+                  className="mt-1 w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800" />
+              </label>
               <label className="block font-semibold text-slate-700">
                 Included features (one per line)
                 <textarea rows={4} maxLength={3600} value={editingPlan.features.join('\n')}
@@ -1399,6 +1545,10 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
                   placeholder="Ideal for medium cafes with 2 POS bars..."
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                 />
+              </div>
+
+              <div className="rounded-xl border border-slate-200 p-3">
+                <EntitlementsEditor value={newPlanEntitlements} onChange={setNewPlanEntitlements} />
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
@@ -1513,6 +1663,52 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800 font-mono"
                     required
                   />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500" /> Tenant welcome screen
+                </div>
+                <input
+                  type="text"
+                  value={editingTenant.welcome?.title || ''}
+                  onChange={e => setEditingTenant({ ...editingTenant, welcome: { ...(editingTenant.welcome || {}), title: e.target.value } })}
+                  placeholder="Welcome title"
+                  maxLength={160}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
+                />
+                <textarea
+                  rows={2}
+                  value={editingTenant.welcome?.body || ''}
+                  onChange={e => setEditingTenant({ ...editingTenant, welcome: { ...(editingTenant.welcome || {}), body: e.target.value } })}
+                  placeholder="Welcome message shown to the team"
+                  maxLength={2000}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
+                />
+                <textarea
+                  rows={2}
+                  value={(editingTenant.welcome?.highlights || []).join('\n')}
+                  onChange={e => setEditingTenant({ ...editingTenant, welcome: { ...(editingTenant.welcome || {}), highlights: e.target.value.split('\n').map(line => line.trim()).filter(Boolean).slice(0, 8) } })}
+                  placeholder="Highlights (one per line)"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
+                />
+                <div className="flex items-center gap-3">
+                  {editingTenant.welcome?.imageUrl && (
+                    <img src={editingTenant.welcome.imageUrl} alt="Welcome" className="h-12 w-20 object-cover rounded-lg border border-slate-200" />
+                  )}
+                  <label className="cursor-pointer h-8 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold flex items-center gap-1.5">
+                    <Upload className="w-3.5 h-3.5" /> Upload welcome image
+                    <input type="file" accept="image/*" className="hidden"
+                      onChange={e => handleWelcomeImage(e.target.files?.[0])} />
+                  </label>
+                  {editingTenant.welcome?.imageUrl && (
+                    <button type="button"
+                      onClick={() => setEditingTenant({ ...editingTenant, welcome: { ...(editingTenant.welcome || {}), imageUrl: '' } })}
+                      className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold">
+                      Remove
+                    </button>
+                  )}
                 </div>
               </div>
 

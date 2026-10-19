@@ -14,13 +14,15 @@ interface StockCountScreenProps {
     dateVal?: string
   ) => void;
   staffName: string;
+  onUnknownBarcode?: (code: string) => void;
 }
 
 export const StockCountScreen: React.FC<StockCountScreenProps> = ({
   items,
   counts,
   onRecordCount,
-  staffName
+  staffName,
+  onUnknownBarcode
 }) => {
   const [countType, setCountType] = useState<'night' | 'week'>('night');
   const [selectedItemName, setSelectedItemName] = useState('');
@@ -255,6 +257,10 @@ export const StockCountScreen: React.FC<StockCountScreenProps> = ({
         onScanItem={scanned => {
           setSelectedItemName(scanned.name);
           setIsScannerOpen(false);
+        }}
+        onUnknownCode={(code) => {
+          setIsScannerOpen(false);
+          onUnknownBarcode?.(code);
         }}
         items={items}
         title="Scan Item to Count"

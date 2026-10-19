@@ -7,14 +7,28 @@ import {
   hashPassword,
   id,
   json,
+  randomToken,
   readJson,
   requireDatabase,
   requireRole,
   requireSameOrigin,
   requireSession,
   requireTenantRole,
-  hmacSha256
+  hmacSha256,
+  createSession,
+  sha256,
+  enforceLoginRateLimit
 } from './_lib/security';
+import {
+  AccessContext,
+  assertFeature,
+  assertWritable,
+  checkLimit,
+  limitOf,
+  loadTenantAccess,
+  publicEntitlements,
+  requireTenantAccess
+} from './_lib/entitlements';
 
 interface Env extends AuthEnv {}
 
@@ -27,8 +41,10 @@ interface PlanRow {
   maxTerminals: number;
   maxItems: number;
   maxBranches: number;
+  maxEmployees: number;
   description: string;
   featuresJson: string;
+  entitlementsJson: string;
   popular: number;
   badge: string | null;
   idealFor: string | null;
@@ -49,18 +65,23 @@ interface TenantRow {
   created: string;
   organizationId: string;
   isMultiBranch: number;
+  welcomeJson?: string | null;
+  trialStart?: string | null;
+  trialEnd?: string | null;
 }
 
 const PLAN_SELECT = `SELECT p.id, p.name, p.price_minor AS priceMinor, p.currency,
   p.billing_period AS billingPeriod, p.max_terminals AS maxTerminals,
-  p.max_items AS maxItems, p.max_branches AS maxBranches, p.description,
-  p.features_json AS featuresJson, 0 AS popular, NULL AS badge, NULL AS idealFor,
-  p.published FROM plans p`;
+  p.max_items AS maxItems, p.max_branches AS maxBranches, p.max_employees AS maxEmployees,
+  p.description, p.features_json AS featuresJson, p.entitlements_json AS entitlementsJson,
+  p.popular AS popular, p.badge AS badge,
+  p.ideal_for AS idealFor, p.published FROM plans p`;
 
 const TENANT_SELECT = `SELECT t.id, t.name, t.admin_email AS adminEmail,
   t.admin_phone AS adminPhone, t.city, t.plan_id AS planId, p.name AS plan,
   t.paid_until AS paidUntil, t.status, t.currency, t.created_at AS created,
-  t.organization_id AS organizationId, t.is_multi_branch AS isMultiBranch
+  t.organization_id AS organizationId, t.is_multi_branch AS isMultiBranch,
+  t.welcome_json AS welcomeJson, t.trial_start AS trialStart, t.trial_end AS trialEnd
   FROM tenants t JOIN plans p ON p.id = t.plan_id`;
 
 export async function onRequest(context: {
@@ -94,8 +115,8 @@ export async function onRequest(context: {
       }
       const authConfigured = Boolean(
         env.BOOTSTRAP_ADMIN_EMAIL && env.BOOTSTRAP_ADMIN_TOKEN && env.BOOTSTRAP_ADMIN_TOKEN.length >= 32 &&
-        env.BOOTSTRAP_ADMIN_TOTP_SECRET && env.EMPLOYEE_PIN_PEPPER && env.EMPLOYEE_PIN_PEPPER.length >= 32 &&
-        env.TURNSTILE_SECRET_KEY && env.TURNSTILE_SITE_KEY
+        env.SUPER_ADMIN_PIN && env.SUPER_ADMIN_PIN.length >= 4 &&
+        env.EMPLOYEE_PIN_PEPPER && env.EMPLOYEE_PIN_PEPPER.length >= 32
       );
       const ready = Boolean(env.DB) && databaseReady && authConfigured;
       return json({
@@ -161,6 +182,21 @@ export async function onRequest(context: {
       } });
     }
 
+    if (url.pathname === '/api/tenant/entitlements' && request.method === 'GET') {
+      const user = await requireSession(request, env);
+      const tenantId = url.searchParams.get('tenantId') || user.tenantId || '';
+      if (!tenantId) throw new HttpError(400, 'Workspace ID is required.');
+      if (user.role !== 'platform_admin' && user.tenantId !== tenantId) {
+        throw new HttpError(403, 'You are not allowed to view this workspace.');
+      }
+      const access = await loadTenantAccess(requireDatabase(env), tenantId);
+      return json({ success: true, entitlements: publicEntitlements(access) });
+    }
+
+    if (url.pathname.startsWith('/api/invite/')) {
+      return await inviteRequest(request, env, url);
+    }
+
     if (url.pathname === '/api/tenants' && request.method === 'GET') {
       const user = await requireSession(request, env);
       const db = requireDatabase(env);
@@ -184,6 +220,29 @@ export async function onRequest(context: {
       const actor = await requireTenantRole(request, env, tenantId, ['owner', 'admin']);
       if (request.method !== 'PUT') throw new HttpError(405, 'Method not allowed.');
       return await updateTenant(requireDatabase(env), tenantId, request, actor);
+    }
+
+    if (url.pathname === '/api/superadmin/audit' && request.method === 'GET') {
+      const user = await requireSession(request, env);
+      requireRole(user, ['platform_admin']);
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit')) || 100));
+      const { results } = await requireDatabase(env).prepare(
+        `SELECT id, actor_id AS actorId, action, entity_type AS entityType, entity_id AS entityId,
+          details_json AS detailsJson, created_at AS createdAt
+         FROM admin_audit_log ORDER BY created_at DESC LIMIT ?`
+      ).bind(limit).all<Record<string, string>>();
+      return json({
+        success: true,
+        entries: results.map(entry => ({
+          id: entry.id,
+          actorId: entry.actorId,
+          action: entry.action,
+          entityType: entry.entityType,
+          entityId: entry.entityId,
+          details: safeJson(entry.detailsJson),
+          createdAt: entry.createdAt
+        }))
+      });
     }
 
     if (url.pathname === '/api/superadmin/analytics' && request.method === 'GET') {
@@ -235,7 +294,7 @@ export async function onRequest(context: {
 
     if (url.pathname === '/api/inventory' && request.method === 'GET') {
       const tenantId = url.searchParams.get('tenantId') || '';
-      const user = await requireTenantRole(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff']);
+      await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff'], { allowReadOnly: true });
       const { results } = await requireDatabase(env).prepare(
         'SELECT data_json AS dataJson FROM inventory_items WHERE tenant_id = ? ORDER BY name COLLATE NOCASE'
       ).bind(tenantId).all<{ dataJson: string }>();
@@ -259,7 +318,7 @@ export async function onRequest(context: {
       if (new Set(operationIds).size !== operationIds.length) {
         throw new HttpError(400, 'Inventory snapshot operation IDs must be unique.');
       }
-      const user = await requireTenantRole(request, env, body.tenantId, ['owner', 'admin', 'manager']);
+      const { user } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin', 'manager']);
       return await saveInventory(requireDatabase(env), user.tenantId || body.tenantId, user, body.items, operationIds);
     }
 
@@ -270,7 +329,7 @@ export async function onRequest(context: {
           body.actions.length < 1 || body.actions.length > 20) {
         throw new HttpError(400, 'A tenant and 1–20 sync operations are required.');
       }
-      const user = await requireTenantRole(request, env, body.cafeId, ['owner', 'admin', 'manager', 'teamlead', 'staff']);
+      const { user } = await requireTenantAccess(request, env, body.cafeId, ['owner', 'admin', 'manager', 'teamlead', 'staff']);
       return await persistSyncOperations(requireDatabase(env), body.cafeId, user, body.actions);
     }
 
@@ -307,12 +366,39 @@ function publicPlan(row: PlanRow) {
     maxTerminals: row.maxTerminals,
     maxItems: row.maxItems,
     maxBranches: row.maxBranches,
+    maxEmployees: row.maxEmployees,
     description: row.description,
     features,
+    entitlements: parseEntitlementsField(row.entitlementsJson),
     popular: Boolean(row.popular),
     badge: row.badge || undefined,
     idealFor: row.idealFor || undefined
   };
+}
+
+function parseEntitlementsField(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* ignore malformed entitlement payloads */
+  }
+  return {};
+}
+
+function parseWelcome(raw: string | null | undefined): Record<string, unknown> | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* ignore malformed welcome payloads */
+  }
+  return undefined;
 }
 
 function publicTenant(row: TenantRow) {
@@ -329,7 +415,10 @@ function publicTenant(row: TenantRow) {
     currency: row.currency,
     created: row.created.slice(0, 10),
     organizationId: row.organizationId,
-    isMultiBranch: Boolean(row.isMultiBranch)
+    isMultiBranch: Boolean(row.isMultiBranch),
+    welcome: parseWelcome(row.welcomeJson),
+    trialStart: row.trialStart || undefined,
+    trialEnd: row.trialEnd || undefined
   };
 }
 
@@ -339,10 +428,10 @@ async function updateTenant(
   request: Request,
   actor: AuthenticatedUser
 ): Promise<Response> {
-  const body = await readJson<Record<string, unknown>>(request);
+  const body = await readJson<Record<string, unknown>>(request, 1_000_000);
   const allowed = actor.role === 'platform_admin'
-    ? ['name', 'adminEmail', 'adminPhone', 'city', 'planId', 'paidUntil', 'status', 'currency']
-    : ['name', 'adminPhone', 'city', 'currency'];
+    ? ['name', 'adminEmail', 'adminPhone', 'city', 'planId', 'paidUntil', 'status', 'currency', 'welcome']
+    : ['name', 'adminPhone', 'city', 'currency', 'welcome'];
   const keys = Object.keys(body);
   if (keys.length === 0 || keys.some(key => !allowed.includes(key))) {
     throw new HttpError(400, 'Tenant update contains unsupported fields.');
@@ -351,10 +440,27 @@ async function updateTenant(
   const values: unknown[] = [];
   const columnMap: Record<string, string> = {
     name: 'name', adminEmail: 'admin_email', adminPhone: 'admin_phone',
-    city: 'city', planId: 'plan_id', paidUntil: 'paid_until', status: 'status', currency: 'currency'
+    city: 'city', planId: 'plan_id', paidUntil: 'paid_until', status: 'status',
+    currency: 'currency', welcome: 'welcome_json'
   };
   for (const key of keys) {
     const value = body[key];
+    if (key === 'welcome') {
+      if (value !== null && (typeof value !== 'object' || Array.isArray(value))) {
+        throw new HttpError(400, 'Invalid welcome content.');
+      }
+      const normalized = value === null ? {} : value as Record<string, unknown>;
+      const title = typeof normalized.title === 'string' ? normalized.title.slice(0, 160) : '';
+      const welcomeBody = typeof normalized.body === 'string' ? normalized.body.slice(0, 2000) : '';
+      const imageUrl = typeof normalized.imageUrl === 'string' ? normalized.imageUrl.slice(0, 400_000) : '';
+      const highlights = Array.isArray(normalized.highlights)
+        ? normalized.highlights.filter((item): item is string => typeof item === 'string').slice(0, 8).map(item => item.slice(0, 120))
+        : [];
+      const serialized = JSON.stringify({ title, body: welcomeBody, imageUrl, highlights });
+      fields.push('welcome_json = ?');
+      values.push(serialized);
+      continue;
+    }
     if (typeof value !== 'string' || value.length > 254) throw new HttpError(400, `Invalid ${key}.`);
     if (key === 'name' && value.trim().length < 2) throw new HttpError(400, 'Invalid business name.');
     if (key === 'status' && !['ACTIVE', 'EXPIRED', 'TRIAL', 'SUSPENDED'].includes(value)) {
@@ -373,12 +479,29 @@ async function updateTenant(
     values.push(value);
   }
 
+  if (actor.role === 'platform_admin' && keys.includes('planId')) {
+    // A tenant moving to a different plan adopts that plan's current entitlements.
+    fields.push('grandfathered = 0', 'plan_snapshot_json = NULL');
+  }
+  if (keys.includes('paidUntil') && (await currentStatus(db, tenantId)) === 'TRIAL') {
+    // Keep trial bookkeeping aligned when the paid/trial window is moved.
+    fields.push('trial_end = ?');
+    values.push(typeof body.paidUntil === 'string' && body.paidUntil !== '' ? body.paidUntil : null);
+  }
   const result = await db.prepare(`UPDATE tenants SET ${fields.join(', ')} WHERE id = ?`)
     .bind(...values, tenantId).run();
   const tenant = await db.prepare(`${TENANT_SELECT} WHERE t.id = ?`).bind(tenantId).first<TenantRow>();
   if (!tenant || !result) throw new HttpError(404, 'Tenant was not found.');
   await audit(db, actor.id, tenantId, 'tenant.updated', 'tenant', tenantId, { fields: keys });
+  if (actor.role === 'platform_admin') {
+    await adminAudit(db, actor.id, 'tenant.updated', 'tenant', tenantId, { fields: keys, planId: body.planId, status: body.status, paidUntil: body.paidUntil });
+  }
   return json({ success: true, tenant: publicTenant(tenant) });
+}
+
+async function currentStatus(db: D1Database, tenantId: string): Promise<string | undefined> {
+  const row = await db.prepare('SELECT status FROM tenants WHERE id = ?').bind(tenantId).first<{ status: string }>();
+  return row?.status;
 }
 
 async function updatePlan(db: D1Database, planId: string, request: Request, actor: AuthenticatedUser): Promise<Response> {
@@ -388,8 +511,14 @@ async function updatePlan(db: D1Database, planId: string, request: Request, acto
   const updates: Record<string, string> = {
     name: 'name', price: 'price_minor', currency: 'currency', billingPeriod: 'billing_period',
     maxTerminals: 'max_terminals', maxItems: 'max_items', maxBranches: 'max_branches',
-    description: 'description', published: 'published', features: 'features_json'
+    maxEmployees: 'max_employees', entitlements: 'entitlements_json',
+    description: 'description', published: 'published', features: 'features_json',
+    popular: 'popular', badge: 'badge', idealFor: 'ideal_for'
   };
+  const grandfatherExisting = body.grandfatherExisting === true;
+  const previous = grandfatherExisting
+    ? await db.prepare(`${PLAN_SELECT} WHERE p.id = ?`).bind(planId).first<PlanRow>()
+    : null;
   for (const [key, column] of Object.entries(updates)) {
     if (!(key in body)) continue;
     let value = body[key];
@@ -398,10 +527,12 @@ async function updatePlan(db: D1Database, planId: string, request: Request, acto
         throw new HttpError(400, 'Invalid plan price.');
       }
       value = Math.round(value * 100);
-    } else if (['maxTerminals', 'maxItems', 'maxBranches'].includes(key)) {
+    } else if (['maxTerminals', 'maxItems', 'maxBranches', 'maxEmployees'].includes(key)) {
       if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > 1_000_000) {
         throw new HttpError(400, `Invalid ${key}.`);
       }
+    } else if (key === 'entitlements') {
+      value = JSON.stringify(validateEntitlements(value));
     } else if (key === 'billingPeriod') {
       if (!['monthly', 'quarterly', 'annual', 'lifetime'].includes(String(value))) {
         throw new HttpError(400, 'Invalid billing period.');
@@ -417,6 +548,15 @@ async function updatePlan(db: D1Database, planId: string, request: Request, acto
         throw new HttpError(400, 'Invalid plan features.');
       }
       value = JSON.stringify(value);
+    } else if (key === 'popular') {
+      value = value === true ? 1 : value === false ? 0 : value;
+      if (value !== 0 && value !== 1) throw new HttpError(400, 'Invalid popular flag.');
+    } else if (key === 'badge' || key === 'idealFor') {
+      if (value === null || value === '') {
+        value = null;
+      } else if (typeof value !== 'string' || value.length > 120) {
+        throw new HttpError(400, `Invalid ${key}.`);
+      }
     } else if (typeof value !== 'string' || value.length > 2000) {
       throw new HttpError(400, `Invalid ${key}.`);
     }
@@ -427,10 +567,65 @@ async function updatePlan(db: D1Database, planId: string, request: Request, acto
   fields.push('updated_at = ?');
   values.push(new Date().toISOString(), planId);
   await db.prepare(`UPDATE plans SET ${fields.join(', ')} WHERE id = ?`).bind(...values).run();
+
+  if (previous) {
+    // Freeze the prior plan values on every tenant still using this plan so their
+    // access does not change until they explicitly move plans.
+    const snapshot = JSON.stringify({
+      maxItems: previous.maxItems,
+      maxEmployees: previous.maxEmployees,
+      maxBranches: previous.maxBranches,
+      maxTerminals: previous.maxTerminals,
+      entitlementsJson: previous.entitlementsJson
+    });
+    await db.prepare(
+      `UPDATE tenants SET grandfathered = 1, plan_snapshot_json = ? WHERE plan_id = ?`
+    ).bind(snapshot, planId).run();
+  } else {
+    // Without an explicit grandfather request, tenants adopt the updated plan values.
+    await db.prepare(
+      `UPDATE tenants SET grandfathered = 0, plan_snapshot_json = NULL WHERE plan_id = ?`
+    ).bind(planId).run();
+  }
+
   const plan = await db.prepare(`${PLAN_SELECT} WHERE p.id = ?`).bind(planId).first<PlanRow>();
   if (!plan) throw new HttpError(404, 'Plan was not found.');
   await audit(db, actor.id, null, 'plan.updated', 'plan', planId, body);
+  await adminAudit(db, actor.id, 'plan.updated', 'plan', planId, { grandfatherExisting, fields: Object.keys(body) });
   return json({ success: true, plan: publicPlan(plan) });
+}
+
+function validateEntitlements(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new HttpError(400, 'Entitlements must be an object.');
+  }
+  const record = value as Record<string, unknown>;
+  const result: Record<string, unknown> = {};
+  if (record.features !== undefined) {
+    if (!record.features || typeof record.features !== 'object' || Array.isArray(record.features)) {
+      throw new HttpError(400, 'Entitlement features must be an object.');
+    }
+    const features: Record<string, boolean> = {};
+    for (const [key, flag] of Object.entries(record.features as Record<string, unknown>)) {
+      if (typeof flag !== 'boolean') throw new HttpError(400, `Invalid feature flag "${key}".`);
+      features[key] = flag;
+    }
+    result.features = features;
+  }
+  if (record.limits !== undefined) {
+    if (!record.limits || typeof record.limits !== 'object' || Array.isArray(record.limits)) {
+      throw new HttpError(400, 'Entitlement limits must be an object.');
+    }
+    const limits: Record<string, number> = {};
+    for (const [key, limit] of Object.entries(record.limits as Record<string, unknown>)) {
+      if (!Number.isSafeInteger(limit) || (limit as number) < 0 || (limit as number) > 1_000_000) {
+        throw new HttpError(400, `Invalid limit "${key}".`);
+      }
+      limits[key] = limit as number;
+    }
+    result.limits = limits;
+  }
+  return result;
 }
 
 async function createPlan(db: D1Database, request: Request, actor: AuthenticatedUser): Promise<Response> {
@@ -442,6 +637,8 @@ async function createPlan(db: D1Database, request: Request, actor: Authenticated
   const maxTerminals = positiveInteger(body.maxTerminals, 'maxTerminals');
   const maxItems = positiveInteger(body.maxItems, 'maxItems');
   const maxBranches = positiveInteger(body.maxBranches, 'maxBranches');
+  const maxEmployees = body.maxEmployees === undefined ? 3 : positiveInteger(body.maxEmployees, 'maxEmployees');
+  const entitlements = JSON.stringify(validateEntitlements(body.entitlements ?? {}));
   const currency = body.currency === undefined ? 'USD' : body.currency;
   if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) {
     throw new HttpError(400, 'Invalid currency code.');
@@ -453,30 +650,38 @@ async function createPlan(db: D1Database, request: Request, actor: Authenticated
     ? body.features.filter((item): item is string => typeof item === 'string').slice(0, 30).map(item => item.slice(0, 120))
     : [];
   const now = new Date().toISOString();
+  const popular = body.popular === true || body.popular === 1 ? 1 : 0;
+  const badge = typeof body.badge === 'string' && body.badge.trim() ? body.badge.slice(0, 120) : null;
+  const idealFor = typeof body.idealFor === 'string' && body.idealFor.trim() ? body.idealFor.slice(0, 120) : null;
   await db.prepare(
     `INSERT INTO plans (id, name, price_minor, currency, billing_period, max_terminals, max_items,
-       max_branches, description, features_json, published, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+       max_branches, max_employees, description, features_json, entitlements_json, popular, badge, ideal_for, published, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
   ).bind(
     idValue, name, Math.round(price * 100), currency, billingPeriod,
-    maxTerminals, maxItems, maxBranches, description, JSON.stringify(features), now
+    maxTerminals, maxItems, maxBranches, maxEmployees, description, JSON.stringify(features),
+    entitlements, popular, badge, idealFor, now
   ).run();
   await audit(db, actor.id, null, 'plan.created', 'plan', idValue, { name });
+  await adminAudit(db, actor.id, 'plan.created', 'plan', idValue, { name });
   const plan = await db.prepare(`${PLAN_SELECT} WHERE p.id = ?`).bind(idValue).first<PlanRow>();
   return json({ success: true, plan: plan && publicPlan(plan) }, 201);
 }
 
 async function updateContent(db: D1Database, request: Request, actor: AuthenticatedUser): Promise<Response> {
-  const body = await readJson<{ content?: unknown; publish?: unknown }>(request, 32_768);
+  const body = await readJson<{ content?: unknown; publish?: unknown }>(request, 1_500_000);
   if (!body.content || typeof body.content !== 'object' || Array.isArray(body.content)) {
     throw new HttpError(400, 'Content must be an object.');
   }
   const content = body.content as Record<string, unknown>;
   const logoUrl = content.logoUrl === undefined ? '' : content.logoUrl;
-  if (typeof logoUrl !== 'string' || logoUrl.length > 2_048 ||
-      (logoUrl !== '' && !logoUrl.startsWith('/') && !/^https:\/\/[^\\\s]+$/i.test(logoUrl)) ||
+  const isDataImage = typeof logoUrl === 'string' &&
+    /^data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,[a-z0-9+/=]+$/i.test(logoUrl);
+  if (typeof logoUrl !== 'string' ||
+      (isDataImage ? logoUrl.length > 400_000 : logoUrl.length > 2_048) ||
+      (logoUrl !== '' && !isDataImage && !logoUrl.startsWith('/') && !/^https:\/\/[^\\\s]+$/i.test(logoUrl)) ||
       logoUrl.startsWith('//') || logoUrl.includes('\\') || /[\u0000-\u001f]/.test(logoUrl)) {
-    throw new HttpError(400, 'Logo URL must be a same-origin path or an HTTPS URL.');
+    throw new HttpError(400, 'Logo must be an uploaded image, a same-origin path, or an HTTPS URL.');
   }
   const features = Array.isArray(content.features) ? content.features : [];
   if (features.length > 20 || features.some(item => typeof item !== 'string' || item.trim().length > 120)) {
@@ -886,24 +1091,28 @@ async function persistSyncOperations(
     for (const movement of movements) {
       const isStockIn = movement.type === 'STOCK_IN';
       const isWaste = movement.type === 'WASTE';
+      const totalColumn = isStockIn ? 'totalIn' : isWaste ? 'totalWaste' : 'totalOut';
+      const stockExpr = isStockIn ? 'current_stock + ?' : 'current_stock - ?';
+      const guardClause = isStockIn ? '' : ' AND current_stock >= ?';
+      const guardBinds = isStockIn ? [] : [movement.quantity];
       statements.push(db.prepare(
         `UPDATE inventory_items
-         SET current_stock = ${isStockIn ? 'current_stock + ?' : isWaste ? 'MAX(0, current_stock - ?)' : 'MAX(0, current_stock - ?)'},
+         SET current_stock = ${stockExpr},
              data_json = json_set(
                data_json,
-               '$.currentStock', ${isStockIn ? 'current_stock + ?' : isWaste ? 'MAX(0, current_stock - ?)' : 'MAX(0, current_stock - ?)'},
-               '$.${isStockIn ? 'totalIn' : isWaste ? 'totalWaste' : 'totalOut'}',
-                 COALESCE(json_extract(data_json, '$.${isStockIn ? 'totalIn' : isWaste ? 'totalWaste' : 'totalOut'}'), 0) + ?,
+               '$.currentStock', ${stockExpr},
+               '$.${totalColumn}',
+                 COALESCE(json_extract(data_json, '$.${totalColumn}'), 0) + ?,
                '$.lastUpdated', ?
              ),
              updated_at = ?
-             WHERE tenant_id = ? AND id = ?
+             WHERE tenant_id = ? AND id = ?${guardClause}
                AND NOT EXISTS (
                  SELECT 1 FROM sync_operations WHERE tenant_id = ? AND operation_id = ?
                )`
       ).bind(
         movement.quantity, movement.quantity, movement.quantity, now, now,
-        tenantId, movement.itemId, tenantId, operationId
+        tenantId, movement.itemId, ...guardBinds, tenantId, operationId
       ));
     }
     statements.push(db.prepare(
@@ -949,6 +1158,32 @@ async function resolveInventoryMovements(
   actionType: string,
   payload: Record<string, unknown>
 ): Promise<InventoryMovement[]> {
+  if (actionType === 'STOCK_COUNT') {
+    const physical = typeof payload.physicalQty === 'number' ? payload.physicalQty : NaN;
+    if (!Number.isFinite(physical) || physical < 0 || physical > 1_000_000_000) {
+      throw new HttpError(400, 'Physical count must be a non-negative number.');
+    }
+    const itemIdValue = typeof payload.itemId === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(payload.itemId)
+      ? payload.itemId
+      : '';
+    let counted: { id: string; name: string; current_stock: number } | null = null;
+    if (itemIdValue) {
+      counted = await db.prepare(
+        'SELECT id, name, current_stock FROM inventory_items WHERE tenant_id = ? AND id = ?'
+      ).bind(tenantId, itemIdValue).first<{ id: string; name: string; current_stock: number }>();
+    } else {
+      const itemName = boundedString(payload.itemName ?? payload.name, 'item name', 1, 160);
+      counted = await db.prepare(
+        'SELECT id, name, current_stock FROM inventory_items WHERE tenant_id = ? AND name = ? COLLATE NOCASE'
+      ).bind(tenantId, itemName).first<{ id: string; name: string; current_stock: number }>();
+    }
+    if (!counted) throw new HttpError(409, 'The inventory item for this count is not synchronized.');
+    const delta = physical - counted.current_stock;
+    if (delta > 0) return [{ itemId: counted.id, quantity: delta, type: 'STOCK_IN' }];
+    if (delta < 0) return [{ itemId: counted.id, quantity: -delta, type: 'WASTE' }];
+    return [];
+  }
+
   const inputs: Array<{ itemId?: unknown; itemName?: unknown; name?: unknown; qty?: unknown }> = [];
   if (actionType === 'STOCK_OUT') {
     if (!Array.isArray(payload.cartItems)) throw new HttpError(400, 'Invalid stock-out operation.');
@@ -978,18 +1213,30 @@ async function resolveInventoryMovements(
     let itemId = typeof input.itemId === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(input.itemId)
       ? input.itemId
       : '';
+    let currentStock = 0;
+    let resolvedName = '';
     if (itemId) {
       const item = await db.prepare(
-        'SELECT id FROM inventory_items WHERE tenant_id = ? AND id = ?'
-      ).bind(tenantId, itemId).first<{ id: string }>();
+        'SELECT id, name, current_stock FROM inventory_items WHERE tenant_id = ? AND id = ?'
+      ).bind(tenantId, itemId).first<{ id: string; name: string; current_stock: number }>();
       if (!item) throw new HttpError(409, 'The inventory item no longer exists on the server.');
+      currentStock = item.current_stock;
+      resolvedName = item.name;
     } else {
       const itemName = boundedString(input.itemName ?? input.name, 'item name', 1, 160);
       const item = await db.prepare(
-        'SELECT id FROM inventory_items WHERE tenant_id = ? AND name = ? COLLATE NOCASE'
-      ).bind(tenantId, itemName).first<{ id: string }>();
+        'SELECT id, name, current_stock FROM inventory_items WHERE tenant_id = ? AND name = ? COLLATE NOCASE'
+      ).bind(tenantId, itemName).first<{ id: string; name: string; current_stock: number }>();
       if (!item) throw new HttpError(409, `Inventory item "${itemName}" is not synchronized.`);
       itemId = item.id;
+      currentStock = item.current_stock;
+      resolvedName = item.name;
+    }
+    if (actionType !== 'STOCK_IN' && input.qty > currentStock) {
+      throw new HttpError(
+        409,
+        `Not enough stock for "${resolvedName}". Available: ${currentStock}, requested: ${input.qty}.`
+      );
     }
     movements.push({ itemId, quantity: input.qty, type: actionType as InventoryMovement['type'] });
   }
@@ -1004,10 +1251,12 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     if (!user.tenantId || !user.employeeId || user.role === 'platform_admin') {
       throw new HttpError(403, 'An employee account is required to view personal time.');
     }
-    await requireTenantRole(request, env, user.tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff']);
+    await requireTenantAccess(request, env, user.tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff'], { allowReadOnly: true });
     const entry = await db.prepare(
       `SELECT id, clock_in AS clockIn, break_minutes AS breakMinutes,
-        break_started_at AS breakStartedAt, status
+        break_started_at AS breakStartedAt, status,
+        overtime_minutes AS overtimeMinutes, overtime_status AS overtimeStatus,
+        overtime_requested_at AS overtimeRequestedAt
        FROM time_entries WHERE tenant_id = ? AND employee_id = ? AND clock_out IS NULL`
     ).bind(user.tenantId, user.employeeId).first<Record<string, unknown>>();
     return json({ success: true, entry: entry || null });
@@ -1015,7 +1264,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   if (url.pathname === '/api/workforce/employees' && request.method === 'GET') {
     const tenantId = url.searchParams.get('tenantId') || '';
     if (!tenantId) throw new HttpError(400, 'Tenant ID is required.');
-    await requireTenantRole(request, env, tenantId, ['owner', 'admin', 'manager']);
+    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager'], { allowReadOnly: true });
     const { results } = await db.prepare(
       `SELECT id, branch_id AS branchId, name, role, pay_type AS payType,
         pay_period AS payPeriod, pay_rate_minor AS payRateMinor, currency, active
@@ -1040,7 +1289,8 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       branchId?: unknown; payType?: unknown; payRateMinor?: unknown; payPeriod?: unknown; currency?: unknown;
     }>(request);
     if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
-    await requireTenantRole(request, env, body.tenantId, ['owner', 'admin']);
+    await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
+    await checkLimit(db, body.tenantId, 'employees');
     if (!/^\d{6,8}$/.test(String(body.pin))) throw new HttpError(400, 'Employee PIN must contain 6–8 digits.');
     const name = boundedString(body.name, 'employee name', 2, 120);
     const role = body.role;
@@ -1102,7 +1352,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     requireSameOrigin(request);
     const body = await readJson<Record<string, unknown>>(request);
     if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
-    const actor = await requireTenantRole(request, env, body.tenantId, ['owner', 'admin']);
+    const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
     const fields: string[] = [];
     const values: unknown[] = [];
     const allowed: Record<string, string> = { name: 'name', active: 'active', branchId: 'branch_id' };
@@ -1156,7 +1406,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   if (url.pathname === '/api/workforce/time-entries' && request.method === 'GET') {
     const tenantId = url.searchParams.get('tenantId') || '';
     if (!tenantId) throw new HttpError(400, 'Tenant ID is required.');
-    await requireTenantRole(request, env, tenantId, ['owner', 'admin', 'manager']);
+    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager'], { allowReadOnly: true });
     const from = url.searchParams.get('from');
     const to = url.searchParams.get('to');
     if (!isDate(from) || !isDate(to) || from! > to! || daysBetween(from!, to!) > 366) {
@@ -1166,6 +1416,9 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       `SELECT te.id, te.employee_id AS employeeId, e.name AS employeeName, te.branch_id AS branchId, te.clock_in AS clockIn,
         te.clock_out AS clockOut, te.break_minutes AS breakMinutes, te.notes, te.status,
         te.approved_by AS approvedBy, te.approved_at AS approvedAt,
+        te.overtime_minutes AS overtimeMinutes, te.overtime_status AS overtimeStatus,
+        te.overtime_requested_at AS overtimeRequestedAt, te.overtime_reviewed_by AS overtimeReviewedBy,
+        te.overtime_reviewed_at AS overtimeReviewedAt,
         COALESCE(te.pay_type, e.pay_type) AS payType,
         COALESCE(te.pay_rate_minor, e.pay_rate_minor) AS payRateMinor,
         COALESCE(te.pay_period, e.pay_period) AS payPeriod,
@@ -1183,9 +1436,16 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
           ? Math.max(0, Date.parse(entry.clockOut) - Date.parse(String(entry.clockIn)) - Number(entry.breakMinutes) * 60_000)
           : null;
         const hours = duration === null ? null : Math.round(duration / 36_000) / 100;
+        const overtimeMinutes = Number(entry.overtimeMinutes) || 0;
+        const overtimeHours = entry.overtimeStatus === 'approved'
+          ? Math.min(hours ?? 0, Math.round(overtimeMinutes / 60 * 100) / 100)
+          : 0;
+        const regularHours = hours === null ? null : Math.round((hours - overtimeHours) * 100) / 100;
         return {
           ...entry,
           hours,
+          regularHours,
+          overtimeHours,
           grossPayMinor: mayViewPay && hours !== null && entry.payType === 'hourly'
             ? Math.round(hours * Number(entry.payRateMinor))
             : null,
@@ -1203,6 +1463,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     if (user.role === 'platform_admin' || !user.tenantId || !user.employeeId || body.tenantId !== user.tenantId) {
       throw new HttpError(403, 'You are not allowed to clock time for this tenant.');
     }
+    await assertTenantWritable(db, user.tenantId);
     if (!['clock_in', 'clock_out', 'start_break', 'end_break'].includes(String(body.action))) {
       throw new HttpError(400, 'Invalid clock action.');
     }
@@ -1258,12 +1519,58 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     await audit(db, user.id, user.tenantId, 'time.clock_out', 'time_entry', String(active.id), { at: stamp });
     return json({ success: true, action: body.action, entryId: active.id, timestamp: stamp });
   }
+  if (url.pathname === '/api/workforce/overtime/request' && request.method === 'POST') {
+    requireSameOrigin(request);
+    const body = await readJson<{ tenantId?: unknown; minutes?: unknown }>(request);
+    if (user.role === 'platform_admin' || !user.tenantId || !user.employeeId || body.tenantId !== user.tenantId) {
+      throw new HttpError(403, 'You are not allowed to log overtime for this tenant.');
+    }
+    await assertTenantWritable(db, user.tenantId);
+    const minutes = positiveIntegerOrZero(body.minutes, 'overtime minutes');
+    if (minutes < 15 || minutes > 12 * 60) {
+      throw new HttpError(400, 'Overtime must be between 15 minutes and 12 hours.');
+    }
+    const active = await db.prepare(
+      `SELECT id, overtime_minutes AS overtimeMinutes, overtime_status AS overtimeStatus
+       FROM time_entries WHERE tenant_id = ? AND employee_id = ? AND clock_out IS NULL`
+    ).bind(user.tenantId, user.employeeId).first<Record<string, unknown>>();
+    if (!active) throw new HttpError(409, 'Start a shift before logging overtime.');
+    const stamp = new Date().toISOString();
+    await db.prepare(
+      `UPDATE time_entries SET overtime_minutes = MAX(overtime_minutes, ?), overtime_status = 'requested',
+         overtime_requested_at = COALESCE(overtime_requested_at, ?), updated_at = ?
+       WHERE id = ? AND tenant_id = ?`
+    ).bind(minutes, stamp, stamp, active.id, user.tenantId).run();
+    await audit(db, user.id, user.tenantId, 'time.overtime_requested', 'time_entry', String(active.id), { minutes });
+    return json({ success: true, overtimeMinutes: minutes, overtimeStatus: 'requested' });
+  }
+  if (url.pathname === '/api/workforce/overtime/review' && request.method === 'POST') {
+    requireSameOrigin(request);
+    if (!user.tenantId) throw new HttpError(403, 'Tenant membership is required.');
+    requireRole(user, ['owner', 'admin', 'manager']);
+    const body = await readJson<{ tenantId?: unknown; entryId?: unknown; decision?: unknown }>(request);
+    if (body.tenantId !== user.tenantId) throw new HttpError(403, 'Tenant scope does not match this account.');
+    await assertTenantWritable(db, user.tenantId);
+    if (typeof body.entryId !== 'string' || !['approved', 'rejected'].includes(String(body.decision))) {
+      throw new HttpError(400, 'Entry ID and overtime decision are required.');
+    }
+    const stamp = new Date().toISOString();
+    const result = await db.prepare(
+      `UPDATE time_entries SET overtime_status = ?, overtime_reviewed_by = ?, overtime_reviewed_at = ?,
+         overtime_minutes = CASE WHEN ? = 'rejected' THEN 0 ELSE overtime_minutes END, updated_at = ?
+       WHERE id = ? AND tenant_id = ? AND overtime_status = 'requested'`
+    ).bind(body.decision, user.id, stamp, body.decision, stamp, body.entryId, user.tenantId).run();
+    if (changedRows(result) === 0) throw new HttpError(404, 'A pending overtime request was not found.');
+    await audit(db, user.id, user.tenantId, `time.overtime_${body.decision}`, 'time_entry', body.entryId, {});
+    return json({ success: true });
+  }
   if (url.pathname === '/api/workforce/timesheets/approve' && request.method === 'POST') {
     requireSameOrigin(request);
     if (!user.tenantId) throw new HttpError(403, 'Tenant membership is required.');
     requireRole(user, ['owner', 'admin', 'manager']);
     const body = await readJson<{ tenantId?: unknown; entryId?: unknown; decision?: unknown }>(request);
     if (body.tenantId !== user.tenantId) throw new HttpError(403, 'Tenant scope does not match this account.');
+    await assertTenantWritable(db, user.tenantId);
     if (typeof body.entryId !== 'string' || !['approved', 'rejected'].includes(String(body.decision))) {
       throw new HttpError(400, 'Entry ID and approval decision are required.');
     }
@@ -1280,7 +1587,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     requireSameOrigin(request);
     const body = await readJson<{ tenantId?: unknown; clockIn?: unknown; clockOut?: unknown; breakMinutes?: unknown; reason?: unknown }>(request);
     if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
-    const actor = await requireTenantRole(request, env, body.tenantId, ['owner', 'admin', 'manager']);
+    const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin', 'manager']);
     const reason = boundedString(body.reason, 'correction reason', 5, 500);
     const existing = await db.prepare(
       `SELECT clock_in AS clockIn, clock_out AS clockOut, break_minutes AS breakMinutes, status
@@ -1325,29 +1632,35 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     if (!tenantId || !isDate(from) || !isDate(to) || from > to || daysBetween(from, to) > 366) {
       throw new HttpError(400, 'Tenant and a valid date range of at most 366 days are required.');
     }
-    await requireTenantRole(request, env, tenantId, ['owner', 'admin']);
+    const { access } = await requireTenantAccess(request, env, tenantId, ['owner', 'admin'], { allowReadOnly: true });
+    assertFeature(access.entitlements, 'reports', access.planName);
     const { results } = await db.prepare(
       `SELECT e.name, e.role, COALESCE(te.pay_type, e.pay_type) AS payType,
         COALESCE(te.pay_rate_minor, e.pay_rate_minor) AS payRateMinor,
         COALESCE(te.pay_period, e.pay_period) AS payPeriod, COALESCE(te.currency, e.currency) AS currency,
         te.clock_in AS clockIn, te.clock_out AS clockOut,
-        te.break_minutes AS breakMinutes, te.status
+        te.break_minutes AS breakMinutes, te.status,
+        te.overtime_minutes AS overtimeMinutes, te.overtime_status AS overtimeStatus
        FROM time_entries te JOIN employees e ON e.id = te.employee_id AND e.tenant_id = te.tenant_id
        WHERE te.tenant_id = ? AND te.clock_in >= ? AND te.clock_in < ? AND te.status = 'approved'
        ORDER BY e.name, te.clock_in LIMIT 5000`
     ).bind(tenantId, `${from}T00:00:00.000Z`, `${shiftDate(to, 1)}T00:00:00.000Z`)
       .all<Record<string, unknown>>();
-    const rows: (string | number | null)[][] = [['Employee', 'Role', 'Clock in (UTC)', 'Clock out (UTC)', 'Break minutes', 'Hours', 'Pay type', 'Configured rate (minor units)', 'Gross pay (minor units)', 'Currency']];
+    const rows: (string | number | null)[][] = [['Employee', 'Role', 'Clock in (UTC)', 'Clock out (UTC)', 'Break minutes', 'Regular hours', 'Overtime hours', 'Hours', 'Pay type', 'Configured rate (minor units)', 'Gross pay (minor units)', 'Currency']];
     for (const entry of results) {
       const duration = entry.clockOut
         ? Math.max(0, Date.parse(String(entry.clockOut)) - Date.parse(String(entry.clockIn)) - Number(entry.breakMinutes) * 60_000)
         : 0;
       const hours = Math.round(duration / 36_000) / 100;
+      const overtimeHours = entry.overtimeStatus === 'approved'
+        ? Math.min(hours, Math.round(Number(entry.overtimeMinutes || 0) / 60 * 100) / 100)
+        : 0;
+      const regularHours = Math.round((hours - overtimeHours) * 100) / 100;
       const grossMinor = entry.payType === 'hourly' ? Math.round(hours * Number(entry.payRateMinor)) : '';
       rows.push([
         String(entry.name || ''), String(entry.role || ''), String(entry.clockIn || ''),
         entry.clockOut === null ? '' : String(entry.clockOut || ''), Number(entry.breakMinutes || 0),
-        hours, String(entry.payType || ''), Number(entry.payRateMinor || 0), grossMinor, String(entry.currency || '')
+        regularHours, overtimeHours, hours, String(entry.payType || ''), Number(entry.payRateMinor || 0), grossMinor, String(entry.currency || '')
       ]);
     }
     const csv = rows.map(row => row.map(csvCell).join(',')).join('\r\n');
@@ -1360,7 +1673,400 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       }
     });
   }
+  if (url.pathname === '/api/workforce/invites' && request.method === 'GET') {
+    const tenantId = url.searchParams.get('tenantId') || '';
+    if (!tenantId) throw new HttpError(400, 'Tenant ID is required.');
+    await requireTenantAccess(request, env, tenantId, ['owner', 'admin'], { allowReadOnly: true });
+    const { results } = await db.prepare(
+      `SELECT i.id, i.employee_id AS employeeId, i.invite_name AS inviteName, i.role,
+        i.expires_at AS expiresAt, i.requires_setup AS requiresSetup, i.used_at AS usedAt,
+        i.revoked, i.created_at AS createdAt, e.name AS employeeName
+       FROM employee_invites i LEFT JOIN employees e ON e.id = i.employee_id AND e.tenant_id = i.tenant_id
+       WHERE i.tenant_id = ? ORDER BY i.created_at DESC LIMIT 200`
+    ).bind(tenantId).all<Record<string, unknown>>();
+    return json({
+      success: true,
+      invites: results.map(row => ({
+        id: row.id,
+        employeeId: row.employeeId,
+        name: row.employeeName || row.inviteName || 'Team member',
+        role: row.role,
+        expiresAt: row.expiresAt,
+        requiresSetup: Number(row.requiresSetup) === 1,
+        usedAt: row.usedAt,
+        revoked: Number(row.revoked) === 1,
+        createdAt: row.createdAt
+      }))
+    });
+  }
+  if (url.pathname === '/api/workforce/invites' && request.method === 'POST') {
+    requireSameOrigin(request);
+    const body = await readJson<{
+      tenantId?: unknown; employeeId?: unknown; name?: unknown; role?: unknown; pin?: unknown; payType?: unknown;
+    }>(request);
+    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
+    let employeeId: string | null = null;
+    let requiresSetup = 0;
+    let previewName = '';
+
+    if (typeof body.employeeId === 'string' && body.employeeId) {
+      const existing = await db.prepare(
+        'SELECT id, name, role FROM employees WHERE tenant_id = ? AND id = ? AND active = 1'
+      ).bind(body.tenantId, body.employeeId).first<{ id: string; name: string; role: string }>();
+      if (!existing) throw new HttpError(404, 'Employee was not found.');
+      employeeId = existing.id;
+      previewName = existing.name;
+    } else {
+      const name = boundedString(body.name, 'employee name', 2, 120);
+      const role = body.role;
+      if (!['manager', 'teamlead', 'staff'].includes(String(role))) throw new HttpError(400, 'Invalid employee role.');
+      previewName = name;
+      const hasPin = typeof body.pin === 'string' && /^\d{6,8}$/.test(body.pin);
+      // Reserve a slot now: existing active employees + other pending new-hire invites.
+      const usage = await db.prepare(
+        `SELECT (SELECT COUNT(*) FROM employees WHERE tenant_id = ? AND active = 1) AS employees,
+                (SELECT COUNT(*) FROM employee_invites WHERE tenant_id = ? AND employee_id IS NULL AND revoked = 0) AS pending`
+      ).bind(body.tenantId, body.tenantId).first<{ employees: number; pending: number }>();
+      const access = await loadTenantAccess(db, body.tenantId);
+      const limit = limitOf(access.entitlements, 'max_employees');
+      if (Number(usage?.employees || 0) + Number(usage?.pending || 0) + 1 > limit) {
+        throw new HttpError(409, `This would exceed the ${limit} employees allowed on the ${access.planName} plan. Upgrade to add more.`);
+      }
+
+      const pinPepper = env.EMPLOYEE_PIN_PEPPER;
+      if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'Employee sign-in is not configured.');
+      if (hasPin) {
+        const newEmployeeId = id();
+        const nowIso = new Date().toISOString();
+        const credentials = await hashPassword(String(body.pin));
+        const lookupHash = await hmacSha256(pinPepper, `${body.tenantId}:${body.pin}`);
+        const userEmail = `${newEmployeeId}@employee.invalid`;
+        await db.batch([
+          db.prepare(
+            `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, employee_id, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+          ).bind(newEmployeeId, userEmail, name, credentials.hash, credentials.salt, role, body.tenantId, newEmployeeId, nowIso),
+          db.prepare(
+            `INSERT INTO employees
+             (id, tenant_id, user_id, name, pin_hash, pin_salt, pin_lookup_hash, role, active, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+          ).bind(newEmployeeId, body.tenantId, newEmployeeId, name, credentials.hash, credentials.salt, lookupHash, role, nowIso, nowIso),
+          db.prepare(
+            `INSERT INTO audit_events (id, tenant_id, actor_id, action, entity_type, entity_id, created_at)
+             VALUES (?, ?, ?, 'employee.invited', 'employee', ?, ?)`
+          ).bind(id(), body.tenantId, actor.id, newEmployeeId, nowIso)
+        ]).catch(async error => {
+          const duplicatePin = await db.prepare(
+            'SELECT id FROM employees WHERE tenant_id = ? AND pin_lookup_hash = ?'
+          ).bind(body.tenantId, lookupHash).first<{ id: string }>();
+          if (duplicatePin) throw new HttpError(409, 'This PIN is already assigned to an employee.');
+          throw error;
+        });
+        employeeId = newEmployeeId;
+        requiresSetup = 0;
+      } else {
+        // No PIN yet: the invitee sets their own PIN on first open, which creates the employee.
+        employeeId = null;
+        requiresSetup = 1;
+      }
+    }
+
+    const token = randomToken(32);
+    const tokenHash = await sha256(token);
+    const inviteId = id();
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    await db.prepare(
+      `INSERT INTO employee_invites
+       (id, tenant_id, employee_id, invite_name, token_hash, role, expires_at, requires_setup, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      inviteId, body.tenantId, employeeId, previewName, tokenHash,
+      typeof body.role === 'string' ? body.role : 'staff', expiresAt, requiresSetup, actor.id, now
+    ).run();
+    await audit(db, actor.id, body.tenantId, 'invite.created', 'employee_invite', inviteId, { employeeId, requiresSetup });
+
+    const base = env.APP_BASE_URL || new URL(request.url).origin;
+    return json({
+      success: true,
+      invite: {
+        id: inviteId,
+        token,
+        url: `${base}/?invite=${encodeURIComponent(token)}`,
+        employeeId,
+        name: previewName,
+        role: typeof body.role === 'string' ? body.role : 'staff',
+        expiresAt,
+        requiresSetup: requiresSetup === 1
+      }
+    }, 201);
+  }
+
+  const inviteActionMatch = url.pathname.match(/^\/api\/workforce\/invites\/([^/]+)(?:\/(revoke|regenerate))?$/);
+  if (inviteActionMatch && request.method === 'POST') {
+    requireSameOrigin(request);
+    const body = await readJson<{ tenantId?: unknown }>(request);
+    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
+    const inviteId = inviteActionMatch[1];
+    const action = inviteActionMatch[2];
+    const invite = await db.prepare(
+      'SELECT id, employee_id AS employeeId, role, invite_name AS inviteName FROM employee_invites WHERE id = ? AND tenant_id = ?'
+    ).bind(inviteId, body.tenantId).first<{ id: string; employeeId: string | null; role: string; inviteName: string | null }>();
+    if (!invite) throw new HttpError(404, 'Invite was not found.');
+
+    if (action === 'revoke' || request.method === 'POST' && !action) {
+      await db.prepare('UPDATE employee_invites SET revoked = 1 WHERE id = ? AND tenant_id = ?')
+        .bind(inviteId, body.tenantId).run();
+      await audit(db, actor.id, body.tenantId, 'invite.revoked', 'employee_invite', inviteId, {});
+      return json({ success: true, revoked: true });
+    }
+    if (action === 'regenerate') {
+      const token = randomToken(32);
+      const tokenHash = await sha256(token);
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      await db.prepare(
+        `UPDATE employee_invites SET token_hash = ?, expires_at = ?, revoked = 0, used_at = NULL, created_at = ?
+         WHERE id = ? AND tenant_id = ?`
+      ).bind(tokenHash, expiresAt, new Date().toISOString(), inviteId, body.tenantId).run();
+      const base = env.APP_BASE_URL || new URL(request.url).origin;
+      await audit(db, actor.id, body.tenantId, 'invite.regenerated', 'employee_invite', inviteId, {});
+      return json({
+        success: true,
+        invite: { id: inviteId, token, url: `${base}/?invite=${encodeURIComponent(token)}`, expiresAt }
+      });
+    }
+    throw new HttpError(405, 'Method not allowed.');
+  }
+  if (url.pathname.match(/^\/api\/workforce\/invites\/[^/]+$/) && request.method === 'DELETE') {
+    requireSameOrigin(request);
+    const body = await readJson<{ tenantId?: unknown }>(request);
+    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
+    const inviteId = url.pathname.split('/').pop() || '';
+    const result = await db.prepare('DELETE FROM employee_invites WHERE id = ? AND tenant_id = ?')
+      .bind(inviteId, body.tenantId).run();
+    if (changedRows(result) === 0) throw new HttpError(404, 'Invite was not found.');
+    await audit(db, actor.id, body.tenantId, 'invite.deleted', 'employee_invite', inviteId, {});
+    return json({ success: true, deleted: true });
+  }
+
+  const pinResetMatch = url.pathname.match(/^\/api\/workforce\/employees\/([^/]+)\/pin$/);
+  if (pinResetMatch && request.method === 'POST') {
+    requireSameOrigin(request);
+    const body = await readJson<{ tenantId?: unknown; pin?: unknown; disable?: unknown }>(request);
+    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
+    const pinPepper = env.EMPLOYEE_PIN_PEPPER;
+    if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'Employee sign-in is not configured.');
+    const employeeId = pinResetMatch[1];
+    const employee = await db.prepare(
+      'SELECT id, user_id AS userId FROM employees WHERE id = ? AND tenant_id = ?'
+    ).bind(employeeId, body.tenantId).first<{ id: string; userId: string }>();
+    if (!employee) throw new HttpError(404, 'Employee was not found.');
+
+    if (body.disable === true) {
+      await db.prepare(
+        `UPDATE employees SET pin_lookup_hash = ?, active = 0, updated_at = ? WHERE id = ? AND tenant_id = ?`
+      ).bind(await hmacSha256(pinPepper, `${body.tenantId}:disabled:${randomToken(8)}`), new Date().toISOString(), employeeId, body.tenantId).run();
+      await db.prepare('UPDATE users SET active = 0 WHERE id = ? AND tenant_id = ?')
+        .bind(employee.userId, body.tenantId).run();
+      await audit(db, actor.id, body.tenantId, 'employee.pin_disabled', 'employee', employeeId, {});
+      return json({ success: true, disabled: true });
+    }
+
+    const pin = String(body.pin || '');
+    if (!/^\d{6,8}$/.test(pin)) throw new HttpError(400, 'Employee PIN must contain 6–8 digits.');
+    const credentials = await hashPassword(pin);
+    const lookupHash = await hmacSha256(pinPepper, `${body.tenantId}:${pin}`);
+    const duplicate = await db.prepare(
+      'SELECT id FROM employees WHERE tenant_id = ? AND pin_lookup_hash = ? AND id != ?'
+    ).bind(body.tenantId, lookupHash, employeeId).first<{ id: string }>();
+    if (duplicate) throw new HttpError(409, 'This PIN is already assigned to another employee.');
+    await db.batch([
+      db.prepare(
+        `UPDATE employees SET pin_hash = ?, pin_salt = ?, pin_lookup_hash = ?,
+         failed_pin_attempts = 0, pin_locked_until = NULL, updated_at = ?
+         WHERE id = ? AND tenant_id = ?`
+      ).bind(credentials.hash, credentials.salt, lookupHash, new Date().toISOString(), employeeId, body.tenantId),
+      db.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ? AND tenant_id = ?')
+        .bind(credentials.hash, credentials.salt, employee.userId, body.tenantId),
+      db.prepare(
+        `INSERT INTO audit_events (id, tenant_id, actor_id, action, entity_type, entity_id, created_at)
+         VALUES (?, ?, ?, 'employee.pin_reset', 'employee', ?, ?)`
+      ).bind(id(), body.tenantId, actor.id, employeeId, new Date().toISOString())
+    ]);
+    return json({ success: true, pinReset: true });
+  }
+
   throw new HttpError(404, 'Workforce route was not found.');
+}
+
+async function inviteRequest(request: Request, env: Env, url: URL): Promise<Response> {
+  const db = requireDatabase(env);
+  const parts = url.pathname.split('/').filter(Boolean); // ['api','invite',token,(action?)]
+  const token = decodeURIComponent(parts[2] || '');
+  if (!token || token.length < 16 || token.length > 256) throw new HttpError(404, 'This invite link is not valid.');
+  const tokenHash = await sha256(token);
+  const invite = await db.prepare(
+    `SELECT i.id, i.tenant_id AS tenantId, i.employee_id AS employeeId, i.invite_name AS inviteName,
+            i.role, i.expires_at AS expiresAt, i.requires_setup AS requiresSetup, i.used_at AS usedAt,
+            i.revoked, t.name AS tenantName
+     FROM employee_invites i JOIN tenants t ON t.id = i.tenant_id
+     WHERE i.token_hash = ?`
+  ).bind(tokenHash).first<{
+    id: string; tenantId: string; employeeId: string | null; inviteName: string | null;
+    role: string; expiresAt: string; requiresSetup: number; usedAt: string | null;
+    revoked: number; tenantName: string;
+  }>();
+  if (!invite || Number(invite.revoked) === 1) throw new HttpError(404, 'This invite link is no longer active.');
+  if (invite.expiresAt < new Date().toISOString()) {
+    throw new HttpError(410, 'This invite link has expired. Ask your manager for a new link.');
+  }
+  const action = parts[3];
+  const requiresSetup = Number(invite.requiresSetup) === 1 && !invite.usedAt;
+
+  if (request.method === 'GET' && !action) {
+    let displayName = invite.inviteName || 'Team member';
+    if (invite.employeeId) {
+      const employee = await db.prepare(
+        'SELECT name FROM employees WHERE id = ? AND tenant_id = ?'
+      ).bind(invite.employeeId, invite.tenantId).first<{ name: string }>();
+      if (employee?.name) displayName = employee.name;
+    }
+    return json({
+      success: true,
+      invite: {
+        tenantName: invite.tenantName,
+        employeeName: displayName,
+        role: invite.role,
+        requiresPinSetup: requiresSetup,
+        expiresAt: invite.expiresAt
+      }
+    });
+  }
+
+  requireSameOrigin(request);
+  const pinPepper = env.EMPLOYEE_PIN_PEPPER;
+  if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'Employee sign-in is not configured.');
+  const body = await readJson<{ pin?: unknown }>(request);
+  const pin = String(body.pin || '');
+  if (!/^\d{6,8}$/.test(pin)) throw new HttpError(400, 'Enter a valid 6–8 digit PIN.');
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  await enforceLoginRateLimit(db, `invite:${ip}:${invite.id}`);
+
+  if (!action) {
+    // First-time setup: the invitee chooses a PIN, which creates the employee record.
+    if (!requiresSetup) throw new HttpError(409, 'This invite has already been activated. Sign in with your PIN.');
+    if (!invite.inviteName) throw new HttpError(404, 'This invite is incomplete. Ask your manager for a new link.');
+    const access = await loadTenantAccess(db, invite.tenantId);
+    assertWritable(access);
+    const employeeCount = await db.prepare(
+      'SELECT COUNT(*) AS count FROM employees WHERE tenant_id = ? AND active = 1'
+    ).bind(invite.tenantId).first<{ count: number }>();
+    if (Number(employeeCount?.count || 0) + 1 > limitOf(access.entitlements, 'max_employees')) {
+      throw new HttpError(409, `Your team is already at the ${access.planName} employee limit. Upgrade to finish onboarding.`);
+    }
+    const role = ['admin', 'manager', 'teamlead', 'staff'].includes(invite.role) ? invite.role : 'staff';
+    const credentials = await hashPassword(pin);
+    const lookupHash = await hmacSha256(pinPepper, `${invite.tenantId}:${pin}`);
+    const duplicate = await db.prepare(
+      'SELECT id FROM employees WHERE tenant_id = ? AND pin_lookup_hash = ?'
+    ).bind(invite.tenantId, lookupHash).first<{ id: string }>();
+    if (duplicate) throw new HttpError(409, 'This PIN is already assigned to an employee.');
+    const newEmployeeId = id();
+    const now = new Date().toISOString();
+    const userEmail = `${newEmployeeId}@employee.invalid`;
+    await db.batch([
+      db.prepare(
+        `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, employee_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+      ).bind(newEmployeeId, userEmail, invite.inviteName, credentials.hash, credentials.salt, role, invite.tenantId, newEmployeeId, now),
+      db.prepare(
+        `INSERT INTO employees
+         (id, tenant_id, user_id, name, pin_hash, pin_salt, pin_lookup_hash, role, active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+      ).bind(newEmployeeId, invite.tenantId, newEmployeeId, invite.inviteName, credentials.hash, credentials.salt, lookupHash, role, now, now),
+      db.prepare(
+        'UPDATE employee_invites SET employee_id = ?, requires_setup = 0, used_at = ? WHERE id = ?'
+      ).bind(newEmployeeId, now, invite.id),
+      db.prepare(
+        `INSERT INTO audit_events (id, tenant_id, actor_id, action, entity_type, entity_id, created_at)
+         VALUES (?, ?, ?, 'employee.invite_activated', 'employee', ?, ?)`
+      ).bind(id(), invite.tenantId, newEmployeeId, newEmployeeId, now)
+    ]);
+    return createSession(db, env, {
+      id: newEmployeeId, email: userEmail, name: invite.inviteName, role: role as AuthenticatedUser['role'],
+      tenantId: invite.tenantId, employeeId: newEmployeeId, emailVerified: true
+    });
+  }
+
+  if (action === 'login') {
+    if (requiresSetup) throw new HttpError(409, 'Set your PIN first by opening your invite link.');
+    if (!invite.employeeId) throw new HttpError(404, 'Invite employee was not found.');
+    const employee = await db.prepare(
+      `SELECT u.id, u.email, u.name, u.role, u.tenant_id AS tenantId, u.employee_id AS employeeId,
+              u.email_verified AS emailVerified, e.pin_hash AS pinHash, e.pin_salt AS pinSalt,
+              e.failed_pin_attempts AS failedAttempts, e.pin_locked_until AS lockedUntil
+       FROM employees e JOIN users u ON u.id = e.user_id
+       WHERE e.tenant_id = ? AND e.id = ? AND e.active = 1 AND u.active = 1`
+    ).bind(invite.tenantId, invite.employeeId).first<{
+      id: string; email: string; name: string; role: AuthenticatedUser['role'];
+      tenantId: string; employeeId: string; emailVerified: number;
+      pinHash: string; pinSalt: string; failedAttempts: number; lockedUntil: string | null;
+    }>();
+    if (!employee) throw new HttpError(401, 'PIN is incorrect.');
+    if (employee.lockedUntil && employee.lockedUntil > new Date().toISOString()) {
+      throw new HttpError(429, 'Too many incorrect attempts. This PIN is temporarily locked. Try again shortly.');
+    }
+    const candidate = await hashPassword(pin, employee.pinSalt);
+    if (candidate.hash !== employee.pinHash) {
+      const attempts = Number(employee.failedAttempts || 0) + 1;
+      const lockUntil = attempts >= 5 ? new Date(Date.now() + 15 * 60_000).toISOString() : null;
+      await db.prepare(
+        'UPDATE employees SET failed_pin_attempts = ?, pin_locked_until = ? WHERE id = ? AND tenant_id = ?'
+      ).bind(attempts, lockUntil, invite.employeeId, invite.tenantId).run();
+      throw new HttpError(401, 'PIN is incorrect.');
+    }
+    await db.prepare(
+      'UPDATE employees SET failed_pin_attempts = 0, pin_locked_until = NULL WHERE id = ? AND tenant_id = ?'
+    ).bind(invite.employeeId, invite.tenantId).run();
+    return createSession(db, env, {
+      id: employee.id, email: employee.email, name: employee.name, role: employee.role,
+      tenantId: employee.tenantId, employeeId: employee.employeeId,
+      emailVerified: Number(employee.emailVerified) === 1
+    });
+  }
+
+  throw new HttpError(405, 'Method not allowed.');
+}
+
+async function assertTenantWritable(db: D1Database, tenantId: string): Promise<void> {
+  assertWritable(await loadTenantAccess(db, tenantId));
+}
+
+function safeJson(raw: string | null | undefined): unknown {
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+async function adminAudit(
+  db: D1Database,
+  actorId: string | null,
+  action: string,
+  entityType: string,
+  entityId: string,
+  details: unknown
+): Promise<void> {
+  await db.prepare(
+    `INSERT INTO admin_audit_log (id, actor_id, action, entity_type, entity_id, details_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id(), actorId, action, entityType, entityId, JSON.stringify(details ?? {}), new Date().toISOString()).run();
 }
 
 async function audit(

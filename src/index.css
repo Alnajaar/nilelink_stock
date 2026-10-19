@@ -26,3 +26,27 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.6);
 }
+
+/* Isolated print output for purchase orders and reports */
+@media print {
+  body {
+    background: #ffffff;
+  }
+  body * {
+    visibility: hidden !important;
+  }
+  .po-print-area,
+  .po-print-area * {
+    visibility: visible !important;
+  }
+  .po-print-area {
+    position: absolute !important;
+    left: 0;
+    top: 0;
+    width: 100%;
+    padding: 10mm;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Coffee,
   Building2,
@@ -50,7 +50,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [calcBranches, setCalcBranches] = useState<number>(1);
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('plan-pro');
+  const [logoFailed, setLogoFailed] = useState(false);
   const featureIcons = [Brain, ShieldAlert, BellRing, FileSpreadsheet, WifiOff, Globe];
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [publicContent.logoUrl]);
 
   // Find recommended plan for calculator
   const recommendedPlan = calcBranches === 1 ? plans[0] : calcBranches <= 2 ? plans[1] : plans[2];
@@ -88,9 +93,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-500 to-amber-700 flex items-center justify-center text-white shadow-lg shadow-amber-900/40 overflow-hidden">
-              {publicContent.logoUrl
-                ? <img src={publicContent.logoUrl} alt="" className="w-full h-full object-cover" />
-                : <Coffee className="w-5 h-5" />}
+              {logoFailed
+                ? <Coffee className="w-5 h-5" />
+                : publicContent.logoUrl
+                  ? <img src={publicContent.logoUrl} alt="" className="w-full h-full object-contain"
+                      onError={() => setLogoFailed(true)} />
+                  : <Coffee className="w-5 h-5" />}
             </div>
             <div>
               <span className="text-base font-extrabold tracking-tight text-white block leading-none">

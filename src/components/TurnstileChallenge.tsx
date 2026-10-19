@@ -24,11 +24,13 @@ declare global {
 interface TurnstileChallengeProps {
   token: string;
   onTokenChange: (token: string) => void;
+  onStatus?: (available: boolean) => void;
 }
 
-export const TurnstileChallenge: React.FC<TurnstileChallengeProps> = ({ token, onTokenChange }) => {
+export const TurnstileChallenge: React.FC<TurnstileChallengeProps> = ({ token, onTokenChange, onStatus }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const callbackRef = useRef(onTokenChange);
+  const statusRef = useRef(onStatus);
   const [siteKey, setSiteKey] = useState<string | null>(null);
   const [error, setError] = useState('');
 
@@ -37,16 +39,23 @@ export const TurnstileChallenge: React.FC<TurnstileChallengeProps> = ({ token, o
   }, [onTokenChange]);
 
   useEffect(() => {
+    statusRef.current = onStatus;
+  }, [onStatus]);
+
+  useEffect(() => {
     let active = true;
     ApiService.getTurnstileSiteKey().then(key => {
       if (!active) return;
       if (!key) {
-        setError('Account verification is not configured.');
+        statusRef.current?.(false);
         return;
       }
       setSiteKey(key);
+      statusRef.current?.(true);
     }).catch(reason => {
-      if (active) setError(reason instanceof Error ? reason.message : 'Could not load verification.');
+      if (!active) return;
+      statusRef.current?.(false);
+      setError(reason instanceof Error ? reason.message : 'Could not load verification.');
     });
     return () => { active = false; };
   }, []);

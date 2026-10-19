@@ -12,6 +12,8 @@ interface PinLoginProps {
   onLoginSuccess: (user: Employee) => void;
   onLicenseRenewed: () => void;
   onGoToLanding?: () => void;
+  logoUrl?: string;
+  brandName?: string;
 }
 
 export const PinLogin: React.FC<PinLoginProps> = ({
@@ -22,7 +24,9 @@ export const PinLogin: React.FC<PinLoginProps> = ({
   onVerifyPin,
   onLoginSuccess,
   onLicenseRenewed,
-  onGoToLanding
+  onGoToLanding,
+  logoUrl,
+  brandName
 }) => {
   const [pin, setPin] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -33,6 +37,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
   const [inputAccessCode, setInputAccessCode] = useState('');
   const [showCodeInput, setShowCodeInput] = useState(false);
   const [isCheckingPin, setIsCheckingPin] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
 
   const handleKeyPress = (digit: string) => {
     if (pin.length < 8) {
@@ -206,11 +211,20 @@ export const PinLogin: React.FC<PinLoginProps> = ({
       {/* Center Keypad Card */}
       <div className="max-w-sm w-full mx-auto my-auto bg-slate-800/90 backdrop-blur-xl border border-slate-700/80 rounded-3xl p-6 sm:p-8 shadow-2xl">
         <div className="text-center mb-6">
-          <div className="w-14 h-14 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center justify-center mx-auto mb-3 text-amber-400 shadow-inner">
-            <Coffee className="w-7 h-7" />
+          <div className="w-14 h-14 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center justify-center mx-auto mb-3 text-amber-400 shadow-inner overflow-hidden">
+            {logoUrl && !logoFailed ? (
+              <img
+                src={logoUrl}
+                alt={`${brandName || cafe.name} logo`}
+                className="w-full h-full object-contain"
+                onError={() => setLogoFailed(true)}
+              />
+            ) : (
+              <Coffee className="w-7 h-7" />
+            )}
           </div>
           <h1 className="text-xl font-bold text-white tracking-tight">{cafe.name}</h1>
-          <p className="text-xs text-slate-400 mt-1">Enter your staff PIN to sign in</p>
+          <p className="text-xs text-slate-400 mt-1">{brandName || 'NileLink Stock'} · Enter your staff PIN to sign in</p>
         </div>
 
         {/* PIN Dots Display */}

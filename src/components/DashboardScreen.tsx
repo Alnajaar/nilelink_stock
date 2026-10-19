@@ -13,7 +13,11 @@ import {
   Layers,
   Sparkles,
   FileSpreadsheet,
-  ShieldAlert
+  ShieldAlert,
+  PackagePlus,
+  Users,
+  Truck,
+  Settings2
 } from 'lucide-react';
 import { StockItem, CafeTenant } from '../types/stock';
 import { ExcelService } from '../services/excelService';
@@ -32,6 +36,9 @@ interface DashboardScreenProps {
     totalValue: number;
   };
   onNavigateTab: (tab: any) => void;
+  onOpenAddItem: () => void;
+  canManage: boolean;
+  isAdmin: boolean;
   onShowToast: (msg: string, type?: 'ok' | 'err') => void;
 }
 
@@ -40,11 +47,26 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   items,
   metrics,
   onNavigateTab,
+  onOpenAddItem,
+  canManage,
+  isAdmin,
   onShowToast
 }) => {
   const lowStockItems = items
     .filter(i => i.currentStock <= i.minLevel)
     .sort((a, b) => (a.currentStock - a.minLevel) - (b.currentStock - b.minLevel));
+
+  const welcomeData = cafe.welcome || {};
+  const welcome = {
+    title: welcomeData.title || '',
+    body: welcomeData.body || '',
+    imageUrl: welcomeData.imageUrl || '',
+    highlights: welcomeData.highlights || [],
+    hasContent: Boolean(
+      welcomeData.title || welcomeData.body || welcomeData.imageUrl ||
+      (welcomeData.highlights && welcomeData.highlights.length)
+    )
+  };
 
   const handleExportCsv = () => {
     const csv = ExcelService.exportMasterStockCsv(items);
@@ -70,6 +92,36 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   return (
     <div className="space-y-6 pb-20">
+      {welcome.hasContent && (
+        <div className="rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white shadow-xs overflow-hidden">
+          <div className="flex flex-col sm:flex-row">
+            {welcome.imageUrl && (
+              <img src={welcome.imageUrl} alt="" className="sm:w-56 h-40 sm:h-auto object-cover shrink-0" />
+            )}
+            <div className="p-4 sm:p-5 flex-1 min-w-0">
+              <div className="flex items-center gap-2 text-amber-700 text-[11px] font-bold uppercase tracking-wider">
+                <Sparkles className="w-3.5 h-3.5" /> Welcome back
+              </div>
+              <h3 className="mt-1.5 text-lg font-bold text-slate-900">
+                {welcome.title || `Welcome to ${cafe.name}`}
+              </h3>
+              {welcome.body && (
+                <p className="mt-1 text-sm text-slate-600 whitespace-pre-line">{welcome.body}</p>
+              )}
+              {welcome.highlights.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {welcome.highlights.map((highlight, index) => (
+                    <span key={index} className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-100/80 px-2 py-1 rounded-lg">
+                      <CheckCircle2 className="w-3 h-3" /> {highlight}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Title & Quick Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -106,6 +158,62 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Quick Actions */}
+      {canManage && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+          <button
+            onClick={onOpenAddItem}
+            className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-emerald-300 hover:shadow-sm transition-all text-left flex items-center gap-3"
+          >
+            <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <PackagePlus className="w-4 h-4" />
+            </span>
+            <span>
+              <span className="block text-xs font-bold text-slate-900">Add Stock Item</span>
+              <span className="block text-[11px] text-slate-500">New catalog product</span>
+            </span>
+          </button>
+          <button
+            onClick={() => onNavigateTab('suppliers')}
+            className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-amber-300 hover:shadow-sm transition-all text-left flex items-center gap-3"
+          >
+            <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+              <Truck className="w-4 h-4" />
+            </span>
+            <span>
+              <span className="block text-xs font-bold text-slate-900">Add Supplier</span>
+              <span className="block text-[11px] text-slate-500">Vendor directory</span>
+            </span>
+          </button>
+          {isAdmin && (
+            <button
+              onClick={() => onNavigateTab('team')}
+              className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 hover:shadow-sm transition-all text-left flex items-center gap-3"
+            >
+              <span className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                <Users className="w-4 h-4" />
+              </span>
+              <span>
+                <span className="block text-xs font-bold text-slate-900">Add Employee</span>
+                <span className="block text-[11px] text-slate-500">Team &amp; PINs</span>
+              </span>
+            </button>
+          )}
+          <button
+            onClick={() => onNavigateTab('manage')}
+            className="bg-slate-900 rounded-2xl border border-slate-900 p-4 shadow-xs hover:bg-slate-800 transition-all text-left flex items-center gap-3 text-white"
+          >
+            <span className="w-9 h-9 rounded-xl bg-white/10 text-white flex items-center justify-center shrink-0">
+              <Settings2 className="w-4 h-4" />
+            </span>
+            <span>
+              <span className="block text-xs font-bold">Manage Everything</span>
+              <span className="block text-[11px] text-slate-300">Stock, shifts, people</span>
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* Primary KPI Grid (Matching the exact cafe dashboard numbers) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

@@ -7,6 +7,8 @@ import {
   Employee,
   BranchTransfer,
   Supplier,
+  ShiftSchedule,
+  PurchaseOrder,
   CafeTenant,
   PendingSyncAction,
   SyncActionType
@@ -870,6 +872,17 @@ export class StorageService {
     this.saveStockCounts(cafeId, counts.slice(0, 300));
     IndexedDBService.saveStockCountRecord(cafeId, record).catch(() => {});
 
+    // Reconcile system stock to the physical count so counting corrects the inventory.
+    // Mirrors the backend adjustment: overages add to stock-in, shortages count as waste.
+    item.currentStock = physicalQty;
+    if (diff > 0) {
+      item.totalIn = (item.totalIn || 0) + diff;
+    } else if (diff < 0) {
+      item.totalWaste = (item.totalWaste || 0) + Math.abs(diff);
+    }
+    item.lastUpdated = new Date().toISOString();
+    this.saveItems(cafeId, items);
+
     // Enqueue to Pending-Sync queue
     this.enqueueAction(
       cafeId,
@@ -947,6 +960,50 @@ export class StorageService {
 
   public static saveSuppliers(cafeId: string, suppliers: Supplier[]): void {
     localStorage.setItem(this.getKey(cafeId, 'suppliers'), JSON.stringify(suppliers));
+  }
+
+  // --- SHIFT SCHEDULES ---
+  public static getShiftSchedules(cafeId: string): ShiftSchedule[] {
+    const raw = localStorage.getItem(this.getKey(cafeId, 'shift_schedules'));
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public static saveShiftSchedules(cafeId: string, schedules: ShiftSchedule[]): void {
+    localStorage.setItem(this.getKey(cafeId, 'shift_schedules'), JSON.stringify(schedules));
+  }
+
+  // --- PURCHASE ORDERS ---
+  public static getPurchaseOrders(cafeId: string): PurchaseOrder[] {
+    const raw = localStorage.getItem(this.getKey(cafeId, 'purchase_orders'));
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public static savePurchaseOrders(cafeId: string, orders: PurchaseOrder[]): void {
+    localStorage.setItem(this.getKey(cafeId, 'purchase_orders'), JSON.stringify(orders));
+  }
+
+  public static upsertPurchaseOrder(cafeId: string, order: PurchaseOrder): PurchaseOrder[] {
+    const orders = this.getPurchaseOrders(cafeId);
+    const idx = orders.findIndex(o => o.id === order.id);
+    if (idx >= 0) {
+      orders[idx] = order;
+    } else {
+      orders.unshift(order);
+    }
+    this.savePurchaseOrders(cafeId, orders);
+    return orders;
   }
 
   // --- DASHBOARD METRICS ---
