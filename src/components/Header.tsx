@@ -18,6 +18,9 @@ import {
 import { Employee, LicenseInfo, CafeTenant } from '../types/stock';
 import { StorageService, SyncStatusInfo } from '../services/storageService';
 import { PWAInstallButton } from './PWAInstallButton';
+import { LanguageSwitcher } from './LanguageSwitcher';
+import { ThemeToggle } from './ThemeToggle';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface HeaderProps {
   user: Employee;
@@ -55,6 +58,7 @@ export const Header: React.FC<HeaderProps> = ({
   brandName,
   canViewPlan = false
 }) => {
+  const { t } = useI18n();
   const isExpiringSoon = license.status === 'warning' && canViewPlan;
   const [syncStatus, setSyncStatus] = useState<SyncStatusInfo>(StorageService.getSyncStatus());
   const [showBranchDropdown, setShowBranchDropdown] = useState(false);
@@ -258,6 +262,12 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* In-App PWA Install Prompt */}
           <PWAInstallButton variant="compact" />
+
+          {/* Theme and language controls */}
+          <div className="hidden sm:flex items-center gap-1.5">
+            <ThemeToggle variant="compact" />
+            <LanguageSwitcher variant="compact" />
+          </div>
 
           {/* Web Push Notification Bell (Admin & Manager) */}
           {onOpenNotificationsModal && (user.role === 'admin' || user.role === 'manager') && (

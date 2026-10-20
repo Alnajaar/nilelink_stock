@@ -1,13 +1,98 @@
 @import "tailwindcss";
 
+/* Class-based dark mode so the user can pick light, dark or follow the OS. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-brand-50: #fffbeb;
+  --color-brand-100: #fef3c7;
+  --color-brand-200: #fde68a;
+  --color-brand-300: #fcd34d;
+  --color-brand-400: #fbbf24;
+  --color-brand-500: #f59e0b;
+  --color-brand-600: #d97706;
+  --color-brand-700: #b45309;
+  --color-brand-800: #92400e;
+  --color-brand-900: #78350f;
+
+  /* Minimum comfortable tap target for phones. */
+  --spacing-touch: 2.75rem;
+
+  --radius-xl2: 1rem;
+}
+
 @layer base {
+  :root {
+    color-scheme: light;
+    --app-surface: #f8fafc;
+    --app-surface-raised: #ffffff;
+    --app-border: #e2e8f0;
+    --app-text: #0f172a;
+    --app-text-muted: #64748b;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --app-surface: #0b1220;
+    --app-surface-raised: #111a2e;
+    --app-border: #1e293b;
+    --app-text: #e2e8f0;
+    --app-text-muted: #94a3b8;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   body {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    background-color: var(--app-surface);
+    color: var(--app-text);
+    overscroll-behavior-y: none;
   }
+
   code, pre, .font-mono {
-    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: var(--font-mono);
+  }
+
+  /* Visible focus for keyboard users without changing the visual weight of taps. */
+  :focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+
+  /* Arabic text needs a little more line height to stay readable. */
+  [dir='rtl'] body {
+    line-height: 1.75;
+  }
+
+  /* Respect devices with a notch / home indicator. */
+  .pb-safe {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+  .pt-safe {
+    padding-top: max(0.5rem, env(safe-area-inset-top));
+  }
+  .h-safe-bottom {
+    height: max(0.5rem, env(safe-area-inset-bottom));
+  }
+  .bottom-safe {
+    bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
@@ -41,10 +126,10 @@
   }
   .po-print-area {
     position: absolute !important;
-    left: 0;
-    top: 0;
-    width: 100%;
-    padding: 10mm;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    padding: 10mm !important;
   }
   .no-print {
     display: none !important;
