@@ -245,7 +245,8 @@ export interface CafeTenant {
   accessCode?: string; // Development/demo access codes are not used by the production tenant API.
   specialLink?: string;
   paidUntil: string; // YYYY-MM-DD
-  status: 'ACTIVE' | 'EXPIRED' | 'TRIAL' | 'SUSPENDED';
+  /** Empty string when the payload was redacted because the caller is not the business owner. */
+  status: 'ACTIVE' | 'EXPIRED' | 'TRIAL' | 'SUSPENDED' | '';
   currency: string; // ISO 4217 code in production; demo data may use a display symbol.
   created: string;
   organizationId?: string; // Grouping for multi-branch organizations

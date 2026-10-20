@@ -29,6 +29,19 @@ import {
   publicEntitlements,
   requireTenantAccess
 } from './_lib/entitlements';
+import { can, matchApiRouteRule } from '../../shared/permissions';
+import {
+  consumeEmployeeVerificationToken,
+  deliverEmployeeVerification,
+  employeeVerificationConfirmPage,
+  employeeVerificationPage,
+  issueEmployeeVerificationToken,
+  markEmployeeVerificationError,
+  normalizeVerificationEmail,
+  peekEmployeeVerificationToken,
+  readEmployeeVerification,
+  startEmployeeVerification
+} from './_lib/employeeVerification';
 
 interface Env extends AuthEnv {}
 
@@ -100,6 +113,17 @@ export async function onRequest(context: {
     const authResponse = await handleAuthRequest(request, env);
     if (authResponse) return authResponse;
 
+    // Central role gate. Every route listed in the shared permission matrix is
+    // checked here, before the handler runs, so a route can never be reached by
+    // the wrong role even if a handler forgets its own check.
+    const routeRule = matchApiRouteRule(request.method, url.pathname);
+    if (routeRule && !routeRule.public) {
+      const actor = await requireSession(request, env);
+      if (!can(actor.role, routeRule.permission)) {
+        throw new HttpError(403, 'You are not allowed to perform this action.');
+      }
+    }
+
     if (url.pathname === '/api/health' && request.method === 'GET') {
       let databaseReady = false;
       try {
@@ -158,25 +182,29 @@ export async function onRequest(context: {
       const tenantId = url.searchParams.get('tenantId') || '';
       if (!/^[0-9a-f-]{36}$/i.test(tenantId)) throw new HttpError(404, 'Workspace was not found.');
       const tenant = await requireDatabase(env).prepare(
-        `SELECT t.id, t.name, t.city, t.plan_id AS planId, p.name AS plan,
-          t.paid_until AS paidUntil, t.status, t.currency, t.created_at AS created,
+        `SELECT t.id, t.name, t.city, t.status, t.currency,
           t.organization_id AS organizationId, t.is_multi_branch AS isMultiBranch
-         FROM tenants t JOIN plans p ON p.id = t.plan_id
+         FROM tenants t
          WHERE t.id = ? AND t.status IN ('ACTIVE', 'TRIAL')
            AND (t.paid_until IS NULL OR t.paid_until >= ?)`
       ).bind(tenantId, new Date().toISOString().slice(0, 10))
-        .first<Omit<TenantRow, 'adminEmail' | 'adminPhone'>>();
+        .first<{
+          id: string; name: string; city: string | null; status: string; currency: string;
+          organizationId: string; isMultiBranch: number;
+        }>();
       if (!tenant) throw new HttpError(404, 'Workspace was not found or is inactive.');
+      // This endpoint is reachable without a session (it powers shared workspace
+      // links), so it must never expose plan, billing or owner contact details.
       return json({ success: true, tenant: {
         id: tenant.id,
         name: tenant.name,
         city: tenant.city || undefined,
-        planId: tenant.planId,
-        plan: tenant.plan,
-        paidUntil: tenant.paidUntil || '',
+        plan: '',
+        planId: '',
+        paidUntil: '',
         status: tenant.status,
         currency: tenant.currency,
-        created: tenant.created.slice(0, 10),
+        created: '',
         organizationId: tenant.organizationId,
         isMultiBranch: Boolean(tenant.isMultiBranch)
       } });
@@ -188,6 +216,11 @@ export async function onRequest(context: {
       if (!tenantId) throw new HttpError(400, 'Workspace ID is required.');
       if (user.role !== 'platform_admin' && user.tenantId !== tenantId) {
         throw new HttpError(403, 'You are not allowed to view this workspace.');
+      }
+      // Plan, billing and usage details are Owner-only. The shared permission
+      // matrix already rejects non-Owner sessions with 403 before this point.
+      if (!can(user.role, 'plan.view')) {
+        throw new HttpError(403, 'Only the business owner can view subscription and billing details.');
       }
       const access = await loadTenantAccess(requireDatabase(env), tenantId);
       return json({ success: true, entitlements: publicEntitlements(access) });
@@ -206,7 +239,10 @@ export async function onRequest(context: {
       }
       if (!user.tenantId) throw new HttpError(403, 'This account is not assigned to a tenant.');
       const tenant = await db.prepare(`${TENANT_SELECT} WHERE t.id = ?`).bind(user.tenantId).first<TenantRow>();
-      return json({ success: true, tenants: tenant ? [publicTenant(tenant)] : [] });
+      if (!tenant) return json({ success: true, tenants: [] });
+      // Billing, plan and owner contact details are Owner-only.
+      const tenantView = can(user.role, 'plan.view') ? publicTenant(tenant) : redactedTenant(tenant);
+      return json({ success: true, tenants: [tenantView] });
     }
 
     if (url.pathname === '/api/tenants/register' && request.method === 'POST') {
@@ -419,6 +455,32 @@ function publicTenant(row: TenantRow) {
     welcome: parseWelcome(row.welcomeJson),
     trialStart: row.trialStart || undefined,
     trialEnd: row.trialEnd || undefined
+  };
+}
+
+/**
+ * Tenant payload for roles that are not the business owner. Plan, billing dates,
+ * subscription status and the owner's contact details are removed so a manager
+ * or employee session can never read them from the API.
+ */
+function redactedTenant(row: TenantRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    adminEmail: '',
+    adminPhone: undefined,
+    city: row.city || undefined,
+    planId: '',
+    plan: '',
+    paidUntil: '',
+    status: '' as TenantRow['status'] | '',
+    currency: row.currency,
+    created: '',
+    organizationId: row.organizationId,
+    isMultiBranch: Boolean(row.isMultiBranch),
+    welcome: parseWelcome(row.welcomeJson),
+    trialStart: undefined,
+    trialEnd: undefined
   };
 }
 
@@ -1266,19 +1328,40 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     if (!tenantId) throw new HttpError(400, 'Tenant ID is required.');
     await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager'], { allowReadOnly: true });
     const { results } = await db.prepare(
-      `SELECT id, branch_id AS branchId, name, role, pay_type AS payType,
-        pay_period AS payPeriod, pay_rate_minor AS payRateMinor, currency, active
-       FROM employees WHERE tenant_id = ? ORDER BY name LIMIT 500`
+      `SELECT e.id, e.branch_id AS branchId, e.name, e.role, e.pay_type AS payType,
+        e.pay_period AS payPeriod, e.pay_rate_minor AS payRateMinor, e.currency, e.active,
+        v.email AS verificationEmail, v.verified_at AS emailVerifiedAt,
+        v.sent_at AS verificationSentAt, v.expires_at AS verificationExpiresAt,
+        v.last_error AS verificationError
+       FROM employees e
+       LEFT JOIN employee_email_verifications v
+         ON v.employee_id = e.id AND v.tenant_id = e.tenant_id
+       WHERE e.tenant_id = ? ORDER BY e.name LIMIT 500`
     ).bind(tenantId).all<Record<string, unknown>>();
     const mayViewPay = user.role === 'platform_admin' || user.role === 'owner' || user.role === 'admin';
+    // Verification state is only readable by the Owner and Managers; the route
+    // itself already rejects employees with 403.
+    const mayViewVerification = user.role === 'platform_admin' || user.role === 'owner' ||
+      user.role === 'admin' || user.role === 'manager';
     return json({
       success: true,
-      employees: results.map(employee => mayViewPay ? employee : {
-        id: employee.id,
-        branchId: employee.branchId,
-        name: employee.name,
-        role: employee.role,
-        active: employee.active
+      employees: results.map(employee => {
+        const base = mayViewPay ? { ...employee } : {
+          id: employee.id,
+          branchId: employee.branchId,
+          name: employee.name,
+          role: employee.role,
+          active: employee.active
+        };
+        if (!mayViewVerification) return base;
+        return {
+          ...base,
+          email: employee.verificationEmail || undefined,
+          emailVerified: Boolean(employee.emailVerifiedAt),
+          verificationSentAt: employee.verificationSentAt || null,
+          verificationExpiresAt: employee.verificationExpiresAt || null,
+          verificationError: employee.verificationError || null
+        };
       })
     });
   }
@@ -1287,6 +1370,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     const body = await readJson<{
       tenantId?: unknown; name?: unknown; role?: unknown; pin?: unknown;
       branchId?: unknown; payType?: unknown; payRateMinor?: unknown; payPeriod?: unknown; currency?: unknown;
+      email?: unknown;
     }>(request);
     if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
     await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
@@ -1302,6 +1386,9 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       throw new HttpError(400, 'Invalid pay period.');
     }
     const currency = typeof body.currency === 'string' && /^[A-Z]{3}$/.test(body.currency) ? body.currency : 'USD';
+    const workEmail = body.email === undefined || body.email === null || body.email === ''
+      ? null
+      : normalizeVerificationEmail(body.email);
     const pinPepper = env.EMPLOYEE_PIN_PEPPER;
     if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'Employee sign-in is not configured.');
     const employeeId = id();
@@ -1312,8 +1399,8 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     try {
       await db.batch([
         db.prepare(
-          `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, employee_id, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+          `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, employee_id, created_at, email_verified)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1)`
         ).bind(
           employeeId, userEmail, name, pinCredentials.hash, pinCredentials.salt,
           role, body.tenantId, employeeId, now
@@ -1340,12 +1427,24 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       if (duplicatePin) throw new HttpError(409, 'This PIN is already assigned to an active or inactive employee.');
       throw error;
     }
+    let verification: { sent: boolean; error?: string } = { sent: false };
+    if (workEmail) {
+      verification = await startEmployeeVerification(env, request, db, {
+        tenantId: body.tenantId,
+        employeeId,
+        email: workEmail
+      });
+    }
     return json({
       success: true,
       employee: {
         id: employeeId, name, role, payType: body.payType, payRateMinor, payPeriod,
-        currency, active: true, branchId: optionalId(body.branchId)
-      }
+        currency, active: true, branchId: optionalId(body.branchId),
+        email: workEmail || undefined,
+        emailVerified: false
+      },
+      verificationSent: verification.sent,
+      verificationError: verification.error
     }, 201);
   }
   if (employeePath && request.method === 'PATCH') {
@@ -1400,8 +1499,29 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       await db.prepare('UPDATE users SET name = ? WHERE id = ? AND tenant_id = ?')
         .bind(body.name.trim(), employeePath[1], body.tenantId).run();
     }
+    let verification: { sent: boolean; error?: string } | null = null;
+    if (body.email !== undefined) {
+      const workEmail = body.email === null || body.email === ''
+        ? null
+        : normalizeVerificationEmail(body.email);
+      if (workEmail) {
+        verification = await startEmployeeVerification(env, request, db, {
+          tenantId: body.tenantId,
+          employeeId: employeePath[1],
+          email: workEmail
+        });
+      } else {
+        await db.prepare(
+          'DELETE FROM employee_email_verifications WHERE tenant_id = ? AND employee_id = ?'
+        ).bind(body.tenantId, employeePath[1]).run();
+      }
+    }
     await audit(db, actor.id, body.tenantId, 'employee.updated', 'employee', employeePath[1], body);
-    return json({ success: true });
+    return json({
+      success: true,
+      verificationSent: verification ? verification.sent : undefined,
+      verificationError: verification ? verification.error : undefined
+    });
   }
   if (url.pathname === '/api/workforce/time-entries' && request.method === 'GET') {
     const tenantId = url.searchParams.get('tenantId') || '';
@@ -1744,8 +1864,8 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
         const userEmail = `${newEmployeeId}@employee.invalid`;
         await db.batch([
           db.prepare(
-            `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, employee_id, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+            `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, employee_id, created_at, email_verified)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1)`
           ).bind(newEmployeeId, userEmail, name, credentials.hash, credentials.salt, role, body.tenantId, newEmployeeId, nowIso),
           db.prepare(
             `INSERT INTO employees
@@ -1900,6 +2020,72 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     return json({ success: true, pinReset: true });
   }
 
+  const verificationMatch = url.pathname.match(/^\/api\/workforce\/employees\/([^/]+)\/verification$/);
+  if (verificationMatch && request.method === 'GET') {
+    const tenantId = url.searchParams.get('tenantId') || '';
+    if (!tenantId) throw new HttpError(400, 'Tenant ID is required.');
+    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager'], { allowReadOnly: true });
+    const record = await readEmployeeVerification(db, tenantId, verificationMatch[1]);
+    return json({
+      success: true,
+      verification: record ? {
+        employeeId: record.employeeId,
+        email: record.email,
+        emailVerified: Boolean(record.verifiedAt),
+        verifiedAt: record.verifiedAt,
+        sentAt: record.sentAt,
+        expiresAt: record.expiresAt,
+        sendCount: record.sendCount,
+        lastError: record.lastError
+      } : null
+    });
+  }
+  if (verificationMatch && request.method === 'POST') {
+    requireSameOrigin(request);
+    const body = await readJson<{ tenantId?: unknown; email?: unknown }>(request);
+    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin', 'manager'], { allowReadOnly: true });
+    await assertTenantWritable(db, body.tenantId);
+    const employee = await db.prepare(
+      'SELECT id, name FROM employees WHERE id = ? AND tenant_id = ? AND active = 1'
+    ).bind(verificationMatch[1], body.tenantId).first<{ id: string; name: string }>();
+    if (!employee) throw new HttpError(404, 'Employee was not found.');
+    const existing = await readEmployeeVerification(db, body.tenantId, employee.id);
+    const email = body.email === undefined || body.email === null || body.email === ''
+      ? existing?.email
+      : normalizeVerificationEmail(body.email);
+    if (!email) throw new HttpError(400, 'Add a work email address before sending a verification link.');
+    const result = await startEmployeeVerification(env, request, db, {
+      tenantId: body.tenantId,
+      employeeId: employee.id,
+      email
+    });
+    if (!result.sent) {
+      throw new HttpError(502, result.error || 'The verification email could not be sent. Please try again later.');
+    }
+    await audit(db, user.id, body.tenantId, 'employee.verification_sent', 'employee', employee.id, { email });
+    return json({ success: true, sent: true });
+  }
+
+  // Public confirmation link for a team member. It never exposes verification
+  // state, tokens or any roster data to the employee who opens it.
+  if (url.pathname === '/api/workforce/verify-email' && request.method === 'GET') {
+    const token = url.searchParams.get('token') || '';
+    const outcome = await peekEmployeeVerificationToken(db, token);
+    if (outcome !== 'ok') return employeeVerificationPage(outcome);
+    return employeeVerificationConfirmPage(token);
+  }
+  if (url.pathname === '/api/workforce/verify-email' && request.method === 'POST') {
+    // The single-use token is the authenticator here, so a cross-site post is
+    // harmless: it can only confirm the address the token was issued for.
+    const contentType = request.headers.get('content-type') || '';
+    const token = contentType.includes('application/json')
+      ? (await readJson<{ token?: unknown }>(request)).token
+      : new URL(request.url).searchParams.get('token') || (await request.formData()).get('token');
+    const outcome = await consumeEmployeeVerificationToken(db, token);
+    return employeeVerificationPage(outcome);
+  }
+
   throw new HttpError(404, 'Workforce route was not found.');
 }
 
@@ -1980,8 +2166,8 @@ async function inviteRequest(request: Request, env: Env, url: URL): Promise<Resp
     const userEmail = `${newEmployeeId}@employee.invalid`;
     await db.batch([
       db.prepare(
-        `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, employee_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, employee_id, created_at, email_verified)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1)`
       ).bind(newEmployeeId, userEmail, invite.inviteName, credentials.hash, credentials.salt, role, invite.tenantId, newEmployeeId, now),
       db.prepare(
         `INSERT INTO employees

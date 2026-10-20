@@ -157,3 +157,64 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
+
+/**
+ * Bilingual (English + Arabic) confirmation email sent to a team member when
+ * the Owner or Manager asks them to verify the work email on their profile.
+ */
+export async function sendEmployeeVerificationEmail(
+  env: AuthEnv,
+  input: { to: string; name: string; link: string; businessName: string }
+): Promise<EmailResult> {
+  const greeting = input.name ? `Hi ${input.name},` : 'Hi,';
+  const text = [
+    greeting,
+    '',
+    `${input.businessName} added this email address to your staff profile on NileLink Stock.`,
+    'Confirm that this is your email address so your manager can mark you as verified.',
+    '',
+    `Confirm your email: ${input.link}`,
+    '',
+    'This link expires in 24 hours. If you did not expect this email you can ignore it.',
+    '',
+    '—',
+    `أضاف ${input.businessName} هذا البريد الإلكتروني إلى ملفك الوظيفي في NileLink Stock.`,
+    'يرجى التأكد أن هذا هو بريدك الإلكتروني ليتم اعتمادك من قبل مديرك.',
+    '',
+    `تأكيد البريد الإلكتروني: ${input.link}`,
+    'تنتهي صلاحية هذا الرابط خلال ٢٤ ساعة.'
+  ].join('\n');
+  const html = `<!doctype html>
+<html><body style="margin:0;background:#0f172a;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#e2e8f0">
+  <div style="max-width:560px;margin:0 auto;padding:32px 24px">
+    <div style="font-size:20px;font-weight:800;color:#f59e0b;letter-spacing:-0.02em">NileLink Stock</div>
+    <h1 style="font-size:20px;margin:24px 0 8px">Confirm your work email</h1>
+    <p style="font-size:14px;line-height:1.6;color:#94a3b8">${escapeHtml(greeting)}</p>
+    <p style="font-size:14px;line-height:1.6;color:#cbd5e1">
+      <strong style="color:#e2e8f0">${escapeHtml(input.businessName)}</strong> added this email address to your
+      staff profile. Confirm it so your manager can mark you as verified.
+    </p>
+    <p style="margin:28px 0">
+      <a href="${escapeHtml(input.link)}" style="display:inline-block;background:#f59e0b;color:#0f172a;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:12px">Confirm my email</a>
+    </p>
+    <p style="font-size:12px;line-height:1.6;color:#64748b">This link expires in 24 hours.</p>
+    <hr style="border:none;border-top:1px solid #1e293b;margin:28px 0">
+    <h2 dir="rtl" style="font-size:18px;margin:0 0 8px;color:#f59e0b">تأكيد بريد العمل</h2>
+    <p dir="rtl" style="font-size:14px;line-height:1.8;color:#cbd5e1;margin:0 0 20px">
+      أضاف <strong style="color:#e2e8f0">${escapeHtml(input.businessName)}</strong> هذا البريد الإلكتروني إلى ملفك
+      الوظيفي. يرجى التأكيد ليتم اعتمادك من قبل مديرك.
+    </p>
+    <p style="margin:0 0 20px">
+      <a href="${escapeHtml(input.link)}" dir="rtl" style="display:inline-block;background:#f59e0b;color:#0f172a;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:12px">تأكيد بريدي</a>
+    </p>
+    <p dir="rtl" style="font-size:12px;line-height:1.8;color:#64748b;margin:0">تنتهي صلاحية هذا الرابط خلال ٢٤ ساعة.</p>
+  </div>
+</body></html>`;
+
+  return sendTransactionalEmail(env, {
+    to: input.to,
+    subject: 'Confirm your work email · تأكيد بريد العمل',
+    html,
+    text
+  });
+}

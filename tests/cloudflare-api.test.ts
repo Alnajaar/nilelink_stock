@@ -65,18 +65,13 @@ class SqliteD1 implements D1Database {
 test('Cloudflare API registration, PIN timekeeping, approval, and CSV export work on SQLite', async () => {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON;');
-  const migration = await import('node:fs').then(fs => fs.readFileSync('migrations/0001_core.sql', 'utf8'));
-  sqlite.exec(migration);
-  sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0002_public_site_controls.sql', 'utf8')));
-  sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0003_editable_landing_details.sql', 'utf8')));
-  sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0004_editable_public_page_labels.sql', 'utf8')));
-  sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0005_time_entry_compensation_snapshot.sql', 'utf8')));
-  sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0006_email_verification.sql', 'utf8')));
-  sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0007_rebrand_nilelink_stock.sql', 'utf8')));
-  sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0008_plan_presentation_fields.sql', 'utf8')));
-    sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0009_tenant_welcome.sql', 'utf8')));
-    sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0010_shift_overtime.sql', 'utf8')));
-  sqlite.exec(await import('node:fs').then(fs => fs.readFileSync('migrations/0011_entitlements_trial_invites.sql', 'utf8')));
+  const fs = await import('node:fs');
+  const migrationFiles = fs.readdirSync('migrations')
+    .filter(name => name.endsWith('.sql'))
+    .sort();
+  for (const file of migrationFiles) {
+    sqlite.exec(fs.readFileSync(`migrations/${file}`, 'utf8'));
+  }
   const migratedContentRow = sqlite.prepare(
     'SELECT published_json FROM site_content WHERE id = ?'
   ).get('landing') as { published_json: string };

@@ -6,6 +6,7 @@ import {
   clearSessionCookie,
   createSession,
   enforceLoginRateLimit,
+  enforceSendRateLimit,
   getSession,
   hashPassword,
   hmacSha256,
@@ -20,6 +21,7 @@ import {
   validatePassword,
   verifySuperAdminPin
 } from './security';
+import { can } from '../../../shared/permissions';
 import { appBaseUrl, emailDeliveryConfigured, sendVerificationEmail } from './email';
 
 interface LoginBody {
@@ -139,12 +141,20 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const user = await getSession(request, env);
     if (!user) throw new HttpError(401, 'Authentication required.');
     if (user.role === 'platform_admin') throw new HttpError(400, 'Email verification is not required for this account.');
+    // Only the business owner can manage account email verification. Managers,
+    // team leads and employees are rejected here even if they somehow hold a
+    // session, so verification state never leaks down the hierarchy.
+    if (!can(user.role, 'account.verify')) {
+      throw new HttpError(403, 'Only the business owner can manage email verification.');
+    }
     if (user.emailVerified) return json({ success: true, alreadyVerified: true });
     if (!emailDeliveryConfigured(env)) throw new HttpError(503, 'Email delivery is not configured.');
     await enforceLoginRateLimit(
       db,
       `resend-verification:${request.headers.get('CF-Connecting-IP') || 'unknown'}:${user.id}`
     );
+    await enforceSendRateLimit(db, `account-verification:${user.id}`, 3, 3600);
+    await enforceSendRateLimit(db, `account-verification-daily:${user.id}`, 10, 86400);
     const token = randomToken();
     const tokenHash = await sha256(token);
     const now = new Date();

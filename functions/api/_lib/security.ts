@@ -253,6 +253,44 @@ export async function enforceLoginRateLimit(db: D1Database, subject: string): Pr
   if (!attempt || attempt.attempts > 10) throw new HttpError(429, 'Too many attempts. Try again later.');
 }
 
+/**
+ * Throttle for outbound verification emails. Uses its own window table so a
+ * flood of "send me a verification link" calls cannot exhaust the login
+ * attempt budget, and so the limit can be much tighter than the login limit.
+ */
+export async function enforceSendRateLimit(
+  db: D1Database,
+  subject: string,
+  maxAttempts: number,
+  windowSeconds: number
+): Promise<void> {
+  const subjectHash = await sha256(subject);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  try {
+    const attempt = await db.prepare(
+      `INSERT INTO email_verification_sends (subject_hash, window_started_at, attempts) VALUES (?, ?, 1)
+       ON CONFLICT(subject_hash) DO UPDATE SET
+         attempts = CASE
+           WHEN excluded.window_started_at - email_verification_sends.window_started_at >= ? THEN 1
+           ELSE email_verification_sends.attempts + 1
+         END,
+         window_started_at = CASE
+           WHEN excluded.window_started_at - email_verification_sends.window_started_at >= ? THEN excluded.window_started_at
+           ELSE email_verification_sends.window_started_at
+         END
+       RETURNING attempts`
+    ).bind(subjectHash, nowSeconds, windowSeconds, windowSeconds).first<{ attempts: number }>();
+    if (!attempt || attempt.attempts > maxAttempts) {
+      throw new HttpError(429, 'Too many verification emails were requested. Please wait before trying again.');
+    }
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    // The throttle table is missing (migration not applied yet): fall back to the
+    // shared login limiter so the endpoint still cannot be used as a mail pump.
+    await enforceLoginRateLimit(db, `verification-send:${subject}`);
+  }
+}
+
 function decodeBase32(secret: string): Uint8Array {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let bits = '';
