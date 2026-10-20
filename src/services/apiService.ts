@@ -60,6 +60,17 @@ export interface SessionUser {
   emailVerified?: boolean;
 }
 
+export interface EmployeeVerification {
+  employeeId: string;
+  email: string;
+  emailVerified: boolean;
+  verifiedAt: string | null;
+  sentAt: string | null;
+  expiresAt: string | null;
+  sendCount: number;
+  lastError: string | null;
+}
+
 export class ApiService {
   private static baseUrl = '/api';
 
@@ -85,6 +96,7 @@ export class ApiService {
     payRateMinor: number;
     payPeriod: 'weekly' | 'biweekly' | 'semimonthly' | 'monthly' | 'annual';
     currency: string;
+    email?: string;
   }): Promise<Employee> {
     const response = await fetch(`${this.baseUrl}/workforce/employees`, {
       method: 'POST',
@@ -94,6 +106,37 @@ export class ApiService {
     });
     const data = await this.readResponse<{ employee: Employee }>(response);
     return { ...data.employee, pin: '' };
+  }
+
+  /**
+   * Requests (or re-requests) the work-email verification link for a team
+   * member. Owner and Manager only — the API answers 403 for employees.
+   */
+  public static async sendEmployeeVerification(
+    tenantId: string,
+    employeeId: string,
+    email?: string
+  ): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/employees/${encodeURIComponent(employeeId)}/verification`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ tenantId, ...(email ? { email } : {}) })
+    });
+    await this.readResponse(response);
+  }
+
+  public static async getEmployeeVerification(
+    tenantId: string,
+    employeeId: string
+  ): Promise<EmployeeVerification | null> {
+    const query = new URLSearchParams({ tenantId });
+    const response = await fetch(
+      `${this.baseUrl}/workforce/employees/${encodeURIComponent(employeeId)}/verification?${query}`,
+      { credentials: 'same-origin' }
+    );
+    const data = await this.readResponse<{ verification: EmployeeVerification | null }>(response);
+    return data.verification;
   }
 
   public static async updateEmployee(

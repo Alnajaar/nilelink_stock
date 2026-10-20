@@ -317,8 +317,16 @@ export const ManageScreen: React.FC<ManageScreenProps> = ({
           <div className="text-xs text-slate-600 bg-slate-50 rounded-lg p-3 space-y-1">
             <div><span className="text-slate-400">Name:</span> <strong className="text-slate-800">{user.name}</strong></div>
             <div><span className="text-slate-400">Role:</span> <strong className="text-slate-800 capitalize">{user.role}</strong></div>
-            {tenant.adminEmail && <div><span className="text-slate-400">Owner email:</span> <strong className="text-slate-800">{tenant.adminEmail}</strong></div>}
-            <div><span className="text-slate-400">Plan:</span> <strong className="text-slate-800">{tenant.plan}</strong></div>
+            {/*
+              Owner contact details and plan information are only rendered for
+              the business owner. The API also redacts them from other roles.
+            */}
+            {canManageStore && tenant.adminEmail && (
+              <div><span className="text-slate-400">Owner email:</span> <strong className="text-slate-800">{tenant.adminEmail}</strong></div>
+            )}
+            {canManageStore && (
+              <div><span className="text-slate-400">Plan:</span> <strong className="text-slate-800">{tenant.plan}</strong></div>
+            )}
           </div>
           <label className="block text-xs font-semibold text-slate-700">Current password
             <input type="password" value={passwordForm.current}

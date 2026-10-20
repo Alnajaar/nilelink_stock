@@ -55,6 +55,16 @@ import { ManageScreen } from './components/ManageScreen';
 import { ShiftControl } from './components/ShiftControl';
 import { InviteScreen } from './components/InviteScreen';
 import { UpgradeModal } from './components/UpgradeModal';
+import { PlanScreen } from './components/PlanScreen';
+import { ForbiddenScreen } from './components/ForbiddenScreen';
+import {
+  can,
+  canAccessView,
+  defaultViewFor,
+  isOwnerRole,
+  isPlatformRole,
+  isViewId
+} from './services/permissions';
 
 export default function App() {
   // Navigation Mode: 'landing' (public SaaS visitor) | 'store' (active POS/terminal) | 'superadmin' (platform owner)
@@ -90,6 +100,8 @@ export default function App() {
 
   // Active Tab & Prefill
   const [currentTab, setCurrentTab] = useState<TabId>('take');
+  const [forbiddenView, setForbiddenView] = useState<string | null>(null);
+  const requestedViewRef = useRef<string | null>(null);
   const [prefillAutoOrderItems, setPrefillAutoOrderItems] = useState<string[] | undefined>(undefined);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
@@ -171,6 +183,27 @@ export default function App() {
     }
   }, []);
 
+  /**
+   * Single entry point for navigation. A view is only opened when the shared
+   * permission matrix allows it; otherwise the 403 screen is shown. The chosen
+   * view is mirrored into the URL so a typed link is validated the same way.
+   */
+  const selectTab = useCallback((tab: TabId) => {
+    if (!canAccessView(currentUser?.role, tab)) {
+      setForbiddenView(tab);
+      return;
+    }
+    setForbiddenView(null);
+    setCurrentTab(tab);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('view', tab);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      /* URL sync is best effort */
+    }
+  }, [currentUser]);
+
   // Initialize tenants and load active tenant data (support URL access code)
   useEffect(() => {
     const loadedTenants = StorageService.getTenants();
@@ -189,6 +222,8 @@ export default function App() {
     const tenantParam = urlParams.get('tenant');
     const modeParam = urlParams.get('mode');
     const inviteParam = urlParams.get('invite');
+    const viewParam = urlParams.get('view');
+    if (viewParam) requestedViewRef.current = viewParam;
 
     // A team invite link takes over the screen until it is accepted or dismissed.
     if (inviteParam) {
@@ -272,13 +307,16 @@ export default function App() {
             active: true
           });
           setEmailVerificationRequired(user.emailVerified === false);
-          setCurrentTab(user.role === 'staff' || user.role === 'teamlead' ? 'take' : 'overview');
+          setCurrentTab(defaultViewFor(user.role === 'owner' ? 'admin' : user.role));
           if (user.role === 'owner' || user.role === 'admin' || user.role === 'manager') {
             ApiService.getEmployees(tenant.id).then(setEmployees).catch(error => {
               console.error('Could not load team members:', error);
             });
           }
-          void refreshEntitlements(tenant.id);
+          // Plan and billing details are Owner-only; the API rejects everyone else.
+          if (user.role === 'owner' || user.role === 'admin') {
+            void refreshEntitlements(tenant.id);
+          }
           setAppMode('store');
         }).catch(error => {
           console.error('Could not restore owner session:', error);
@@ -352,17 +390,13 @@ export default function App() {
   const handleLoginSuccess = (user: Employee) => {
     setCurrentUser(user);
     if (!import.meta.env.DEV && activeCafe) void loadInventoryFromServer(activeCafe.id);
-    if (activeCafe) void refreshEntitlements(activeCafe.id);
+    if (activeCafe && isOwnerRole(user.role)) void refreshEntitlements(activeCafe.id);
     if (!import.meta.env.DEV && activeCafe && ['admin', 'manager'].includes(user.role)) {
       ApiService.getEmployees(activeCafe.id).then(setEmployees).catch(error => {
         showToast(error instanceof Error ? error.message : 'Could not load team members.', 'err');
       });
     }
-    if (user.role === 'admin') {
-      setCurrentTab('overview');
-    } else {
-      setCurrentTab('take');
-    }
+    setCurrentTab(defaultViewFor(user.role));
     showToast(`Welcome back, ${user.name}!`, 'ok');
   };
 
@@ -434,16 +468,17 @@ export default function App() {
       setLicense(LicenseManager.getLicenseStatus(tenant.id, tenant.name));
       loadTenantData(tenant.id);
       void loadInventoryFromServer(tenant.id);
-      void refreshEntitlements(tenant.id);
+      const invitedRole = user.role === 'owner' ? 'admin' : user.role as Employee['role'];
+      if (isOwnerRole(invitedRole)) void refreshEntitlements(tenant.id);
       setCurrentUser({
         id: user.id,
         name: user.name,
         pin: '',
-        role: user.role === 'owner' ? 'admin' : user.role as Employee['role'],
+        role: invitedRole,
         active: true
       });
       setEmailVerificationRequired(user.emailVerified === false);
-      setCurrentTab(user.role === 'staff' || user.role === 'teamlead' ? 'take' : 'overview');
+      setCurrentTab(defaultViewFor(user.role === 'owner' ? 'admin' : user.role));
       setAppMode('store');
       showToast(`Welcome, ${user.name}!`, 'ok');
     } catch (error) {
@@ -461,25 +496,39 @@ export default function App() {
     }
   };
 
-  // Strict multi-tenant security: store admin can NEVER see superadmin
+  /**
+   * Route guard. The view is validated against the shared permission matrix on
+   * every render, so an unauthorised view is never painted — not even for one
+   * frame. The API enforces the same rule server-side.
+   */
+  const canSeeCurrentTab = currentUser ? canAccessView(currentUser.role, currentTab) : false;
+
+  // Apply a view that was requested through the URL once the role is known.
   useEffect(() => {
     if (!currentUser) return;
-    if (currentTab === 'superadmin' && currentUser.role !== 'superadmin') {
-      setCurrentTab('overview');
+    const requested = requestedViewRef.current;
+    if (!requested || !isViewId(requested)) return;
+    requestedViewRef.current = null;
+    if (canAccessView(currentUser.role, requested)) {
+      setForbiddenView(null);
+      setCurrentTab(requested);
+    } else {
+      setForbiddenView(requested);
     }
-    if (currentTab === 'audit' && currentUser.role !== 'admin' && currentUser.role !== 'superadmin') {
-      setCurrentTab('overview');
+  }, [currentUser]);
+
+  // Keep the address bar in sync with the open view so links can be shared.
+  useEffect(() => {
+    if (!currentUser || forbiddenView) return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('view') === currentTab) return;
+      url.searchParams.set('view', currentTab);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      /* URL sync is best effort */
     }
-    if (currentTab === 'team' && currentUser.role !== 'admin' && currentUser.role !== 'superadmin') {
-      setCurrentTab('overview');
-    }
-    if (currentTab === 'manage' && !['admin', 'manager', 'superadmin'].includes(currentUser.role)) {
-      setCurrentTab('overview');
-    }
-    if (currentTab === 'license' && currentUser.role !== 'superadmin') {
-      setCurrentTab(currentUser.role === 'admin' || currentUser.role === 'manager' ? 'overview' : 'take');
-    }
-  }, [currentTab, currentUser]);
+  }, [currentTab, currentUser, forbiddenView]);
 
   // Multi-branch calculation: Only multi-branch organizations can switch between their own branches
   const availableBranches = useMemo(() => {
@@ -511,7 +560,7 @@ export default function App() {
     if (res.success) {
       showToast(`Added ${qty} units of ${itemName}. New stock: ${res.newStock}.`, 'ok');
       loadTenantData(activeCafe.id);
-      setCurrentTab('stock');
+      selectTab('stock');
     }
   };
 
@@ -532,7 +581,7 @@ export default function App() {
     });
     showToast(`Received ${poNumber}: ${received} line(s) added to stock.`, received > 0 ? 'ok' : 'err');
     loadTenantData(activeCafe.id);
-    setCurrentTab('stock');
+    selectTab('stock');
   };
 
   const handleRecordWaste = (
@@ -632,6 +681,32 @@ export default function App() {
     setShiftSchedules(schedules);
   };
 
+  /**
+   * Reloads the roster so the verification badge reflects the latest server
+   * state. Verification data is only returned for Owner and Manager sessions.
+   */
+  const refreshEmployeeVerification = useCallback(async () => {
+    if (!activeCafe) return;
+    try {
+      const roster = await ApiService.getEmployees(activeCafe.id);
+      setEmployees(roster);
+    } catch (error) {
+      if (!import.meta.env.DEV) console.error('Could not refresh the team roster:', error);
+    }
+  }, [activeCafe]);
+
+  const handleSendVerification = async (employeeId: string, email?: string) => {
+    if (!activeCafe) return;
+    try {
+      await ApiService.sendEmployeeVerification(activeCafe.id, employeeId, email);
+      await refreshEmployeeVerification();
+      showToast('Verification email sent. Ask the team member to open the link in their inbox.', 'ok');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not send the verification email.', 'err');
+      throw error;
+    }
+  };
+
   // Team Actions
   const handleAddEmployee = async (
     name: string,
@@ -642,7 +717,8 @@ export default function App() {
       payRateMinor: number;
       payPeriod: 'weekly' | 'biweekly' | 'semimonthly' | 'monthly' | 'annual';
       currency: string;
-    }
+    },
+    email?: string
   ) => {
     if (!activeCafe) return;
     if (!import.meta.env.DEV) {
@@ -652,10 +728,12 @@ export default function App() {
           name,
           pin,
           role,
-          ...compensation
+          ...compensation,
+          ...(email ? { email } : {})
         });
         setEmployees(current => [...current, created]);
         showToast(`Added ${name} as ${role}.`, 'ok');
+        if (email) void refreshEmployeeVerification();
       } catch (error) {
         showToast(error instanceof Error ? error.message : 'Could not add this team member.', 'err');
         throw error;
@@ -1000,7 +1078,7 @@ export default function App() {
         availableBranches={availableBranches}
         onSelectBranch={handleSelectCafe}
         onLogout={handleLogout}
-        onOpenLicenseModal={() => setCurrentTab('license')}
+        onOpenLicenseModal={isOwnerRole(currentUser.role) ? () => selectTab('license') : undefined}
         onOpenSuperAdmin={currentUser.role === 'superadmin' ? () => setAppMode('superadmin') : undefined}
         onOpenSyncModal={() => setIsSyncModalOpen(true)}
         onReturnToSuperAdmin={currentUser.role === 'superadmin' ? () => setAppMode('superadmin') : undefined}
@@ -1008,9 +1086,15 @@ export default function App() {
         onGoToLanding={() => setAppMode('landing')}
         logoUrl={publicContent.logoUrl}
         brandName={publicContent.brandName}
+        canViewPlan={isOwnerRole(currentUser.role)}
       />
 
-      {emailVerificationRequired && (
+      {/*
+        Account email verification belongs to the business owner account only.
+        Employee verification state lives in the employee management area and
+        is never shown in the employee workspace.
+      */}
+      {emailVerificationRequired && isOwnerRole(currentUser.role) && (
         <div className="bg-amber-100 border-b border-amber-300 text-amber-900 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-medium">
             Please verify your email address to activate your 14-day free trial. Check your inbox for the verification link.
@@ -1025,7 +1109,7 @@ export default function App() {
         </div>
       )}
 
-      {entitlements && entitlements.mode === 'readonly' && (
+      {isOwnerRole(currentUser.role) && entitlements && entitlements.mode === 'readonly' && (
         <div className="bg-red-600 text-white border-b border-red-700 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-medium flex items-center gap-2">
             <Lock className="w-4 h-4 shrink-0" />
@@ -1041,7 +1125,7 @@ export default function App() {
         </div>
       )}
 
-      {entitlements && entitlements.mode !== 'readonly' && entitlements.billingStatus === 'trialing' && (
+      {isOwnerRole(currentUser.role) && entitlements && entitlements.mode !== 'readonly' && entitlements.billingStatus === 'trialing' && (
         <div className={`border-b px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
           entitlements.daysLeft <= 5
             ? 'bg-amber-500 border-amber-600 text-amber-950'
@@ -1072,20 +1156,21 @@ export default function App() {
         user={currentUser}
         cafeName={activeCafe.name}
         schedules={shiftSchedules}
-        onOpenShift={() => setCurrentTab('workforce')}
+        onOpenShift={() => selectTab('workforce')}
         onShowToast={showToast}
       />
 
       {/* Navigation Bars */}
       <Navigation
         currentTab={currentTab}
-        onSelectTab={setCurrentTab}
+        onSelectTab={selectTab}
         userRole={currentUser.role}
         reorderCount={reorderCount}
       />
 
       {/* Main View Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 pb-16">
+        {canSeeCurrentTab ? (<>
         {currentTab === 'take' && (
               <TakeItemsScreen
                 items={items}
@@ -1101,7 +1186,7 @@ export default function App() {
             cafe={activeCafe}
             items={items}
             metrics={metrics}
-            onNavigateTab={setCurrentTab}
+            onNavigateTab={selectTab}
             onOpenAddItem={() => openAddItemWithBarcode()}
             canManage={['admin', 'manager', 'superadmin'].includes(currentUser.role)}
             isAdmin={['admin', 'superadmin'].includes(currentUser.role)}
@@ -1134,7 +1219,7 @@ export default function App() {
             cafeName={activeCafe.name}
             stockOutLogs={stockOutLogs}
             onOpenAddItem={() => openAddItemWithBarcode()}
-            onOpenMLPredictions={() => setCurrentTab('prediction')}
+            onOpenMLPredictions={() => selectTab('prediction')}
             onShowToast={showToast}
           />
         )}
@@ -1149,7 +1234,7 @@ export default function App() {
             currency={activeCafe.currency || '$'}
             onNavigateToAutoOrder={prefill => {
               setPrefillAutoOrderItems(prefill);
-              setCurrentTab('autoorder');
+              selectTab('autoorder');
             }}
             onShowToast={showToast}
           />
@@ -1262,10 +1347,13 @@ export default function App() {
           <TeamScreen
             employees={employees}
             currency={activeCafe.currency || 'USD'}
+            canManage={can(currentUser.role, 'team.manage')}
+            canVerify={can(currentUser.role, 'team.verify')}
             onAddEmployee={handleAddEmployee}
             onUpdateCompensation={handleUpdateCompensation}
             onToggleActive={handleToggleActive}
             onDeleteEmployee={handleDeleteEmployee}
+            onSendVerification={handleSendVerification}
           />
         )}
 
@@ -1293,7 +1381,7 @@ export default function App() {
               await ApiService.changePassword(currentPassword, nextPassword, '');
               showToast('Password updated.', 'ok');
             }}
-            onNavigateTab={setCurrentTab}
+            onNavigateTab={selectTab}
             onShowToast={showToast}
           />
         )}
@@ -1324,13 +1412,28 @@ export default function App() {
           />
         )}
 
-        {currentTab === 'license' && currentUser.role === 'superadmin' && (
+        {currentTab === 'plan' && isOwnerRole(currentUser.role) && (
+          <PlanScreen
+            entitlements={entitlements}
+            plans={plans}
+            onOpenUpgrade={() => setIsUpgradeOpen(true)}
+          />
+        )}
+
+        {currentTab === 'license' && isOwnerRole(currentUser.role) && (
           <LicenseScreen
             license={license}
             activeCafe={activeCafe}
             tenants={tenants}
             onRenewLicense={refreshLicense}
             onShowToast={showToast}
+            isPlatformAdmin={isPlatformRole(currentUser.role)}
+          />
+        )}
+        </>) : (
+          <ForbiddenScreen
+            view={currentTab}
+            onBack={() => selectTab(defaultViewFor(currentUser.role))}
           />
         )}
       </main>
@@ -1344,8 +1447,8 @@ export default function App() {
         initialBarcode={addItemBarcode}
       />
 
-      {/* Subscription Upgrade Modal */}
-      {isUpgradeOpen && entitlements && (
+      {/* Subscription Upgrade Modal — Owner only. */}
+      {isUpgradeOpen && entitlements && isOwnerRole(currentUser.role) && (
         <UpgradeModal
           entitlements={entitlements}
           plans={plans}

@@ -26,6 +26,7 @@ export type Permission =
   | 'stock.suppliers'
   | 'stock.orders'
   | 'stock.reports'
+  | 'settings.manage'
   /* people */
   | 'history.view'
   | 'history.viewAll'
@@ -63,6 +64,7 @@ export const PERMISSION_MATRIX: Record<Permission, ApiRole[]> = {
   'stock.suppliers': ['manager', 'owner', 'admin'],
   'stock.orders': ['manager', 'owner', 'admin'],
   'stock.reports': ['manager', 'owner', 'admin'],
+  'settings.manage': ['manager', 'owner', 'admin'],
 
   'history.view': ALL_TENANT_ROLES,
   'history.viewAll': MANAGER_LEVEL.concat(OWNER_LEVEL),
@@ -202,7 +204,7 @@ export const VIEW_PERMISSIONS: Record<ViewId, Permission> = {
   transfer: 'stock.transfer',
   suppliers: 'stock.suppliers',
   overview: 'stock.reports',
-  manage: 'stock.suppliers',
+  manage: 'settings.manage',
   audit: 'stock.audit',
   stock: 'stock.view',
   excel: 'stock.catalog',

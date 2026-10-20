@@ -13,6 +13,12 @@ export interface Employee {
   permissions?: string[]; // e.g. ['take', 'stockin', 'waste', 'count', 'autoorder', 'team']
   lastLogin?: string;
   branchName?: string;
+  /** Work email on the staff profile. Only Owner/Manager responses include it. */
+  email?: string;
+  emailVerified?: boolean;
+  verificationSentAt?: string | null;
+  verificationExpiresAt?: string | null;
+  verificationError?: string | null;
 }
 
 export interface StockItem {

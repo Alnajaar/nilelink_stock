@@ -28,6 +28,8 @@ interface LicenseScreenProps {
   tenants: CafeTenant[];
   onRenewLicense: () => void;
   onShowToast: (msg: string, type?: 'ok' | 'err') => void;
+  /** The vendor key generator and kill switch are reserved for the SaaS operator. */
+  isPlatformAdmin?: boolean;
 }
 
 export const LicenseScreen: React.FC<LicenseScreenProps> = ({
@@ -35,7 +37,8 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
   activeCafe,
   tenants,
   onRenewLicense,
-  onShowToast
+  onShowToast,
+  isPlatformAdmin = false
 }) => {
   // Apply code state
   const [codeToApply, setCodeToApply] = useState('');
@@ -211,7 +214,8 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
         </div>
       </div>
 
-      {/* 3. Software Owner & Reseller Toolkit */}
+      {/* 3. Software Owner & Reseller Toolkit — SaaS operator only */}
+      {isPlatformAdmin && (
       <div className="bg-slate-900 text-slate-100 rounded-2xl p-5 sm:p-6 shadow-xl border border-slate-800">
         <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-800">
           <div className="flex items-center gap-2">
@@ -360,6 +364,7 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* 4. Progressive Web App (PWA) & Local IndexedDB Engine */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">

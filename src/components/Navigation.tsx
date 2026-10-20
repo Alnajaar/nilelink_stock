@@ -17,9 +17,11 @@ import {
   Brain,
   ArrowLeftRight,
   Clock3,
-  Settings2
+  Settings2,
+  CreditCard
 } from 'lucide-react';
 import { UserRole } from '../types/stock';
+import { canAccessView, can } from '../services/permissions';
 
 export type TabId =
   | 'take'
@@ -38,6 +40,7 @@ export type TabId =
   | 'excel'
   | 'team'
   | 'workforce'
+  | 'plan'
   | 'license'
   | 'superadmin';
 
@@ -45,29 +48,33 @@ interface NavItem {
   id: TabId;
   label: string;
   icon: React.ElementType;
-  minRole: UserRole;
   badge?: number;
 }
 
+/**
+ * Navigation is driven entirely by the shared permission matrix so a screen can
+ * never appear in the menu for a role that the API would reject.
+ */
 const ALL_NAV_ITEMS: NavItem[] = [
-  { id: 'take', label: 'Take to Bar/Kitchen', icon: Coffee, minRole: 'staff' },
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard, minRole: 'manager' },
-  { id: 'manage', label: 'Manage', icon: Settings2, minRole: 'manager' },
-  { id: 'audit', label: 'Smart Audit', icon: ShieldAlert, minRole: 'admin' },
-  { id: 'stock', label: 'Stock Levels', icon: Layers, minRole: 'teamlead' },
-  { id: 'prediction', label: 'ML Prediction', icon: Brain, minRole: 'manager' },
-  { id: 'autoorder', label: 'Auto Order', icon: ShoppingCart, minRole: 'manager' },
-  { id: 'transfer', label: 'Branch Transfer', icon: ArrowLeftRight, minRole: 'admin' },
-  { id: 'excel', label: 'Excel & Catalog', icon: FileSpreadsheet, minRole: 'manager' },
-  { id: 'stockin', label: 'Add Stock', icon: PackagePlus, minRole: 'teamlead' },
-  { id: 'waste', label: 'Waste Log', icon: Trash2, minRole: 'teamlead' },
-  { id: 'count', label: 'Count & Audit', icon: ClipboardCheck, minRole: 'staff' },
-  { id: 'history', label: 'My History', icon: Clock, minRole: 'staff' },
-  { id: 'workforce', label: 'Working Hours', icon: Clock3, minRole: 'staff' },
-  { id: 'suppliers', label: 'Suppliers', icon: Truck, minRole: 'manager' },
-  { id: 'team', label: 'Team PINs', icon: Users, minRole: 'admin' },
-  { id: 'license', label: 'License & Security', icon: ShieldAlert, minRole: 'superadmin' },
-  { id: 'superadmin', label: 'Super Admin', icon: Building2, minRole: 'superadmin' }
+  { id: 'take', label: 'Take to Bar/Kitchen', icon: Coffee },
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'manage', label: 'Manage', icon: Settings2 },
+  { id: 'audit', label: 'Smart Audit', icon: ShieldAlert },
+  { id: 'stock', label: 'Stock Levels', icon: Layers },
+  { id: 'prediction', label: 'ML Prediction', icon: Brain },
+  { id: 'autoorder', label: 'Auto Order', icon: ShoppingCart },
+  { id: 'transfer', label: 'Branch Transfer', icon: ArrowLeftRight },
+  { id: 'excel', label: 'Excel & Catalog', icon: FileSpreadsheet },
+  { id: 'stockin', label: 'Add Stock', icon: PackagePlus },
+  { id: 'waste', label: 'Waste Log', icon: Trash2 },
+  { id: 'count', label: 'Count & Audit', icon: ClipboardCheck },
+  { id: 'history', label: 'My History', icon: Clock },
+  { id: 'workforce', label: 'Working Hours', icon: Clock3 },
+  { id: 'suppliers', label: 'Suppliers', icon: Truck },
+  { id: 'team', label: 'Team & Access', icon: Users },
+  { id: 'plan', label: 'Plan & Billing', icon: CreditCard },
+  { id: 'license', label: 'License & Security', icon: ShieldAlert },
+  { id: 'superadmin', label: 'Super Admin', icon: Building2 }
 ];
 
 interface NavigationProps {
@@ -83,23 +90,12 @@ export const Navigation: React.FC<NavigationProps> = ({
   userRole,
   reorderCount = 0
 }) => {
-  const roleLevel: Record<UserRole, number> = {
-    staff: 1,
-    teamlead: 2,
-    manager: 3,
-    admin: 4,
-    superadmin: 5
-  };
-  const userLevel = roleLevel[userRole] || 1;
-
   const resolveLabel = (item: NavItem): string =>
     item.id === 'workforce' && userRole === 'staff' ? 'My Shift' : item.label;
 
-  // Strict multi-tenant security: store admin can NEVER see superadmin
-  const accessibleItems = ALL_NAV_ITEMS.filter(item => {
-    if (item.minRole === 'superadmin' && userRole !== 'superadmin') return false;
-    return userLevel >= roleLevel[item.minRole];
-  });
+  // Visibility comes from the shared permission matrix, never from a local copy
+  // of the role rules.
+  const accessibleItems = ALL_NAV_ITEMS.filter(item => canAccessView(userRole, item.id));
 
   // Mobile layout ordering optimization:
   let orderedItems = [...accessibleItems];

@@ -34,6 +34,8 @@ interface HeaderProps {
   onGoToLanding?: () => void;
   logoUrl?: string;
   brandName?: string;
+  /** Plan, billing and license details are only rendered for the business owner. */
+  canViewPlan?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -50,9 +52,10 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenNotificationsModal,
   onGoToLanding,
   logoUrl,
-  brandName
+  brandName,
+  canViewPlan = false
 }) => {
-  const isExpiringSoon = license.status === 'warning';
+  const isExpiringSoon = license.status === 'warning' && canViewPlan;
   const [syncStatus, setSyncStatus] = useState<SyncStatusInfo>(StorageService.getSyncStatus());
   const [showBranchDropdown, setShowBranchDropdown] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
@@ -191,8 +194,12 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="font-semibold text-slate-200">{user.name}</span>
             <span aria-hidden="true">·</span>
             <span className="capitalize text-amber-400 font-medium">{user.role}</span>
-            <span aria-hidden="true">·</span>
-            <span className="text-slate-400">{cafe.plan || `${license.tier} Plan`}</span>
+            {canViewPlan && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-slate-400">{cafe.plan || `${license.tier} Plan`}</span>
+              </>
+            )}
           </div>
 
           {/* HIGH VISIBILITY ONLINE / OFFLINE INDICATOR (Visible on mobile & desktop) */}
