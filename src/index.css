@@ -72,6 +72,11 @@
     line-height: 1.75;
   }
 
+  /* Mirrors directional icons (chevrons, arrows) so they point the right way. */
+  [dir='rtl'] .rtl-flip {
+    transform: scaleX(-1);
+  }
+
   /* Respect devices with a notch / home indicator. */
   .pb-safe {
     padding-bottom: max(0.5rem, env(safe-area-inset-bottom));

@@ -162,7 +162,7 @@ export const Navigation: React.FC<NavigationProps> = ({
       </nav>
 
       {/* Mobile Bottom Thumb Tab Bar (Ergonomic thumb reach <15% viewport height) */}
-      <div className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-lg">
+      <div className="sm:hidden fixed bottom-0 start-0 end-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-lg">
         <div className="grid grid-cols-5 items-center h-16 px-1">
           {primaryMobileTabs.map(item => {
             const Icon = item.icon;
@@ -183,7 +183,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                 <div className="relative">
                   <Icon className="w-5 h-5" />
                   {showBadge && (
-                    <span className="absolute -top-1 -right-2 w-4 h-4 rounded-full bg-red-600 text-white text-[9px] flex items-center justify-center font-bold">
+                    <span className="absolute -top-1 -end-2 w-4 h-4 rounded-full bg-red-600 text-white text-[9px] flex items-center justify-center font-bold">
                       {reorderCount}
                     </span>
                   )}
@@ -238,7 +238,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                       onSelectTab(item.id);
                       setShowMobileMore(false);
                     }}
-                    className={`flex items-center gap-2.5 p-3 rounded-xl text-left border transition-all ${
+                    className={`flex items-center gap-2.5 p-3 rounded-xl text-start border transition-all ${
                       isActive
                         ? 'bg-slate-900 text-white border-slate-900'
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -247,7 +247,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                     <Icon className="w-4 h-4 shrink-0 text-amber-500" />
                     <span className="text-xs font-medium truncate">{resolveLabel(item)}</span>
                     {showBadge && (
-                      <span className="ml-auto w-4 h-4 rounded-full bg-red-600 text-white text-[9px] flex items-center justify-center font-bold">
+                      <span className="ms-auto w-4 h-4 rounded-full bg-red-600 text-white text-[9px] flex items-center justify-center font-bold">
                         {reorderCount}
                       </span>
                     )}

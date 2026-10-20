@@ -296,7 +296,7 @@ export const StockInScreen: React.FC<StockInScreenProps> = ({
               className="h-11 px-6 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-2 shadow-sm transition-colors active:scale-95"
             >
               <span>Add to Inventory</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-4 h-4 rtl-flip" />
             </button>
           </div>
         </form>
@@ -444,7 +444,7 @@ export const StockInScreen: React.FC<StockInScreenProps> = ({
                   className="h-11 px-6 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-2 shadow-sm transition-all"
                 >
                   <span>Confirm Restock ({batchItems.reduce((acc, c) => acc + c.qty, 0)} Units)</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 rtl-flip" />
                 </button>
               </div>
             </div>

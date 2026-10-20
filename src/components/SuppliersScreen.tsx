@@ -182,7 +182,7 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
                     <span className="text-slate-400 flex items-center gap-1.5">
                       <Calendar className="w-3.5 h-3.5 text-slate-400" /> Delivery Days
                     </span>
-                    <span className="font-medium text-slate-800 text-right">{sup.deliveryDays || '—'}</span>
+                    <span className="font-medium text-slate-800 text-end">{sup.deliveryDays || '—'}</span>
                   </div>
                 </div>
               </div>

@@ -398,7 +398,7 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
           )}
 
           <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
-            <table className="w-full min-w-[700px] text-left text-xs">
+            <table className="w-full min-w-[700px] text-start text-xs">
               <thead className="bg-slate-50 text-slate-500">
                 <tr>
                   <th className="p-3 font-semibold">Employee</th>

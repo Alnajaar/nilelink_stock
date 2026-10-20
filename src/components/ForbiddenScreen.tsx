@@ -29,7 +29,7 @@ export const ForbiddenScreen: React.FC<ForbiddenScreenProps> = ({ view, onBack }
         onClick={onBack}
         className="mt-6 h-11 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors"
       >
-        <ArrowLeft className="w-4 h-4" />
+        <ArrowLeft className="w-4 h-4 rtl-flip" />
         Go back to my dashboard
       </button>
     </div>

@@ -105,15 +105,15 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs font-mono">
+            <table className="w-full text-start text-xs font-mono">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-sans">
                   <th className="py-3 px-4 font-semibold">Timestamp</th>
                   <th className="py-3 px-3 font-semibold">Product Name</th>
                   <th className="py-3 px-3 font-semibold">Destination</th>
                   <th className="py-3 px-3 font-semibold">Staff Member</th>
-                  <th className="py-3 px-3 font-semibold text-right">Qty Taken</th>
-                  <th className="py-3 px-4 font-semibold text-right">Left on Shelf</th>
+                  <th className="py-3 px-3 font-semibold text-end">Qty Taken</th>
+                  <th className="py-3 px-4 font-semibold text-end">Left on Shelf</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -129,7 +129,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                     </td>
                     <td className="py-2.5 px-3 font-sans font-semibold text-slate-900">
                       {l.itemName}
-                      <span className="text-[11px] text-slate-400 font-normal ml-1">
+                      <span className="text-[11px] text-slate-400 font-normal ms-1">
                         ({l.category})
                       </span>
                     </td>
@@ -141,10 +141,10 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                     <td className="py-2.5 px-3 font-sans text-slate-600 font-medium">
                       {l.takenBy}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-bold text-amber-700 tabular-nums">
+                    <td className="py-2.5 px-3 text-end font-bold text-amber-700 tabular-nums">
                       -{l.qtyTaken}
                     </td>
-                    <td className="py-2.5 px-4 text-right text-slate-700 font-medium tabular-nums">
+                    <td className="py-2.5 px-4 text-end text-slate-700 font-medium tabular-nums">
                       {l.remainingAfter}
                     </td>
                   </tr>

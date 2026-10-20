@@ -236,13 +236,13 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
-          <div className="px-3 py-1.5 rounded-xl bg-red-50 border border-red-200/60 text-right">
+          <div className="px-3 py-1.5 rounded-xl bg-red-50 border border-red-200/60 text-end">
             <div className="text-[10px] uppercase font-bold text-red-600 tracking-wider">Est. Spoilage Loss</div>
             <div className="text-sm font-black text-red-700 font-mono">
               {currency}{totalCategoryCost.toFixed(2)}
             </div>
           </div>
-          <div className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-right">
+          <div className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-end">
             <div className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Total Units</div>
             <div className="text-sm font-black text-slate-800 font-mono">
               {totalUnitsWasted.toFixed(1)}

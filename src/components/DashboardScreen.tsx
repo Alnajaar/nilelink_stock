@@ -164,7 +164,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
           <button
             onClick={onOpenAddItem}
-            className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-emerald-300 hover:shadow-sm transition-all text-left flex items-center gap-3"
+            className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-emerald-300 hover:shadow-sm transition-all text-start flex items-center gap-3"
           >
             <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
               <PackagePlus className="w-4 h-4" />
@@ -176,7 +176,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </button>
           <button
             onClick={() => onNavigateTab('suppliers')}
-            className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-amber-300 hover:shadow-sm transition-all text-left flex items-center gap-3"
+            className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-amber-300 hover:shadow-sm transition-all text-start flex items-center gap-3"
           >
             <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
               <Truck className="w-4 h-4" />
@@ -189,7 +189,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           {isAdmin && (
             <button
               onClick={() => onNavigateTab('team')}
-              className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 hover:shadow-sm transition-all text-left flex items-center gap-3"
+              className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 hover:shadow-sm transition-all text-start flex items-center gap-3"
             >
               <span className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
                 <Users className="w-4 h-4" />
@@ -202,7 +202,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           )}
           <button
             onClick={() => onNavigateTab('manage')}
-            className="bg-slate-900 rounded-2xl border border-slate-900 p-4 shadow-xs hover:bg-slate-800 transition-all text-left flex items-center gap-3 text-white"
+            className="bg-slate-900 rounded-2xl border border-slate-900 p-4 shadow-xs hover:bg-slate-800 transition-all text-start flex items-center gap-3 text-white"
           >
             <span className="w-9 h-9 rounded-xl bg-white/10 text-white flex items-center justify-center shrink-0">
               <Settings2 className="w-4 h-4" />
@@ -335,7 +335,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           className="h-9 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shrink-0 shadow-sm shadow-red-950/50"
         >
           <span>Open Smart Audit</span>
-          <ArrowRight className="w-3.5 h-3.5" />
+          <ArrowRight className="w-3.5 h-3.5 rtl-flip" />
         </button>
       </div>
 
@@ -364,7 +364,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   const toOrder = Math.max(0, it.maxLevel - it.currentStock);
                   return (
                     <div key={it.id} className="py-2.5 flex items-center justify-between text-xs">
-                      <div className="min-w-0 pr-3">
+                      <div className="min-w-0 pe-3">
                         <div className="font-semibold text-slate-900 truncate">{it.name}</div>
                         <div className="text-slate-500 text-[11px]">
                           <span>{it.category}</span>
@@ -372,7 +372,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                           <span>Min: {it.minLevel} {it.unit}</span>
                         </div>
                       </div>
-                      <div className="text-right shrink-0">
+                      <div className="text-end shrink-0">
                         <div className="font-bold text-red-600 font-mono tabular-nums">
                           {it.currentStock} {it.unit}
                         </div>
@@ -393,7 +393,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               className="w-full h-10 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs flex items-center justify-center gap-1.5 transition-colors shadow-xs"
             >
               <span>View Full Order Sheet</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRight className="w-3.5 h-3.5 rtl-flip" />
             </button>
           </div>
         </div>

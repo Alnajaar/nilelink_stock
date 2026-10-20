@@ -256,22 +256,22 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
                   className="h-8 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs"
                 >
                   <span>Apply &amp; Save to Catalog</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <ArrowRight className="w-3.5 h-3.5 rtl-flip" />
                 </button>
               </div>
             </div>
 
             <div className="overflow-x-auto max-h-60 border border-slate-200 rounded-xl">
-              <table className="w-full text-left text-xs font-mono">
+              <table className="w-full text-start text-xs font-mono">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-sans">
                     <th className="py-2 px-3 font-semibold">Item Name</th>
                     <th className="py-2 px-2.5 font-semibold">Category</th>
                     <th className="py-2 px-2 font-semibold text-center">Unit</th>
-                    <th className="py-2 px-2.5 font-semibold text-right">Opening</th>
-                    <th className="py-2 px-2.5 font-semibold text-right">Min</th>
-                    <th className="py-2 px-2.5 font-semibold text-right">Max</th>
-                    <th className="py-2 px-2.5 font-semibold text-right">Cost</th>
+                    <th className="py-2 px-2.5 font-semibold text-end">Opening</th>
+                    <th className="py-2 px-2.5 font-semibold text-end">Min</th>
+                    <th className="py-2 px-2.5 font-semibold text-end">Max</th>
+                    <th className="py-2 px-2.5 font-semibold text-end">Cost</th>
                     <th className="py-2 px-3 font-semibold">Barcode</th>
                   </tr>
                 </thead>
@@ -283,10 +283,10 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
                       </td>
                       <td className="py-2 px-2.5 font-sans text-slate-600 truncate">{it.category}</td>
                       <td className="py-2 px-2 text-center text-slate-500 font-sans">{it.unit}</td>
-                      <td className="py-2 px-2.5 text-right text-slate-700 tabular-nums">{it.openingStock}</td>
-                      <td className="py-2 px-2.5 text-right text-slate-500 tabular-nums">{it.minLevel}</td>
-                      <td className="py-2 px-2.5 text-right text-slate-500 tabular-nums">{it.maxLevel}</td>
-                      <td className="py-2 px-2.5 text-right text-slate-700 tabular-nums">${(it.unitCost || 0).toFixed(2)}</td>
+                      <td className="py-2 px-2.5 text-end text-slate-700 tabular-nums">{it.openingStock}</td>
+                      <td className="py-2 px-2.5 text-end text-slate-500 tabular-nums">{it.minLevel}</td>
+                      <td className="py-2 px-2.5 text-end text-slate-500 tabular-nums">{it.maxLevel}</td>
+                      <td className="py-2 px-2.5 text-end text-slate-700 tabular-nums">${(it.unitCost || 0).toFixed(2)}</td>
                       <td className="py-2 px-3 text-slate-500 text-[11px]">{it.barcode || 'Auto'}</td>
                     </tr>
                   ))}

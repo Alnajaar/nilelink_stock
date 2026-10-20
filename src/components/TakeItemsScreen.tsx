@@ -178,7 +178,7 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
                 key={opt.id}
                 type="button"
                 onClick={() => setDestination(opt.id)}
-                className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+                className={`p-2.5 rounded-xl border text-start transition-all flex items-center gap-2.5 ${
                   isSelected
                     ? 'border-amber-500 bg-amber-500/10 text-slate-900 ring-1 ring-amber-500 shadow-xs'
                     : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600'
@@ -212,18 +212,18 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
       {/* Search Input Bar with Scan Trigger */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+          <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-3.5" />
           <input
             type="text"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             placeholder="Search items by name, barcode, or SKU..."
-            className="w-full bg-white border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-800 focus:ring-1 focus:ring-slate-800 shadow-xs"
+            className="w-full bg-white border border-slate-200 rounded-xl ps-10 pe-4 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-800 focus:ring-1 focus:ring-slate-800 shadow-xs"
           />
           {searchQuery && (
             <button
               onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-2.5 text-xs text-slate-400 hover:text-slate-600 p-1"
+              className="absolute end-3 top-2.5 text-xs text-slate-400 hover:text-slate-600 p-1"
             >
               Clear
             </button>
@@ -370,7 +370,7 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
 
       {/* Floating Bottom Cart Bar */}
       {cartLines > 0 && (
-        <div className="fixed bottom-16 sm:bottom-6 left-0 right-0 z-40 px-4 max-w-lg mx-auto">
+        <div className="fixed bottom-16 sm:bottom-6 start-0 end-0 z-40 px-4 max-w-lg mx-auto">
           <div className="bg-slate-900 text-white rounded-2xl p-3.5 sm:p-4 shadow-2xl border border-slate-700 flex items-center justify-between gap-4 animate-in slide-in-from-bottom-3 duration-200">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold font-mono text-sm shrink-0">
@@ -396,7 +396,7 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
               ) : (
                 <>
                   <span>Confirm Transfer</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 rtl-flip" />
                 </>
               )}
             </button>

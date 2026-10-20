@@ -11,7 +11,7 @@ export const Toast: React.FC<ToastProps> = ({ message, type = 'ok', onClose }) =
   if (!message) return null;
 
   return (
-    <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 max-w-sm w-[90%] animate-in fade-in slide-in-from-top-4 duration-200">
+    <div className="fixed top-5 inset-x-0 mx-auto z-50 max-w-sm w-[90%] animate-in fade-in slide-in-from-top-4 duration-200">
       <div
         className={`rounded-2xl px-4 py-3 shadow-2xl border flex items-center justify-between gap-3 text-xs font-semibold ${
           type === 'ok'

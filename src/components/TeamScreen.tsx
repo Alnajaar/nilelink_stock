@@ -436,7 +436,7 @@ export const TeamScreen: React.FC<TeamScreenProps> = ({
                   </label>
                   <button type="submit" disabled={submitting}
                     className="self-end rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
-                    <Check className="mr-1 inline h-3.5 w-3.5" /> Save
+                    <Check className="me-1 inline h-3.5 w-3.5" /> Save
                   </button>
                   {error && <p role="alert" className="text-xs text-red-600 sm:col-span-4">{error}</p>}
                 </form>

@@ -404,18 +404,18 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
               <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
                 <div className="w-48 h-48 sm:w-56 sm:h-56 relative rounded-2xl border-2 border-amber-400/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]">
                   {/* Glowing Laser Bar */}
-                  <div className="absolute left-1 right-1 h-0.5 bg-gradient-to-r from-transparent via-amber-400 to-transparent shadow-[0_0_8px_#f59e0b] animate-bounce" />
+                  <div className="absolute start-1 end-1 h-0.5 bg-gradient-to-r from-transparent via-amber-400 to-transparent shadow-[0_0_8px_#f59e0b] animate-bounce" />
 
                   {/* Corner Markers */}
-                  <div className="absolute -top-1 -left-1 w-4 h-4 border-t-2 border-l-2 border-amber-400" />
-                  <div className="absolute -top-1 -right-1 w-4 h-4 border-t-2 border-r-2 border-amber-400" />
-                  <div className="absolute -bottom-1 -left-1 w-4 h-4 border-b-2 border-l-2 border-amber-400" />
-                  <div className="absolute -bottom-1 -right-1 w-4 h-4 border-b-2 border-r-2 border-amber-400" />
+                  <div className="absolute -top-1 -start-1 w-4 h-4 border-t-2 border-s-2 border-amber-400" />
+                  <div className="absolute -top-1 -end-1 w-4 h-4 border-t-2 border-e-2 border-amber-400" />
+                  <div className="absolute -bottom-1 -start-1 w-4 h-4 border-b-2 border-s-2 border-amber-400" />
+                  <div className="absolute -bottom-1 -end-1 w-4 h-4 border-b-2 border-e-2 border-amber-400" />
                 </div>
               </div>
 
               {/* Viewfinder Overlay Controls */}
-              <div className="absolute top-3 right-3 flex items-center gap-2">
+              <div className="absolute top-3 end-3 flex items-center gap-2">
                 {hasTorch && (
                   <button
                     onClick={toggleTorch}
@@ -438,7 +438,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
 
               {/* Last Scanned Feedback Banner */}
               {lastScanned && (
-                <div className="absolute bottom-3 left-3 right-3 bg-emerald-500/90 backdrop-blur-md text-white py-2 px-3 rounded-xl flex items-center justify-between text-xs font-semibold animate-in fade-in duration-150">
+                <div className="absolute bottom-3 start-3 end-3 bg-emerald-500/90 backdrop-blur-md text-white py-2 px-3 rounded-xl flex items-center justify-between text-xs font-semibold animate-in fade-in duration-150">
                   <div className="flex items-center gap-2 truncate">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span className="truncate">Added: {lastScanned.name}</span>
@@ -463,14 +463,14 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
             className="flex items-center gap-2"
           >
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-slate-500 absolute start-3 top-2.5" />
               <input
                 type="text"
                 ref={manualInputRef}
                 value={manualCode}
                 onChange={e => setManualCode(e.target.value)}
                 placeholder="Or type SKU / Barcode / Name..."
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl ps-9 pe-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
               />
             </div>
             <button

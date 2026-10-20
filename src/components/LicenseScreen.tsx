@@ -429,7 +429,7 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
           <p className="font-bold">
             Why NileLink Stock eliminates the &ldquo;This application was created by a Google Apps Script user&rdquo; banner permanently:
           </p>
-          <ul className="list-disc pl-4 space-y-1.5 text-emerald-900">
+          <ul className="list-disc ps-4 space-y-1.5 text-emerald-900">
             <li>
               <strong>Elimination of Google Iframe Banner:</strong> The mandatory warning banner is injected strictly by <code>script.google.com</code> into web apps hosted inside Google. By deploying NileLink Stock to <strong>Cloudflare Pages</strong> or custom domains (e.g. <code>stock.yourcafe.com</code>), the Google banner is 100% eliminated.
             </li>

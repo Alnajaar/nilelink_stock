@@ -89,7 +89,7 @@ export const Header: React.FC<HeaderProps> = ({
           {isSuperAdmin && (
             <button
               onClick={onOpenLicenseModal}
-              className="underline font-semibold hover:text-white ml-1"
+              className="underline font-semibold hover:text-white ms-1"
             >
               Renew Now
             </button>
@@ -108,7 +108,7 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={onReturnToSuperAdmin}
             className="px-2.5 py-0.5 rounded-md bg-slate-900 text-amber-400 hover:bg-slate-800 text-[11px] font-extrabold flex items-center gap-1 transition-colors"
           >
-            <ArrowLeft className="w-3 h-3" />
+            <ArrowLeft className="w-3 h-3 rtl-flip" />
             <span>Return to SaaS Hub</span>
           </button>
         </div>
@@ -152,7 +152,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <div className="relative">
                   <button
                     onClick={() => setShowBranchDropdown(!showBranchDropdown)}
-                    className="text-[11px] text-amber-400 hover:text-amber-300 font-medium truncate max-w-[130px] sm:max-w-[220px] flex items-center gap-1 text-left"
+                    className="text-[11px] text-amber-400 hover:text-amber-300 font-medium truncate max-w-[130px] sm:max-w-[220px] flex items-center gap-1 text-start"
                     title="Switch branch in your organization"
                   >
                     <span className="truncate">{cafe.name}</span>
@@ -160,7 +160,7 @@ export const Header: React.FC<HeaderProps> = ({
                   </button>
 
                   {showBranchDropdown && (
-                    <div className="absolute left-0 top-full mt-1 w-64 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-1 z-50 animate-in fade-in zoom-in-95 duration-100">
+                    <div className="absolute start-0 top-full mt-1 w-64 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-1 z-50 animate-in fade-in zoom-in-95 duration-100">
                       <div className="px-3 py-1.5 text-[10px] uppercase font-bold text-slate-400 border-b border-slate-700">
                         Your Organization Branches
                       </div>
@@ -171,12 +171,12 @@ export const Header: React.FC<HeaderProps> = ({
                             onSelectBranch(branch);
                             setShowBranchDropdown(false);
                           }}
-                          className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between hover:bg-slate-700/70 transition-colors ${
+                          className={`w-full text-start px-3 py-2 text-xs flex items-center justify-between hover:bg-slate-700/70 transition-colors ${
                             branch.id === cafe.id ? 'bg-amber-500/15 text-amber-400 font-bold' : 'text-slate-200'
                           }`}
                         >
                           <span className="truncate">{branch.name}</span>
-                          {branch.city && <span className="text-[10px] text-slate-400 ml-2">{branch.city}</span>}
+                          {branch.city && <span className="text-[10px] text-slate-400 ms-2">{branch.city}</span>}
                         </button>
                       ))}
                     </div>
@@ -277,7 +277,7 @@ export const Header: React.FC<HeaderProps> = ({
               title="Web Push Stock Notifications & Alert Preferences"
             >
               <Bell className="w-4 h-4" />
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+              <span className="absolute top-1.5 end-1.5 w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
             </button>
           )}
 
@@ -293,7 +293,7 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          <div className="md:hidden text-right mr-1">
+          <div className="md:hidden text-end me-1">
             <div className="text-[11px] font-semibold text-slate-200 truncate max-w-[80px]">{user.name}</div>
             <div className="text-[10px] text-amber-400 capitalize">{user.role}</div>
           </div>
@@ -321,7 +321,7 @@ export const Header: React.FC<HeaderProps> = ({
           {onOpenSyncModal && (
             <button
               onClick={onOpenSyncModal}
-              className="text-[11px] font-bold text-amber-300 hover:text-white underline ml-auto shrink-0"
+              className="text-[11px] font-bold text-amber-300 hover:text-white underline ms-auto shrink-0"
             >
               Review Sync Queue →
             </button>

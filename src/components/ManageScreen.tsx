@@ -400,28 +400,28 @@ export const ManageScreen: React.FC<ManageScreenProps> = ({
 
       {/* Overview tiles */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <button onClick={() => onNavigateTab('stock')} className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition-colors">
+        <button onClick={() => onNavigateTab('stock')} className="text-start bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition-colors">
           <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
             <span>Stock Items</span><Layers className="w-4 h-4" />
           </div>
           <div className="mt-1 text-2xl font-bold text-slate-900 font-mono tabular-nums">{items.length}</div>
           <div className="text-[11px] text-red-600 font-semibold">{lowStock.length} need reorder</div>
         </button>
-        <button onClick={() => onNavigateTab('workforce')} className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition-colors">
+        <button onClick={() => onNavigateTab('workforce')} className="text-start bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition-colors">
           <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
             <span>Shifts Defined</span><CalendarClock className="w-4 h-4" />
           </div>
           <div className="mt-1 text-2xl font-bold text-slate-900 font-mono tabular-nums">{schedules.length}</div>
           <div className="text-[11px] text-slate-500">Templates available</div>
         </button>
-        <button onClick={() => onNavigateTab('team')} className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition-colors">
+        <button onClick={() => onNavigateTab('team')} className="text-start bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition-colors">
           <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
             <span>Employees</span><Users className="w-4 h-4" />
           </div>
           <div className="mt-1 text-2xl font-bold text-slate-900 font-mono tabular-nums">{activeEmployees.length}</div>
           <div className="text-[11px] text-slate-500">{employees.length - activeEmployees.length} inactive</div>
         </button>
-        <button onClick={() => onNavigateTab('suppliers')} className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition-colors">
+        <button onClick={() => onNavigateTab('suppliers')} className="text-start bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition-colors">
           <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
             <span>Suppliers</span><Truck className="w-4 h-4" />
           </div>
@@ -462,7 +462,7 @@ export const ManageScreen: React.FC<ManageScreenProps> = ({
                   <div className="font-semibold text-slate-900 truncate">{item.name}</div>
                   <div className="text-slate-500 text-[11px]">
                     {item.category} · {item.currentStock} {item.unit}
-                    {item.currentStock <= item.minLevel && <span className="ml-2 text-red-600 font-semibold">Low</span>}
+                    {item.currentStock <= item.minLevel && <span className="ms-2 text-red-600 font-semibold">Low</span>}
                   </div>
                 </div>
                 <button
@@ -608,11 +608,11 @@ export const ManageScreen: React.FC<ManageScreenProps> = ({
         <button
           onClick={() => onNavigateTab('team')}
           disabled={!canManagePeople}
-          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+          className="text-start bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
         >
           <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
             <Users className="w-4 h-4 text-amber-600" /> Manage Employees
-            <ArrowRight className="w-3.5 h-3.5 ml-auto text-slate-400" />
+            <ArrowRight className="w-3.5 h-3.5 ms-auto text-slate-400 rtl-flip" />
           </div>
           <p className="mt-1 text-xs text-slate-500">
             Add or remove team members, set PINs and pay rates.
@@ -620,11 +620,11 @@ export const ManageScreen: React.FC<ManageScreenProps> = ({
         </button>
         <button
           onClick={() => onNavigateTab('suppliers')}
-          className="text-left bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition-colors"
+          className="text-start bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition-colors"
         >
           <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
             <Truck className="w-4 h-4 text-amber-600" /> Manage Suppliers
-            <ArrowRight className="w-3.5 h-3.5 ml-auto text-slate-400" />
+            <ArrowRight className="w-3.5 h-3.5 ms-auto text-slate-400 rtl-flip" />
           </div>
           <p className="mt-1 text-xs text-slate-500">
             Maintain your vendor &amp; supplier directory in {currency}.

@@ -144,7 +144,7 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
           <button
             type="button"
             onClick={onOpenShift}
-            className="flex items-center gap-2 text-left group"
+            className="flex items-center gap-2 text-start group"
             title="Open My Shift"
           >
             <span className={`w-8 h-8 rounded-lg flex items-center justify-center ${onShift ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-700/60 text-slate-300'}`}>
@@ -168,7 +168,7 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
                   : `Hi ${user.name.split(' ')[0]} — start your shift to track hours`}
               </span>
             </span>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-slate-300 transition-colors" />
+            <ChevronRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-slate-300 transition-colors rtl-flip" />
           </button>
 
           <div className="flex items-center gap-2">

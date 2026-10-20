@@ -581,7 +581,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
                   className="px-6 h-11 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs shadow-lg shadow-amber-900/30 flex items-center gap-2 transition-all"
                 >
                   <span>Continue to Plan Selection</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 rtl-flip" />
                 </button>
               </div>
             </form>
@@ -646,7 +646,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
                       }`}
                     >
                       {p.popular && (
-                        <div className="absolute -top-2.5 right-3 bg-amber-500 text-slate-950 font-black text-[9px] px-2 py-0.5 rounded-full uppercase tracking-wider shadow-xs">
+                        <div className="absolute -top-2.5 end-3 bg-amber-500 text-slate-950 font-black text-[9px] px-2 py-0.5 rounded-full uppercase tracking-wider shadow-xs">
                           Most Popular
                         </div>
                       )}
@@ -712,7 +712,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
                   onClick={() => setCurrentStep(1)}
                   className="px-4 h-11 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs flex items-center gap-1.5 transition-colors"
                 >
-                  <ArrowLeft className="w-4 h-4" />
+                  <ArrowLeft className="w-4 h-4 rtl-flip" />
                   <span>Back</span>
                 </button>
                 <button
@@ -721,7 +721,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
                   className="px-6 h-11 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs shadow-lg shadow-amber-900/30 flex items-center gap-2 transition-all"
                 >
                   <span>Continue to Branch & Operations</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 rtl-flip" />
                 </button>
               </div>
             </div>
@@ -862,7 +862,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
                   onClick={() => setCurrentStep(2)}
                   className="px-4 h-11 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs flex items-center gap-1.5 transition-colors"
                 >
-                  <ArrowLeft className="w-4 h-4" />
+                  <ArrowLeft className="w-4 h-4 rtl-flip" />
                   <span>Back</span>
                 </button>
                 <button
@@ -871,7 +871,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
                   className="px-6 h-11 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs shadow-lg shadow-amber-900/30 flex items-center gap-2 transition-all"
                 >
                   <span>Review & Complete Setup</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 rtl-flip" />
                 </button>
               </div>
             </div>
@@ -938,7 +938,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
                   disabled={isSubmitting}
                   className="px-4 h-11 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs flex items-center gap-1.5 transition-colors"
                 >
-                  <ArrowLeft className="w-4 h-4" />
+                  <ArrowLeft className="w-4 h-4 rtl-flip" />
                   <span>Back</span>
                 </button>
                 <button
@@ -948,7 +948,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
                   className="px-7 h-11 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-slate-950 font-black text-xs shadow-xl shadow-amber-950/50 flex items-center gap-2 transition-all active:scale-95"
                 >
                   <span>{isSubmitting ? 'Creating workspace...' : 'Create Owner Account & Workspace'}</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 rtl-flip" />
                 </button>
               </div>
             </div>

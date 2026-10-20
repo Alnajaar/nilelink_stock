@@ -156,7 +156,7 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ token, onAuthenticat
             onClick={onExit}
             className="w-full flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800"
           >
-            <ArrowLeft className="w-3.5 h-3.5" /> Back to site
+            <ArrowLeft className="w-3.5 h-3.5 rtl-flip" /> Back to site
           </button>
         </div>
       </div>

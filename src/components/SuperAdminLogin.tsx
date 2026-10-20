@@ -30,7 +30,7 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onSubmit, onBa
     <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
       <form onSubmit={submit} className="w-full max-w-md rounded-3xl border border-slate-800 bg-slate-900 p-7 shadow-2xl space-y-5">
         <button type="button" onClick={onBack} className="text-xs text-slate-400 hover:text-white flex items-center gap-2">
-          <ArrowLeft className="w-4 h-4" /> Public site
+          <ArrowLeft className="w-4 h-4 rtl-flip" /> Public site
         </button>
         <div className="text-center">
           <div className="mx-auto mb-4 w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-400 flex items-center justify-center">

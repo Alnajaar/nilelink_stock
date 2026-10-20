@@ -226,7 +226,7 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
         <div className="mt-4 pt-4 border-t border-slate-700/60 flex items-center gap-2 text-xs text-slate-300">
           <Building2 className="w-4 h-4 text-emerald-400" />
           <span className="font-semibold text-white">Source Sender: {currentCafe.name}</span>
-          <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+          <ArrowRight className="w-3.5 h-3.5 text-slate-400 rtl-flip" />
           <span className="text-slate-300">
             Target Destination:{' '}
             <strong className="text-indigo-300 font-semibold">
@@ -264,13 +264,13 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
                 {/* Filter and search */}
                 <div className="flex items-center gap-2 mb-3">
                   <div className="relative flex-1">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-2.5" />
                     <input
                       type="text"
                       value={searchTerm}
                       onChange={e => setSearchTerm(e.target.value)}
                       placeholder="Search items to transfer..."
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-600"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl ps-8 pe-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-600"
                     />
                   </div>
                   <select
@@ -285,7 +285,7 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
                 </div>
 
                 {/* Catalog Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[500px] overflow-y-auto pr-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[500px] overflow-y-auto pe-1">
                   {filteredCatalog.map(item => {
                     const inCart = cart.find(c => c.itemId === item.id);
                     const isOutOfStock = item.currentStock <= 0;
@@ -293,7 +293,7 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
                     return (
                       <div
                         key={item.id}
-                        className={`p-3 rounded-xl border transition-all text-left flex flex-col justify-between ${
+                        className={`p-3 rounded-xl border transition-all text-start flex flex-col justify-between ${
                           isOutOfStock
                             ? 'bg-slate-50 border-slate-200 opacity-60'
                             : inCart
@@ -403,12 +403,12 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
                     </div>
                   ) : (
                     <div className="border border-slate-200 rounded-xl overflow-hidden max-h-56 overflow-y-auto">
-                      <table className="w-full text-left text-xs">
+                      <table className="w-full text-start text-xs">
                         <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200 text-[11px]">
                           <tr>
                             <th className="py-2 px-2.5">Item</th>
                             <th className="py-2 px-2 text-center">Qty</th>
-                            <th className="py-2 px-2 text-right">Value</th>
+                            <th className="py-2 px-2 text-end">Value</th>
                             <th className="py-2 px-2 w-8"></th>
                           </tr>
                         </thead>
@@ -429,10 +429,10 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
                                   className="w-14 text-center bg-slate-50 border border-slate-200 rounded-lg py-1 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600"
                                 />
                               </td>
-                              <td className="py-2 px-2 text-right font-bold text-slate-800">
+                              <td className="py-2 px-2 text-end font-bold text-slate-800">
                                 {currency}{(item.qty * item.unitCost).toFixed(2)}
                               </td>
-                              <td className="py-2 px-2 text-right">
+                              <td className="py-2 px-2 text-end">
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveFromCart(item.itemId)}
@@ -469,7 +469,7 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
                     <span className="text-slate-500">Total Units to Dispatch:</span>
                     <div className="font-bold text-slate-900 font-mono text-sm">{totalTransferUnits} units</div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-end">
                     <span className="text-slate-500">Total Transfer Value:</span>
                     <div className="font-bold text-indigo-700 font-mono text-sm">{currency}{totalTransferValue.toFixed(2)}</div>
                   </div>
@@ -509,16 +509,16 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-start text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-400 uppercase tracking-wider text-[11px]">
                     <th className="pb-3 font-semibold">Transfer No. &amp; Date</th>
                     <th className="pb-3 font-semibold">From Branch</th>
                     <th className="pb-3 font-semibold">To Branch</th>
                     <th className="pb-3 font-semibold">Items Transferred</th>
-                    <th className="pb-3 font-semibold text-right">Total Units</th>
-                    <th className="pb-3 font-semibold text-right">Value</th>
-                    <th className="pb-3 font-semibold text-right">Action</th>
+                    <th className="pb-3 font-semibold text-end">Total Units</th>
+                    <th className="pb-3 font-semibold text-end">Value</th>
+                    <th className="pb-3 font-semibold text-end">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-mono">
@@ -553,13 +553,13 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
                           </div>
                           {t.notes && <div className="text-[10px] text-slate-400 italic">"{t.notes}"</div>}
                         </td>
-                        <td className="py-3 text-right font-bold text-slate-900">
+                        <td className="py-3 text-end font-bold text-slate-900">
                           {t.totalUnits}
                         </td>
-                        <td className="py-3 text-right font-bold text-emerald-700">
+                        <td className="py-3 text-end font-bold text-emerald-700">
                           {currency}{t.totalValue.toFixed(2)}
                         </td>
-                        <td className="py-3 text-right font-sans">
+                        <td className="py-3 text-end font-sans">
                           <button
                             onClick={() => setSelectedTransferForPrint(t)}
                             className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs inline-flex items-center gap-1 transition-colors"
@@ -602,7 +602,7 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
                   <div className="text-slate-500 text-[11px] mt-0.5">Transfer Ref: {selectedTransferForPrint.transferNumber}</div>
                   <div className="text-slate-500 text-[11px]">Authorized by: {selectedTransferForPrint.initiatedBy}</div>
                 </div>
-                <div className="text-right">
+                <div className="text-end">
                   <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold uppercase text-[10px]">
                     {selectedTransferForPrint.status}
                   </span>
@@ -625,27 +625,27 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
               </div>
 
               {/* Items List */}
-              <table className="w-full text-left border border-slate-200 rounded-xl overflow-hidden">
+              <table className="w-full text-start border border-slate-200 rounded-xl overflow-hidden">
                 <thead className="bg-slate-900 text-white font-semibold">
                   <tr>
                     <th className="py-2 px-3">Item Description</th>
-                    <th className="py-2 px-3 text-right">Units Moved</th>
-                    <th className="py-2 px-3 text-right">Unit Value</th>
-                    <th className="py-2 px-3 text-right">Subtotal</th>
+                    <th className="py-2 px-3 text-end">Units Moved</th>
+                    <th className="py-2 px-3 text-end">Unit Value</th>
+                    <th className="py-2 px-3 text-end">Subtotal</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-mono">
                   {selectedTransferForPrint.items.map((it, idx) => (
                     <tr key={idx}>
                       <td className="py-2 px-3 font-sans font-medium text-slate-800">{it.itemName} ({it.unit})</td>
-                      <td className="py-2 px-3 text-right font-bold text-slate-900">{it.qtyTransferred}</td>
-                      <td className="py-2 px-3 text-right">{currency}{(it.unitCost || 0).toFixed(2)}</td>
-                      <td className="py-2 px-3 text-right font-bold">{currency}{((it.unitCost || 0) * it.qtyTransferred).toFixed(2)}</td>
+                      <td className="py-2 px-3 text-end font-bold text-slate-900">{it.qtyTransferred}</td>
+                      <td className="py-2 px-3 text-end">{currency}{(it.unitCost || 0).toFixed(2)}</td>
+                      <td className="py-2 px-3 text-end font-bold">{currency}{((it.unitCost || 0) * it.qtyTransferred).toFixed(2)}</td>
                     </tr>
                   ))}
                   <tr className="bg-slate-50 font-sans font-bold">
-                    <td colSpan={3} className="py-2 px-3 text-right text-slate-700">Total Goods Value:</td>
-                    <td className="py-2 px-3 text-right font-mono text-emerald-700">{currency}{selectedTransferForPrint.totalValue.toFixed(2)}</td>
+                    <td colSpan={3} className="py-2 px-3 text-end text-slate-700">Total Goods Value:</td>
+                    <td className="py-2 px-3 text-end font-mono text-emerald-700">{currency}{selectedTransferForPrint.totalValue.toFixed(2)}</td>
                   </tr>
                 </tbody>
               </table>

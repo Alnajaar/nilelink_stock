@@ -194,14 +194,14 @@ export const WasteScreen: React.FC<WasteScreenProps> = ({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead>
                 <tr className="border-b border-slate-100 text-slate-400">
                   <th className="pb-2 font-medium">Time &amp; Shift</th>
                   <th className="pb-2 font-medium">Item</th>
-                  <th className="pb-2 font-medium text-right">Qty</th>
+                  <th className="pb-2 font-medium text-end">Qty</th>
                   <th className="pb-2 font-medium">Reason</th>
-                  <th className="pb-2 font-medium text-right">Logged By</th>
+                  <th className="pb-2 font-medium text-end">Logged By</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono">
@@ -217,13 +217,13 @@ export const WasteScreen: React.FC<WasteScreenProps> = ({
                       {log.itemName}
                       <span className="block text-[10px] font-normal text-slate-400">{log.category}</span>
                     </td>
-                    <td className="py-2.5 text-right text-red-600 font-bold tabular-nums">
+                    <td className="py-2.5 text-end text-red-600 font-bold tabular-nums">
                       {log.qtyWasted}
                     </td>
                     <td className="py-2.5 text-slate-600 font-sans text-[11px]">
                       {log.reason}
                     </td>
-                    <td className="py-2.5 text-right text-slate-500 font-sans text-[11px]">
+                    <td className="py-2.5 text-end text-slate-500 font-sans text-[11px]">
                       {log.recordedBy}
                     </td>
                   </tr>

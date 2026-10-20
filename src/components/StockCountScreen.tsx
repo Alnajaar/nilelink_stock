@@ -209,16 +209,16 @@ export const StockCountScreen: React.FC<StockCountScreenProps> = ({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead>
                 <tr className="border-b border-slate-100 text-slate-400">
                   <th className="pb-2 font-medium">Date</th>
                   <th className="pb-2 font-medium">Type</th>
                   <th className="pb-2 font-medium">Item</th>
-                  <th className="pb-2 font-medium text-right">System</th>
-                  <th className="pb-2 font-medium text-right">Counted</th>
-                  <th className="pb-2 font-medium text-right">Variance</th>
-                  <th className="pb-2 font-medium text-right">Counted By</th>
+                  <th className="pb-2 font-medium text-end">System</th>
+                  <th className="pb-2 font-medium text-end">Counted</th>
+                  <th className="pb-2 font-medium text-end">Variance</th>
+                  <th className="pb-2 font-medium text-end">Counted By</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono">
@@ -229,18 +229,18 @@ export const StockCountScreen: React.FC<StockCountScreenProps> = ({
                       {c.type}
                     </td>
                     <td className="py-2.5 font-semibold text-slate-900 font-sans">{c.itemName}</td>
-                    <td className="py-2.5 text-right text-slate-600 tabular-nums">{c.systemQty}</td>
-                    <td className="py-2.5 text-right font-bold text-slate-900 tabular-nums">
+                    <td className="py-2.5 text-end text-slate-600 tabular-nums">{c.systemQty}</td>
+                    <td className="py-2.5 text-end font-bold text-slate-900 tabular-nums">
                       {c.physicalQty}
                     </td>
                     <td
-                      className={`py-2.5 text-right font-bold tabular-nums ${
+                      className={`py-2.5 text-end font-bold tabular-nums ${
                         c.difference < 0 ? 'text-red-600' : c.difference > 0 ? 'text-emerald-600' : 'text-slate-400'
                       }`}
                     >
                       {c.difference > 0 ? `+${c.difference}` : c.difference}
                     </td>
-                    <td className="py-2.5 text-right text-slate-500 font-sans text-[11px]">
+                    <td className="py-2.5 text-end text-slate-500 font-sans text-[11px]">
                       {c.countedBy}
                     </td>
                   </tr>

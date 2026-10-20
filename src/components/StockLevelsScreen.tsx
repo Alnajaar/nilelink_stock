@@ -123,13 +123,13 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
           {/* Search Box */}
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+            <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-3" />
             <input
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               placeholder="Search by product name or department..."
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-800"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl ps-9 pe-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-800"
             />
           </div>
 
@@ -172,7 +172,7 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
 
         {/* Category Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pt-1 no-scrollbar text-xs">
-          <span className="text-slate-400 font-medium shrink-0 flex items-center gap-1 text-[11px] mr-1">
+          <span className="text-slate-400 font-medium shrink-0 flex items-center gap-1 text-[11px] me-1">
             <Filter className="w-3 h-3" /> Dept:
           </span>
           {categories.map(cat => (
@@ -194,17 +194,17 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
       {/* Main Stock Table */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
+          <table className="w-full text-start text-xs border-collapse">
             <thead>
               <tr className="bg-slate-900 text-slate-200 border-b border-slate-800">
                 <th className="py-3 px-3.5 font-semibold">Item & Category</th>
                 <th className="py-3 px-3 font-semibold text-center">Unit</th>
-                <th className="py-3 px-3 font-semibold text-right">Open</th>
-                <th className="py-3 px-3 font-semibold text-right text-emerald-300">+In</th>
-                <th className="py-3 px-3 font-semibold text-right text-amber-300">-Out</th>
-                <th className="py-3 px-3 font-semibold text-right text-red-300">-Waste</th>
-                <th className="py-3 px-3 font-semibold text-right">Current Stock</th>
-                <th className="py-3 px-3 font-semibold text-right">Min / Max</th>
+                <th className="py-3 px-3 font-semibold text-end">Open</th>
+                <th className="py-3 px-3 font-semibold text-end text-emerald-300">+In</th>
+                <th className="py-3 px-3 font-semibold text-end text-amber-300">-Out</th>
+                <th className="py-3 px-3 font-semibold text-end text-red-300">-Waste</th>
+                <th className="py-3 px-3 font-semibold text-end">Current Stock</th>
+                <th className="py-3 px-3 font-semibold text-end">Min / Max</th>
                 <th className="py-3 px-3.5 font-semibold text-center">Status</th>
               </tr>
             </thead>
@@ -236,19 +236,19 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
                       <td className="py-3 px-3 text-center text-slate-600 font-sans">
                         {it.unit}
                       </td>
-                      <td className="py-3 px-3 text-right text-slate-600 tabular-nums">
+                      <td className="py-3 px-3 text-end text-slate-600 tabular-nums">
                         {it.openingStock}
                       </td>
-                      <td className="py-3 px-3 text-right text-emerald-700 font-semibold tabular-nums">
+                      <td className="py-3 px-3 text-end text-emerald-700 font-semibold tabular-nums">
                         {it.totalIn || 0}
                       </td>
-                      <td className="py-3 px-3 text-right text-amber-700 font-semibold tabular-nums">
+                      <td className="py-3 px-3 text-end text-amber-700 font-semibold tabular-nums">
                         {it.totalOut || 0}
                       </td>
-                      <td className="py-3 px-3 text-right text-red-600 font-semibold tabular-nums">
+                      <td className="py-3 px-3 text-end text-red-600 font-semibold tabular-nums">
                         {it.totalWaste || 0}
                       </td>
-                      <td className="py-3 px-3 text-right tabular-nums">
+                      <td className="py-3 px-3 text-end tabular-nums">
                         <span
                           className={`font-bold text-sm ${
                             isLow ? 'text-red-600' : 'text-slate-900'
@@ -257,7 +257,7 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
                           {it.currentStock}
                         </span>
                       </td>
-                      <td className="py-3 px-3 text-right text-slate-500 text-[11px] tabular-nums">
+                      <td className="py-3 px-3 text-end text-slate-500 text-[11px] tabular-nums">
                         {it.minLevel} / {it.maxLevel}
                       </td>
                       <td className="py-3 px-3.5 text-center font-sans">

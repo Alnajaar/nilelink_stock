@@ -702,15 +702,15 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
 
                 {/* Items in this Order Table with Line-By-Line Send Action */}
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs font-mono">
+                  <table className="w-full text-start text-xs font-mono">
                     <thead>
                       <tr className="border-b border-slate-100 text-slate-400 font-sans">
                         <th className="py-2.5 px-4 font-medium">Item &amp; SKU</th>
-                        <th className="py-2.5 px-3 font-medium text-right">In Stock</th>
-                        <th className="py-2.5 px-3 font-medium text-right">Min Level</th>
-                        <th className="py-2.5 px-3 font-medium text-right">Max Level</th>
-                        <th className="py-2.5 px-3 font-medium text-right font-sans">Order Qty</th>
-                        <th className="py-2.5 px-4 font-medium text-right font-sans">1-by-1 Action</th>
+                        <th className="py-2.5 px-3 font-medium text-end">In Stock</th>
+                        <th className="py-2.5 px-3 font-medium text-end">Min Level</th>
+                        <th className="py-2.5 px-3 font-medium text-end">Max Level</th>
+                        <th className="py-2.5 px-3 font-medium text-end font-sans">Order Qty</th>
+                        <th className="py-2.5 px-4 font-medium text-end font-sans">1-by-1 Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -734,24 +734,24 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                                 {it.barcode || it.sku || 'No Barcode'}
                               </div>
                             </td>
-                            <td className="py-2.5 px-3 text-right font-bold tabular-nums">
+                            <td className="py-2.5 px-3 text-end font-bold tabular-nums">
                               <span className={it.currentStock <= it.minLevel ? 'text-red-600' : 'text-amber-700'}>
                                 {it.currentStock} {it.unit}
                               </span>
                             </td>
-                            <td className="py-2.5 px-3 text-right text-slate-500 tabular-nums">
+                            <td className="py-2.5 px-3 text-end text-slate-500 tabular-nums">
                               {it.minLevel}
                             </td>
-                            <td className="py-2.5 px-3 text-right text-slate-500 tabular-nums">
+                            <td className="py-2.5 px-3 text-end text-slate-500 tabular-nums">
                               {it.maxLevel}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-sans">
+                            <td className="py-2.5 px-3 text-end font-sans">
                               <span className="font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-md font-mono">
                                 +{orderQty} {it.unit}
                               </span>
                             </td>
                             {/* Line-by-line send action */}
-                            <td className="py-2.5 px-4 text-right font-sans">
+                            <td className="py-2.5 px-4 text-end font-sans">
                               <button
                                 onClick={() => handleSendSingleItemWhatsApp(supplier, it)}
                                 className="h-7 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors border border-emerald-200/60 active:scale-95"
@@ -1037,7 +1037,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                         <div className="text-slate-500">Contact: orders@{cafeName.toLowerCase().replace(/[^a-z]/g, '')}.com</div>
                       </div>
                     </div>
-                    <div className="text-right">
+                    <div className="text-end">
                       <div className="text-sm font-bold text-slate-900 font-mono">{poNumber}</div>
                       <div className="text-slate-500 mt-1">Date: {new Date().toLocaleDateString()}</div>
                       <div className="text-emerald-700 font-semibold">Status: RESTOCK APPROVED</div>
@@ -1053,12 +1053,12 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                   </div>
 
                   {/* Items Table */}
-                  <table className="w-full text-left text-xs border border-slate-200 rounded-xl overflow-hidden">
+                  <table className="w-full text-start text-xs border border-slate-200 rounded-xl overflow-hidden">
                     <thead className="bg-slate-900 text-white">
                       <tr>
                         <th className="py-2.5 px-3 font-semibold">#</th>
                         <th className="py-2.5 px-3 font-semibold">Description</th>
-                        <th className="py-2.5 px-3 font-semibold text-right">Order Qty</th>
+                        <th className="py-2.5 px-3 font-semibold text-end">Order Qty</th>
                         <th className="py-2.5 px-3 font-semibold">Unit</th>
                       </tr>
                     </thead>
@@ -1067,7 +1067,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                         <tr key={`${l.name}-${idx}`}>
                           <td className="py-2 px-3 text-slate-400">{idx + 1}</td>
                           <td className="py-2 px-3 font-sans font-semibold text-slate-900">{l.name}</td>
-                          <td className="py-2 px-3 text-right font-bold text-slate-900">{l.qty}</td>
+                          <td className="py-2 px-3 text-end font-bold text-slate-900">{l.qty}</td>
                           <td className="py-2 px-3 text-slate-500">{l.unit}</td>
                         </tr>
                       ))}

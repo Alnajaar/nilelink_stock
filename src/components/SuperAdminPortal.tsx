@@ -560,13 +560,13 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-sm">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
+              <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-2.5" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 placeholder="Search business name, email, or workspace ID..."
-                className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-800 shadow-xs"
+                className="w-full bg-white border border-slate-200 rounded-xl ps-9 pe-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-800 shadow-xs"
               />
             </div>
             <div className="text-xs text-slate-500">
@@ -626,7 +626,7 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
 
                         <button
                           onClick={() => handleCopySpecialLink(tenant.id)}
-                          className="h-7 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1 transition-colors ml-1"
+                          className="h-7 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1 transition-colors ms-1"
                         >
                           {isCopied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3 text-slate-500" />}
                           <span>{isCopied ? 'Link Copied' : 'Copy Client Login Link'}</span>
@@ -636,7 +636,7 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
 
                     {/* Right: Expiry & Management Actions */}
                     <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0 pt-3 lg:pt-0 border-t lg:border-t-0 border-slate-100">
-                      <div className="text-left sm:text-right">
+                      <div className="text-start sm:text-end">
                         <div className="text-[11px] text-slate-400">Subscription Expiry</div>
                         <div className="text-sm font-bold font-mono text-slate-900 tabular-nums">
                           {tenant.paidUntil}
@@ -1213,7 +1213,7 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
           <div className="space-y-4 text-xs text-slate-700 leading-relaxed">
             <div className="p-4 bg-red-50 rounded-2xl border border-red-200 space-y-2 text-red-900">
               <h4 className="font-bold text-red-950 text-sm">Launch blockers</h4>
-              <ul className="list-disc pl-5 space-y-1">
+              <ul className="list-disc ps-5 space-y-1">
                 <li>Production and staging D1 databases are bound and migrated, but required Cloudflare auth and Turnstile secrets are not configured. The preview health check reports degraded.</li>
                 <li>Branch/zone onboarding and durable cross-branch transfers, secure owner invitations/email verification, and automated billing are not implemented.</li>
                 <li>Salary-period calculations and statutory payroll, authenticated live end-to-end tests, backups, and restore tests remain outstanding.</li>
@@ -1221,7 +1221,7 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
             </div>
             <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
               <h4 className="font-bold text-slate-900 text-sm">Required before any production release</h4>
-              <ol className="list-decimal pl-5 space-y-1 text-slate-600">
+              <ol className="list-decimal ps-5 space-y-1 text-slate-600">
                 <li>Configure separate preview and production Turnstile keys, employee PIN pepper, and one-time Super Admin bootstrap email/token/TOTP secrets in Cloudflare Pages. Never put these in source control.</li>
                 <li>Bootstrap the platform administrator once, then verify Super Admin MFA, tenant isolation, and the full account/workforce workflows against staging.</li>
                 <li>Complete the remaining product gaps, then validate database backups and restore, monitoring, rollback, and production smoke tests.</li>

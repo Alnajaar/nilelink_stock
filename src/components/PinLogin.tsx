@@ -130,7 +130,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
               : `License expired on ${new Date(license.expiryDate).toLocaleDateString()}. Please enter a renewal code to restore service.`}
           </div>
 
-          <div className="mt-4 text-left">
+          <div className="mt-4 text-start">
             <label className="text-xs font-medium text-slate-400 mb-1.5 block">
               Enter Cryptographic Renewal Key
             </label>
@@ -142,7 +142,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
                 placeholder="YYYYMMDD-CAFEID-SIG8 or BSK2-..."
                 className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
               />
-              <KeyRound className="w-4 h-4 text-slate-500 absolute right-3.5 top-3" />
+              <KeyRound className="w-4 h-4 text-slate-500 absolute end-3.5 top-3" />
             </div>
 
             <button
@@ -184,7 +184,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
           {onGoToLanding && (
             <button
               onClick={onGoToLanding}
-              className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1 transition-colors pr-2 border-r border-slate-700"
+              className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1 transition-colors pe-2 border-e border-slate-700"
               title="Return to Public SaaS Landing Page"
             >
               <span>← Home</span>
@@ -277,7 +277,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
             disabled={pin.length < (import.meta.env.DEV ? 4 : 6) || isCheckingPin}
             className="h-14 rounded-2xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 disabled:hover:bg-amber-600 active:scale-[0.96] text-white text-lg font-bold transition-all flex items-center justify-center shadow-md shadow-amber-900/30 select-none"
           >
-            {isCheckingPin ? <span className="text-xs">Checking…</span> : <ChevronRight className="w-6 h-6" />}
+            {isCheckingPin ? <span className="text-xs">Checking…</span> : <ChevronRight className="w-6 h-6 rtl-flip" />}
           </button>
         </div>
 

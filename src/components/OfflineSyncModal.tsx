@@ -275,7 +275,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+              <div className="space-y-2 max-h-60 overflow-y-auto pe-1">
                 {queue.slice().reverse().map(item => {
                   const isPending = item.status === 'pending' || item.status === 'syncing';
                   return (

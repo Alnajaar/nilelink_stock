@@ -119,7 +119,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
     <div className="space-y-6 max-w-7xl mx-auto px-3 sm:px-6 py-4 animate-in fade-in">
       {/* Top Banner / Hero */}
       <div className="bg-gradient-to-r from-amber-950/60 via-slate-900 to-slate-900 border border-amber-500/30 rounded-2xl p-5 sm:p-6 shadow-xl relative overflow-hidden">
-        <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-radial from-amber-500/10 to-transparent pointer-events-none" />
+        <div className="absolute end-0 top-0 bottom-0 w-1/3 bg-radial from-amber-500/10 to-transparent pointer-events-none" />
 
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
           <div>
@@ -249,13 +249,13 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
 
         <div className="flex items-center gap-2 w-full md:w-auto">
           <div className="relative flex-1 md:w-64">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+            <Search className="w-4 h-4 text-slate-500 absolute start-3 top-2.5" />
             <input
               type="text"
               value={search}
               onChange={e => setSearch(e.target.value)}
               placeholder="Search items or category..."
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-3 py-1.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl ps-9 pe-3 py-1.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
             />
           </div>
 
@@ -276,7 +276,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
       {/* Predictions Table / Cards */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+          <table className="w-full text-start border-collapse text-xs">
             <thead>
               <tr className="bg-slate-800/80 text-slate-400 font-semibold border-b border-slate-700/80 uppercase tracking-wider text-[11px]">
                 <th className="py-3.5 px-4">Item &amp; Category</th>
@@ -287,7 +287,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                 <th className="py-3.5 px-3">Days to Depletion</th>
                 <th className="py-3.5 px-3">ML Suggested Restock</th>
                 <th className="py-3.5 px-3">Status &amp; Risk</th>
-                <th className="py-3.5 px-4 text-right">Action</th>
+                <th className="py-3.5 px-4 text-end">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -323,7 +323,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                     {/* Current Stock */}
                     <td className="py-3.5 px-3">
                       <span className="text-base font-black text-white">{p.currentStock}</span>
-                      <span className="text-slate-400 text-[10px] ml-1">{p.unit}</span>
+                      <span className="text-slate-400 text-[10px] ms-1">{p.unit}</span>
                     </td>
 
                     {/* Min / Max */}
@@ -345,7 +345,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                             title="Surging consumption trend"
                           >
                             <TrendingUp className="w-3 h-3" />
-                            <span className="ml-0.5">+{p.trendPercentage}%</span>
+                            <span className="ms-0.5">+{p.trendPercentage}%</span>
                           </span>
                         ) : p.burnRateTrend === 'declining' ? (
                           <span
@@ -353,7 +353,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                             title="Declining consumption"
                           >
                             <TrendingDown className="w-3 h-3" />
-                            <span className="ml-0.5">{p.trendPercentage}%</span>
+                            <span className="ms-0.5">{p.trendPercentage}%</span>
                           </span>
                         ) : (
                           <span className="text-slate-500" title="Stable burn rate">
@@ -444,7 +444,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                     </td>
 
                     {/* Action */}
-                    <td className="py-3.5 px-4 text-right">
+                    <td className="py-3.5 px-4 text-end">
                       <div className="flex items-center justify-end gap-1.5">
                         {p.suggestedRestockQty > 0 && (
                           <button
@@ -464,7 +464,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                           className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white font-semibold text-xs flex items-center gap-1 transition-colors"
                         >
                           <span>Forecast</span>
-                          <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-400 rtl-flip" />
                         </button>
                       </div>
                     </td>
@@ -686,11 +686,11 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                         <div className="text-[11px] text-slate-400 mt-0.5">Origin: {cafeName} · NileLink AI Forecaster</div>
                       </div>
                       <div className="flex items-center gap-3">
-                        <div className="text-right">
+                        <div className="text-end">
                           <div className="text-[10px] uppercase font-bold text-slate-400">Total Items</div>
                           <div className="text-base font-bold text-white font-mono">{draftPredictions.length} SKU ({totalUnits} units)</div>
                         </div>
-                        <div className="text-right pl-3 border-l border-slate-700">
+                        <div className="text-end ps-3 border-s border-slate-700">
                           <div className="text-[10px] uppercase font-bold text-emerald-400">Est. Total</div>
                           <div className="text-base font-bold text-emerald-400 font-mono">{currency}{totalCost.toFixed(2)}</div>
                         </div>
@@ -699,15 +699,15 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
 
                     {/* Table of draft items */}
                     <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
-                      <table className="w-full text-left text-xs">
+                      <table className="w-full text-start text-xs">
                         <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
                           <tr>
                             <th className="py-2.5 px-3">Item Name</th>
                             <th className="py-2.5 px-3">Daily Burn</th>
                             <th className="py-2.5 px-3">Current / Min</th>
                             <th className="py-2.5 px-3 font-bold text-emerald-700">Auto-Order Qty</th>
-                            <th className="py-2.5 px-3 text-right">Unit Cost</th>
-                            <th className="py-2.5 px-3 text-right">Line Total</th>
+                            <th className="py-2.5 px-3 text-end">Unit Cost</th>
+                            <th className="py-2.5 px-3 text-end">Line Total</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 font-mono">
@@ -734,10 +734,10 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                                 <td className="py-2.5 px-3 font-bold text-emerald-700 bg-emerald-50/50">
                                   +{p.suggestedRestockQty} {p.unit}
                                 </td>
-                                <td className="py-2.5 px-3 text-right text-slate-600">
+                                <td className="py-2.5 px-3 text-end text-slate-600">
                                   {currency}{cost.toFixed(2)}
                                 </td>
-                                <td className="py-2.5 px-3 text-right font-bold text-slate-900">
+                                <td className="py-2.5 px-3 text-end font-bold text-slate-900">
                                   {currency}{lineTotal.toFixed(2)}
                                 </td>
                               </tr>
