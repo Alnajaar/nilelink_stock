@@ -18,3 +18,7 @@ locales/.staging/
 *.log
 .env*
 !.env.example
+
+.kilo/
+.kombai/
+.vscode/
