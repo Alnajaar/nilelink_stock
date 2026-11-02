@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Truck, Phone, Mail, Calendar, CreditCard, ExternalLink, Plus, Pencil, Trash2, X } from 'lucide-react';
 import { Supplier } from '../types/stock';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface SuppliersScreenProps {
   suppliers: Supplier[];
@@ -26,6 +27,7 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
   onSaveSupplier,
   onDeleteSupplier
 }) => {
+  const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<Omit<Supplier, 'id'>>(EMPTY_FORM);
@@ -68,10 +70,10 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
             <Truck className="w-5 h-5 text-amber-600" />
-            <span>Vendor &amp; Supplier Directory</span>
+            <span>{t('admin:suppliers.screen.title')}</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Direct distributor contacts, payment terms, delivery schedules, and order minimums
+            {t('admin:suppliers.screen.subtitle')}
           </p>
         </div>
         {canManage && (
@@ -80,7 +82,7 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
             className="h-9 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
           >
             <Plus className="w-3.5 h-3.5 text-amber-400" />
-            <span>Add Supplier</span>
+            <span>{t('admin:suppliers.button.add')}</span>
           </button>
         )}
       </div>
@@ -88,16 +90,16 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
       {suppliers.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
           <Truck className="w-8 h-8 text-slate-300 mx-auto mb-3" />
-          <p className="text-sm font-semibold text-slate-700">No suppliers yet</p>
+          <p className="text-sm font-semibold text-slate-700">{t('admin:suppliers.empty.title')}</p>
           <p className="text-xs text-slate-500 mt-1">
-            {canManage ? 'Add your first vendor or distributor to start building your directory.' : 'No vendors have been added for this business yet.'}
+            {canManage ? t('admin:suppliers.empty.manageHint') : t('admin:suppliers.empty.readOnlyHint')}
           </p>
           {canManage && (
             <button
               onClick={openAdd}
               className="mt-4 h-9 px-4 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
             >
-              <Plus className="w-3.5 h-3.5" /> Add Supplier
+              <Plus className="w-3.5 h-3.5" /> {t('admin:suppliers.button.add')}
             </button>
           )}
         </div>
@@ -120,14 +122,14 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
                         <button
                           onClick={() => openEdit(sup)}
                           className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-700"
-                          title="Edit supplier"
+                          title={t('admin:suppliers.action.edit')}
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => onDeleteSupplier?.(sup.id)}
                           className="w-8 h-8 rounded-lg hover:bg-red-50 flex items-center justify-center text-slate-400 hover:text-red-600"
-                          title="Remove supplier"
+                          title={t('admin:suppliers.action.remove')}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -141,13 +143,13 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
 
                 <div className="space-y-2 mt-4 text-xs">
                   <div className="flex items-center justify-between text-slate-600 py-1 border-b border-slate-50">
-                    <span className="text-slate-400">Representative</span>
+                    <span className="text-slate-400">{t('admin:suppliers.field.representative')}</span>
                     <span className="font-semibold text-slate-800">{sup.contactPerson || '—'}</span>
                   </div>
 
                   <div className="flex items-center justify-between text-slate-600 py-1 border-b border-slate-50">
                     <span className="text-slate-400 flex items-center gap-1.5">
-                      <Phone className="w-3.5 h-3.5 text-slate-400" /> Phone
+                      <Phone className="w-3.5 h-3.5 text-slate-400" /> {t('admin:suppliers.field.phone')}
                     </span>
                     {sup.phone ? (
                       <a href={`tel:${sup.phone}`} className="font-mono font-medium text-amber-600 hover:underline">
@@ -160,7 +162,7 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
 
                   <div className="flex items-center justify-between text-slate-600 py-1 border-b border-slate-50">
                     <span className="text-slate-400 flex items-center gap-1.5">
-                      <Mail className="w-3.5 h-3.5 text-slate-400" /> Email
+                      <Mail className="w-3.5 h-3.5 text-slate-400" /> {t('admin:suppliers.field.email')}
                     </span>
                     {sup.email ? (
                       <a href={`mailto:${sup.email}`} className="text-slate-700 hover:underline truncate max-w-[180px]">
@@ -173,14 +175,14 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
 
                   <div className="flex items-center justify-between text-slate-600 py-1 border-b border-slate-50">
                     <span className="text-slate-400 flex items-center gap-1.5">
-                      <CreditCard className="w-3.5 h-3.5 text-slate-400" /> Payment Terms
+                      <CreditCard className="w-3.5 h-3.5 text-slate-400" /> {t('admin:suppliers.field.paymentTerms')}
                     </span>
                     <span className="font-medium text-slate-800">{sup.paymentTerms || '—'}</span>
                   </div>
 
                   <div className="flex items-center justify-between text-slate-600 py-1">
                     <span className="text-slate-400 flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-slate-400" /> Delivery Days
+                      <Calendar className="w-3.5 h-3.5 text-slate-400" /> {t('admin:suppliers.field.deliveryDays')}
                     </span>
                     <span className="font-medium text-slate-800 text-end">{sup.deliveryDays || '—'}</span>
                   </div>
@@ -193,7 +195,7 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
                   className="flex-1 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <Phone className="w-3.5 h-3.5" />
-                  <span>Call Vendor</span>
+                  <span>{t('admin:suppliers.action.callVendor')}</span>
                 </a>
                 <a
                   href={`https://wa.me/${sup.phone.replace(/[^0-9]/g, '')}`}
@@ -201,7 +203,7 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
                   rel="noreferrer"
                   className="flex-1 h-9 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                 >
-                  <span>WhatsApp</span>
+                  <span>{t('admin:suppliers.action.whatsapp')}</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
@@ -217,7 +219,7 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
               <div className="flex items-center gap-2">
                 <Truck className="w-5 h-5 text-amber-600" />
                 <h3 className="text-base font-bold text-slate-900">
-                  {editingId ? 'Edit Supplier' : 'Add New Supplier'}
+                  {editingId ? t('admin:suppliers.modal.editTitle') : t('admin:suppliers.modal.addTitle')}
                 </h3>
               </div>
               <button
@@ -231,23 +233,23 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
             <form onSubmit={submit} className="space-y-3.5 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Supplier Name *</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('admin:suppliers.field.name')}</label>
                   <input
                     type="text"
                     value={form.name}
                     onChange={e => setField('name', e.target.value)}
-                    placeholder="e.g. Highlands Dairy Ltd"
+                    placeholder={t('admin:suppliers.placeholder.name')}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Category</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('admin:suppliers.field.category')}</label>
                   <input
                     type="text"
                     value={form.category}
                     onChange={e => setField('category', e.target.value)}
-                    placeholder="e.g. Dairy & Milks"
+                    placeholder={t('admin:suppliers.placeholder.category')}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                   />
                 </div>
@@ -255,68 +257,68 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Contact Person</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('admin:suppliers.field.contactPerson')}</label>
                   <input
                     type="text"
                     value={form.contactPerson}
                     onChange={e => setField('contactPerson', e.target.value)}
-                    placeholder="e.g. Sarah Kimani"
+                    placeholder={t('admin:suppliers.placeholder.contactPerson')}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Phone</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('admin:suppliers.field.phone')}</label>
                   <input
                     type="tel"
                     value={form.phone}
                     onChange={e => setField('phone', e.target.value)}
-                    placeholder="e.g. +254 712 345 678"
+                    placeholder={t('admin:suppliers.placeholder.phone')}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Email</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('admin:suppliers.field.email')}</label>
                 <input
                   type="email"
                   value={form.email}
                   onChange={e => setField('email', e.target.value)}
-                  placeholder="e.g. orders@supplier.com"
+                  placeholder={t('admin:suppliers.placeholder.email')}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Payment Terms</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('admin:suppliers.field.paymentTerms')}</label>
                   <input
                     type="text"
                     value={form.paymentTerms}
                     onChange={e => setField('paymentTerms', e.target.value)}
-                    placeholder="e.g. Net 30"
+                    placeholder={t('admin:suppliers.placeholder.paymentTerms')}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Delivery Days</label>
+                  <label className="block font-semibold text-slate-700 mb-1">{t('admin:suppliers.field.deliveryDays')}</label>
                   <input
                     type="text"
                     value={form.deliveryDays}
                     onChange={e => setField('deliveryDays', e.target.value)}
-                    placeholder="e.g. Mon, Wed, Fri"
+                    placeholder={t('admin:suppliers.placeholder.deliveryDays')}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Minimum Order</label>
+                <label className="block font-semibold text-slate-700 mb-1">{t('admin:suppliers.field.minimumOrder')}</label>
                 <input
                   type="text"
                   value={form.minimumOrder}
                   onChange={e => setField('minimumOrder', e.target.value)}
-                  placeholder="e.g. $200 or 10 crates"
+                  placeholder={t('admin:suppliers.placeholder.minimumOrder')}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                 />
               </div>
@@ -327,14 +329,14 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
                   onClick={() => setIsOpen(false)}
                   className="h-10 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
                 >
-                  Cancel
+                  {t('admin:suppliers.button.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="h-10 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5 text-amber-400" />
-                  <span>{editingId ? 'Save Changes' : 'Add Supplier'}</span>
+                  <span>{editingId ? t('admin:suppliers.button.saveChanges') : t('admin:suppliers.button.add')}</span>
                 </button>
               </div>
             </form>

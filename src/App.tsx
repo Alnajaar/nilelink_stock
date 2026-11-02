@@ -19,9 +19,11 @@ import {
 } from './types/stock';
 import { AlertTriangle, Sparkles, Lock } from 'lucide-react';
 import { DEFAULT_SUBSCRIPTION_PLANS } from './data/initialData';
+import { featureEnabled, featureForView } from './data/entitlementMeta';
 import { PinLogin } from './components/PinLogin';
 import { Header } from './components/Header';
 import { Navigation, TabId } from './components/Navigation';
+import { SupportScreen } from './components/SupportScreen';
 import { TakeItemsScreen } from './components/TakeItemsScreen';
 import { DashboardScreen } from './components/DashboardScreen';
 import { StockLevelsScreen } from './components/StockLevelsScreen';
@@ -57,6 +59,7 @@ import { InviteScreen } from './components/InviteScreen';
 import { UpgradeModal } from './components/UpgradeModal';
 import { PlanScreen } from './components/PlanScreen';
 import { ForbiddenScreen } from './components/ForbiddenScreen';
+import { PosScreen } from './components/PosScreen';
 import {
   can,
   canAccessView,
@@ -65,9 +68,12 @@ import {
   isPlatformRole,
   isViewId
 } from './services/permissions';
+import { useI18n } from './i18n/I18nProvider';
+import { isViewAllowedForBusinessType, defaultViewForBusinessType, blockedViewFallbackForBusinessType } from './businessTypes';
 
 export default function App() {
   // Navigation Mode: 'landing' (public SaaS visitor) | 'store' (active POS/terminal) | 'superadmin' (platform owner)
+  const { t } = useI18n();
   const [appMode, setAppMode] = useState<'landing' | 'store' | 'superadmin' | 'ownerLogin'>('landing');
 
   // Tenants & SaaS Plans
@@ -87,7 +93,7 @@ export default function App() {
     document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', publicContent.brandName);
     document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute('href', publicContent.logoUrl || '/icon.svg');
   }, [publicContent]);
-  const [license, setLicense] = useState(LicenseManager.getLicenseStatus('nile-flagship', 'Demo Specialty Roastery'));
+  const [license, setLicense] = useState(LicenseManager.getLicenseStatus('nile-flagship', 'Store'));
 
   // Authenticated User
   const [currentUser, setCurrentUser] = useState<Employee | null>(null);
@@ -100,6 +106,12 @@ export default function App() {
 
   // Active Tab & Prefill
   const [currentTab, setCurrentTab] = useState<TabId>('take');
+  /**
+   * Role of the cashier signed in at the POS with a PIN. While it is set the
+   * shell is locked to the POS: the back-office views the owner may be signed
+   * into in this browser must not be reachable from the till.
+   */
+  const [posSessionRole, setPosSessionRole] = useState<string | null>(null);
   const [forbiddenView, setForbiddenView] = useState<string | null>(null);
   const requestedViewRef = useRef<string | null>(null);
   const [prefillAutoOrderItems, setPrefillAutoOrderItems] = useState<string[] | undefined>(undefined);
@@ -189,20 +201,50 @@ export default function App() {
    * view is mirrored into the URL so a typed link is validated the same way.
    */
   const selectTab = useCallback((tab: TabId) => {
-    if (!canAccessView(currentUser?.role, tab)) {
+    // A cashier PIN session locks the shell to the POS until they switch user.
+    if (posSessionRole && tab !== 'pos') {
+      showToast(t('app:pos.exitBlocked'), 'err');
+      return;
+    }
+    if (!isViewAllowedForBusinessType(activeCafe?.businessType, tab)) {
+      const fallbackView = blockedViewFallbackForBusinessType(activeCafe?.businessType);
+      if (fallbackView) {
+        setForbiddenView(null);
+        setCurrentTab(fallbackView);
+      } else {
+        setForbiddenView(tab);
+      }
+      return;
+    }
+    if (tab === 'pos' ? !can(currentUser?.role, 'pos.sale') : !canAccessView(currentUser?.role, tab, activeCafe?.businessType)) {
       setForbiddenView(tab);
+      return;
+    }
+    const requiredFeature = featureForView(tab);
+    if (entitlements && requiredFeature && !featureEnabled(entitlements.entitlements, requiredFeature)) {
+      if (isOwnerRole(currentUser?.role)) {
+        setIsUpgradeOpen(true);
+      } else {
+        setForbiddenView(tab);
+      }
       return;
     }
     setForbiddenView(null);
     setCurrentTab(tab);
     try {
       const url = new URL(window.location.href);
-      url.searchParams.set('view', tab);
+      if (tab === 'pos') {
+        url.pathname = '/pos';
+        url.searchParams.delete('view');
+      } else {
+        if (url.pathname === '/pos') url.pathname = '/';
+        url.searchParams.set('view', tab);
+      }
       window.history.replaceState({}, '', url.toString());
     } catch {
       /* URL sync is best effort */
     }
-  }, [currentUser]);
+  }, [activeCafe, currentUser, entitlements, posSessionRole, showToast, t]);
 
   // Initialize tenants and load active tenant data (support URL access code)
   useEffect(() => {
@@ -218,11 +260,13 @@ export default function App() {
 
     // Production Super Admin sign-in has no public button; open the private ?mode=superadmin URL directly.
     const urlParams = new URLSearchParams(window.location.search);
+    const hp=new URLSearchParams((window.location.hash||'').replace(/^#/g,''));
     const codeParam = urlParams.get('code');
     const tenantParam = urlParams.get('tenant');
     const modeParam = urlParams.get('mode');
-    const inviteParam = urlParams.get('invite');
-    const viewParam = urlParams.get('view');
+    const startShift = urlParams.get('startshift') === '1' || urlParams.get('startshift') === 'true';
+    const inviteParam = urlParams.get('invite') || urlParams.get('token') || hp.get('invite') || hp.get('token') || (window.location.hash.match(/invite=([^&]+)/)||[])[1] || (window.location.hash.match(/token=([^&]+)/)||[])[1] || window.location.pathname.match(/\/invite\/([A-Za-z0-9_-]{10,})/)?.[1] || null;
+    const viewParam = urlParams.get('view') || (window.location.pathname === '/pos' ? 'pos' : null);
     if (viewParam) requestedViewRef.current = viewParam;
 
     // A team invite link takes over the screen until it is accepted or dismissed.
@@ -232,6 +276,16 @@ export default function App() {
     }
 
     let initialTenant = loadedTenants[0] || null;
+    const requestedTenant = tenantParam
+      ? loadedTenants.find(
+          t => t.id === tenantParam || t.accessCode?.toUpperCase() === tenantParam.trim().toUpperCase()
+        )
+      : undefined;
+    if (requestedTenant) {
+      initialTenant = requestedTenant;
+      StorageService.setActiveTenantId(requestedTenant.id);
+      setAppMode('store');
+    }
     if (import.meta.env.DEV && codeParam) {
       const matched = loadedTenants.find(
         t => t.accessCode?.toUpperCase() === codeParam.trim().toUpperCase()
@@ -277,9 +331,17 @@ export default function App() {
     NotificationService.init();
     StorageService.initAutoSync();
 
-    ApiService.getSession().then(user => {
-      if (user?.role === 'platform_admin') {
-        setCurrentUser({
+    // A shift-start QR forces the PIN screen even if a session cookie exists.
+    // When the QR is scanned from a fresh browser there are no local tenants,
+    // so we must switch to the store terminal immediately and let the tenant
+    // lookup resolve in the background.
+    if (startShift && tenantParam) {
+      setAppMode('store');
+    }
+    if (!startShift) {
+      ApiService.getSession().then(user => {
+        if (user?.role === 'platform_admin') {
+          setCurrentUser({
           id: user.id,
           name: user.name,
           pin: '',
@@ -295,6 +357,7 @@ export default function App() {
           const tenant = accountTenants.find(entry => entry.id === user.tenantId);
           if (!tenant) throw new Error('The signed-in account has no accessible business.');
           setTenants(accountTenants);
+          StorageService.saveTenants(accountTenants);
           setActiveCafe(tenant);
           setLicense(LicenseManager.getLicenseStatus(tenant.id, tenant.name));
           loadTenantData(tenant.id);
@@ -307,7 +370,7 @@ export default function App() {
             active: true
           });
           setEmailVerificationRequired(user.emailVerified === false);
-          setCurrentTab(defaultViewFor(user.role === 'owner' ? 'admin' : user.role));
+setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role === 'owner' ? 'admin' : user.role) as TabId);
           if (user.role === 'owner' || user.role === 'admin' || user.role === 'manager') {
             ApiService.getEmployees(tenant.id).then(setEmployees).catch(error => {
               console.error('Could not load team members:', error);
@@ -322,15 +385,24 @@ export default function App() {
           console.error('Could not restore owner session:', error);
         });
       }
-    }).catch(error => {
-      if (!import.meta.env.DEV) console.error('Could not restore authenticated session:', error);
-    });
+      }).catch(error => {
+        if (!import.meta.env.DEV) console.error('Could not restore authenticated session:', error);
+      });
+    }
   }, [loadInventoryFromServer, loadTenantData, refreshEntitlements]);
+
+  // Platform admins can switch into a tenant; make sure their plan view has
+  // data instead of staying on the loading state.
+  useEffect(() => {
+    if (currentUser?.role === 'superadmin' && activeCafe?.id) {
+      void refreshEntitlements(activeCafe.id);
+    }
+  }, [currentUser, activeCafe, refreshEntitlements]);
 
   // Background Web Push check when items update
   useEffect(() => {
     if (activeCafe && items.length > 0) {
-      NotificationService.checkStockAndAlert(items, activeCafe.name);
+      NotificationService.checkStockAndAlert(items, activeCafe.name, false, activeCafe.businessType);
     }
   }, [items, activeCafe]);
 
@@ -346,6 +418,7 @@ export default function App() {
   }, [activeCafe, loadInventoryFromServer]);
 
   const handleSelectCafe = (tenant: CafeTenant) => {
+    StorageService.saveTenants(tenants);
     StorageService.setActiveTenantId(tenant.id);
     setActiveCafe(tenant);
     const lic = LicenseManager.getLicenseStatus(tenant.id, tenant.name);
@@ -353,7 +426,7 @@ export default function App() {
     setCurrentUser(null);
     loadTenantData(tenant.id);
     void refreshEntitlements(tenant.id);
-    showToast(`Switched active cafe to ${tenant.name}`, 'ok');
+    showToast(t('app:toast.switchedCafe', { cafe: tenant.name }), 'ok');
   };
 
   const refreshLicense = useCallback(() => {
@@ -364,13 +437,13 @@ export default function App() {
 
   // Auth
   const handleVerifyPin = async (pin: string) => {
-    if (!activeCafe) return { success: false, message: 'No cafe selected' };
+    if (!activeCafe) return { success: false, message: t('app:errors.noCafeSelected') };
     if (import.meta.env.DEV) return StorageService.verifyPin(activeCafe.id, pin);
     try {
       const user = await ApiService.signInWithPin(activeCafe.id, pin);
       if (!['owner', 'admin', 'manager', 'teamlead', 'staff'].includes(user.role)) {
         await ApiService.signOut();
-        return { success: false, message: 'This account cannot access terminal sign-in.' };
+        return { success: false, message: t('app:errors.accountCannotAccessTerminal') };
       }
       return {
         success: true,
@@ -383,7 +456,7 @@ export default function App() {
         }
       };
     } catch (error) {
-      return { success: false, message: error instanceof Error ? error.message : 'Sign-in failed.' };
+      return { success: false, message: error instanceof Error ? error.message : t('app:errors.signInFailed') };
     }
   };
 
@@ -393,11 +466,17 @@ export default function App() {
     if (activeCafe && isOwnerRole(user.role)) void refreshEntitlements(activeCafe.id);
     if (!import.meta.env.DEV && activeCafe && ['admin', 'manager'].includes(user.role)) {
       ApiService.getEmployees(activeCafe.id).then(setEmployees).catch(error => {
-        showToast(error instanceof Error ? error.message : 'Could not load team members.', 'err');
+        showToast(error instanceof Error ? error.message : t('app:toast.loadTeamFailed'), 'err');
       });
     }
-    setCurrentTab(defaultViewFor(user.role));
-    showToast(`Welcome back, ${user.name}!`, 'ok');
+    const wantsShiftStart = new URLSearchParams(window.location.search).get('startshift') === '1';
+    if (wantsShiftStart) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('startshift');
+      window.history.replaceState({}, '', url.toString());
+    }
+    setCurrentTab(wantsShiftStart ? 'workforce' : defaultViewForBusinessType(activeCafe?.businessType, user.role) as TabId);
+    showToast(t('app:toast.welcomeBack', { name: user.name }), 'ok');
   };
 
   const handleLogout = () => {
@@ -405,7 +484,7 @@ export default function App() {
     setCurrentUser(null);
     setCurrentTab('take');
     setAppMode('landing');
-    showToast('Signed out of terminal.', 'ok');
+    showToast(t('app:toast.signedOut'), 'ok');
   };
 
   const handleSuperAdminLogin = async (email: string, password: string, pin: string) => {
@@ -440,12 +519,13 @@ export default function App() {
       throw new Error('No business workspace is available for this account.');
     }
     setTenants(accountTenants);
+    StorageService.saveTenants(accountTenants);
     setActiveCafe(tenant);
     setLicense(LicenseManager.getLicenseStatus(tenant.id, tenant.name));
     loadTenantData(tenant.id);
     void loadInventoryFromServer(tenant.id);
     ApiService.getEmployees(tenant.id).then(setEmployees).catch(error => {
-      showToast(error instanceof Error ? error.message : 'Could not load team members.', 'err');
+      showToast(error instanceof Error ? error.message : t('app:toast.loadTeamFailed'), 'err');
     });
     setCurrentUser({ id: user.id, name: user.name, pin: '', role: 'admin', active: true });
     setEmailVerificationRequired(user.emailVerified === false);
@@ -463,6 +543,7 @@ export default function App() {
       const accountTenants = await ApiService.getTenants();
       const tenant = accountTenants.find(entry => entry.id === user.tenantId);
       setTenants(accountTenants);
+      StorageService.saveTenants(accountTenants);
       if (!tenant) throw new Error('Your invite is not linked to an accessible business.');
       setActiveCafe(tenant);
       setLicense(LicenseManager.getLicenseStatus(tenant.id, tenant.name));
@@ -478,11 +559,11 @@ export default function App() {
         active: true
       });
       setEmailVerificationRequired(user.emailVerified === false);
-      setCurrentTab(defaultViewFor(user.role === 'owner' ? 'admin' : user.role));
+      setCurrentTab(defaultViewForBusinessType(tenant.businessType, user.role === 'owner' ? 'admin' : user.role) as TabId);
       setAppMode('store');
-      showToast(`Welcome, ${user.name}!`, 'ok');
+      showToast(t('app:toast.welcome', { name: user.name }), 'ok');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Could not open your workspace.', 'err');
+      showToast(error instanceof Error ? error.message : t('app:toast.workspaceFailed'), 'err');
       setAppMode('landing');
     }
   };
@@ -490,9 +571,9 @@ export default function App() {
   const handleResendVerification = async () => {
     try {
       await ApiService.resendVerification();
-      showToast('Verification email sent. Check your inbox.', 'ok');
+      showToast(t('app:toast.verificationSent'), 'ok');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Could not send verification email.', 'err');
+      showToast(error instanceof Error ? error.message : t('app:toast.verificationFailed'), 'err');
     }
   };
 
@@ -501,21 +582,65 @@ export default function App() {
    * every render, so an unauthorised view is never painted — not even for one
    * frame. The API enforces the same rule server-side.
    */
-  const canSeeCurrentTab = currentUser ? canAccessView(currentUser.role, currentTab) : false;
+  const canSeeCurrentTab = currentUser
+    ? !forbiddenView && (currentTab === 'pos'
+      ? can(currentUser.role, 'pos.sale') && isViewAllowedForBusinessType(activeCafe?.businessType, 'pos')
+      : canAccessView(currentUser.role, currentTab, activeCafe?.businessType))
+    : false;
 
-  // Apply a view that was requested through the URL once the role is known.
+  // Apply a view that was requested through the URL once the role and plan are known.
   useEffect(() => {
     if (!currentUser) return;
     const requested = requestedViewRef.current;
-    if (!requested || !isViewId(requested)) return;
-    requestedViewRef.current = null;
-    if (canAccessView(currentUser.role, requested)) {
-      setForbiddenView(null);
-      setCurrentTab(requested);
-    } else {
-      setForbiddenView(requested);
+    if (!requested) return;
+    if (!isViewId(requested) && requested !== 'pos') {
+      requestedViewRef.current = null;
+      const fallbackView = blockedViewFallbackForBusinessType(activeCafe?.businessType);
+      if (fallbackView) {
+        setForbiddenView(null);
+        setCurrentTab(fallbackView);
+      }
+      return;
     }
-  }, [currentUser]);
+    if (!isViewAllowedForBusinessType(activeCafe?.businessType, requested)) {
+      requestedViewRef.current = null;
+      const fallbackView = blockedViewFallbackForBusinessType(activeCafe?.businessType);
+      if (fallbackView) {
+        setForbiddenView(null);
+        setCurrentTab(fallbackView);
+      } else {
+        setForbiddenView(requested);
+      }
+      return;
+    }
+    const requiredFeature = requested === 'pos' ? undefined : featureForView(requested);
+    if (requiredFeature && !entitlements) return;
+    requestedViewRef.current = null;
+    if (requested === 'pos' ? !can(currentUser.role, 'pos.sale') : !canAccessView(currentUser.role, requested, activeCafe?.businessType)) {
+      setForbiddenView(requested);
+      return;
+    }
+    if (requiredFeature && !featureEnabled(entitlements?.entitlements, requiredFeature)) {
+      if (isOwnerRole(currentUser.role)) {
+        setIsUpgradeOpen(true);
+        setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, currentUser.role) as TabId);
+      } else {
+        setForbiddenView(requested);
+      }
+      return;
+    }
+    setForbiddenView(null);
+    setCurrentTab(requested);
+  }, [activeCafe, currentUser, entitlements]);
+
+  // If the plan changes while a now-locked view is open, fall back to the default.
+  useEffect(() => {
+    if (!currentUser || !entitlements) return;
+    const requiredFeature = featureForView(currentTab);
+    if (requiredFeature && !featureEnabled(entitlements.entitlements, requiredFeature)) {
+      setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, currentUser.role) as TabId);
+    }
+  }, [currentUser, entitlements, currentTab]);
 
   // Keep the address bar in sync with the open view so links can be shared.
   useEffect(() => {
@@ -549,7 +674,7 @@ export default function App() {
     const targetDest = destination || 'Bar / Espresso Station';
     const res = StorageService.recordStockOut(activeCafe.id, cart, currentUser.name, targetDest);
     if (res.success) {
-      showToast(`Recorded take: ${res.count} items replenished to ${targetDest}.`, 'ok');
+      showToast(t('app:toast.takeRecorded', { count: res.count, destination: targetDest }), 'ok');
       loadTenantData(activeCafe.id);
     }
   };
@@ -558,7 +683,7 @@ export default function App() {
     if (!activeCafe || !currentUser) return;
     const res = StorageService.recordStockIn(activeCafe.id, itemName, qty, supplier, currentUser.name, invoice);
     if (res.success) {
-      showToast(`Added ${qty} units of ${itemName}. New stock: ${res.newStock}.`, 'ok');
+      showToast(t('app:toast.stockAdded', { qty, item: itemName, stock: res.newStock }), 'ok');
       loadTenantData(activeCafe.id);
       selectTab('stock');
     }
@@ -579,7 +704,7 @@ export default function App() {
       );
       if (res.success) received += 1;
     });
-    showToast(`Received ${poNumber}: ${received} line(s) added to stock.`, received > 0 ? 'ok' : 'err');
+    showToast(t('app:toast.poReceived', { po: poNumber, lines: received }), received > 0 ? 'ok' : 'err');
     loadTenantData(activeCafe.id);
     selectTab('stock');
   };
@@ -593,7 +718,7 @@ export default function App() {
     if (!activeCafe || !currentUser) return;
     const res = StorageService.recordWaste(activeCafe.id, itemName, qty, reason, currentUser.name, shift);
     if (res.success) {
-      showToast(`Waste recorded for ${itemName}. Remaining: ${res.newStock}.`, 'ok');
+      showToast(t('app:toast.wasteRecorded', { item: itemName, stock: res.newStock }), 'ok');
       loadTenantData(activeCafe.id);
     }
   };
@@ -609,15 +734,19 @@ export default function App() {
     const res = StorageService.recordCount(activeCafe.id, type, itemName, physicalQty, currentUser.name, notes, dateVal);
     if (res.success) {
       const diffSign = res.difference > 0 ? `+${res.difference}` : `${res.difference}`;
-      showToast(`Stock count recorded for ${itemName}. Variance: ${diffSign}.`, 'ok');
+      showToast(t('app:toast.countRecorded', { item: itemName, variance: diffSign }), 'ok');
       loadTenantData(activeCafe.id);
     }
   };
 
   const openAddItemWithBarcode = useCallback((code?: string) => {
+    if (!can(currentUser?.role, 'stock.catalog')) {
+      showToast(t('app:toast.actionNotAllowed'), 'err');
+      return;
+    }
     setAddItemBarcode(code || '');
     setIsAddItemOpen(true);
-  }, []);
+  }, [currentUser, showToast, t]);
 
   const handleAddItem = (newItem: Partial<StockItem>) => {
     if (!activeCafe) return;
@@ -640,7 +769,7 @@ export default function App() {
       lastUpdated: new Date().toISOString()
     };
     StorageService.updateItem(activeCafe.id, item);
-    showToast(`Added ${item.name} to Master Stock catalog!`, 'ok');
+    showToast(t('app:toast.catalogAdded', { item: item.name }), 'ok');
     loadTenantData(activeCafe.id);
   };
 
@@ -653,7 +782,7 @@ export default function App() {
       : [...suppliers, supplier];
     StorageService.saveSuppliers(activeCafe.id, updated);
     setSuppliers(updated);
-    showToast(exists ? `Updated supplier ${supplier.name}.` : `Added supplier ${supplier.name}.`, 'ok');
+    showToast(exists ? t('app:toast.supplierUpdated', { supplier: supplier.name }) : t('app:toast.supplierAdded', { supplier: supplier.name }), 'ok');
   };
 
   const handleDeleteSupplier = (supplierId: string) => {
@@ -662,7 +791,7 @@ export default function App() {
     const updated = suppliers.filter(entry => entry.id !== supplierId);
     StorageService.saveSuppliers(activeCafe.id, updated);
     setSuppliers(updated);
-    showToast(target ? `Removed supplier ${target.name}.` : 'Supplier removed.', 'ok');
+    showToast(target ? t('app:toast.supplierRemoved', { supplier: target.name }) : t('app:toast.supplierRemovedGeneric'), 'ok');
   };
 
   // Stock Catalog Actions
@@ -671,7 +800,7 @@ export default function App() {
     const target = items.find(entry => entry.id === itemId);
     StorageService.saveItems(activeCafe.id, items.filter(entry => entry.id !== itemId));
     loadTenantData(activeCafe.id);
-    showToast(target ? `Removed ${target.name} from the catalog.` : 'Item removed.', 'ok');
+    showToast(target ? t('app:toast.catalogItemRemoved', { item: target.name }) : t('app:toast.catalogItemRemovedGeneric'), 'ok');
   };
 
   // Shift Schedule Actions
@@ -700,9 +829,9 @@ export default function App() {
     try {
       await ApiService.sendEmployeeVerification(activeCafe.id, employeeId, email);
       await refreshEmployeeVerification();
-      showToast('Verification email sent. Ask the team member to open the link in their inbox.', 'ok');
+      showToast(t('app:toast.teamVerificationSent'), 'ok');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Could not send the verification email.', 'err');
+      showToast(error instanceof Error ? error.message : t('app:toast.verificationFailed'), 'err');
       throw error;
     }
   };
@@ -732,10 +861,10 @@ export default function App() {
           ...(email ? { email } : {})
         });
         setEmployees(current => [...current, created]);
-        showToast(`Added ${name} as ${role}.`, 'ok');
+        showToast(t('app:toast.teamAdded', { name, role }), 'ok');
         if (email) void refreshEmployeeVerification();
       } catch (error) {
-        showToast(error instanceof Error ? error.message : 'Could not add this team member.', 'err');
+        showToast(error instanceof Error ? error.message : t('app:toast.teamAddFailed'), 'err');
         throw error;
       }
       return;
@@ -751,7 +880,7 @@ export default function App() {
     const updated = [...employees, newEmp];
     StorageService.saveEmployees(activeCafe.id, updated);
     setEmployees(updated);
-    showToast(`Added ${name} as ${role}!`, 'ok');
+    showToast(t('app:toast.teamUpdated', { name, role }), 'ok');
   };
 
   const handleToggleActive = async (id: string, active: boolean) => {
@@ -760,14 +889,14 @@ export default function App() {
       try {
         await ApiService.updateEmployee(activeCafe.id, id, { active });
       } catch (error) {
-        showToast(error instanceof Error ? error.message : 'Could not update this team member.', 'err');
+        showToast(error instanceof Error ? error.message : t('app:toast.teamUpdateFailed'), 'err');
         return;
       }
     }
     const updated = employees.map(e => (e.id === id ? { ...e, active } : e));
     StorageService.saveEmployees(activeCafe.id, updated);
     setEmployees(updated);
-    showToast('Employee status updated.', 'ok');
+    showToast(t('app:toast.employeeStatusUpdated'), 'ok');
   };
 
   const handleUpdateCompensation = async (
@@ -788,7 +917,7 @@ export default function App() {
       : employee);
     StorageService.saveEmployees(activeCafe.id, updated);
     setEmployees(updated);
-    showToast('Employee compensation updated.', 'ok');
+    showToast(t('app:toast.compensationUpdated'), 'ok');
   };
 
   const handleDeleteEmployee = async (id: string) => {
@@ -797,14 +926,14 @@ export default function App() {
       try {
         await ApiService.updateEmployee(activeCafe.id, id, { active: false });
       } catch (error) {
-        showToast(error instanceof Error ? error.message : 'Could not deactivate this team member.', 'err');
+        showToast(error instanceof Error ? error.message : t('app:toast.deactivateFailed'), 'err');
         return;
       }
     }
     const updated = employees.filter(e => e.id !== id);
     StorageService.saveEmployees(activeCafe.id, updated);
     setEmployees(updated);
-    showToast('Employee removed.', 'ok');
+    showToast(t('app:toast.employeeRemoved'), 'ok');
   };
 
   // Bulk Catalog Import
@@ -814,13 +943,13 @@ export default function App() {
       try {
         await ApiService.saveInventory(activeCafe.id, importedItems);
       } catch (error) {
-        showToast(error instanceof Error ? error.message : 'Could not save inventory to the server.', 'err');
+        showToast(error instanceof Error ? error.message : t('app:toast.inventorySaveFailed'), 'err');
         return;
       }
     }
     StorageService.saveItems(activeCafe.id, importedItems);
     setItems(importedItems);
-    showToast(`Updated catalog with ${importedItems.length} items from spreadsheet!`, 'ok');
+    showToast(t('app:toast.catalogImported', { count: importedItems.length }), 'ok');
   };
 
   // Super Admin SaaS Actions
@@ -870,9 +999,9 @@ export default function App() {
     if (!activeCafe) return;
     try {
       await applyTenantUpdate(updates);
-      showToast('Store profile updated.', 'ok');
+      showToast(t('app:toast.storeProfileUpdated'), 'ok');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Could not update the store profile.', 'err');
+      showToast(error instanceof Error ? error.message : t('app:toast.storeProfileFailed'), 'err');
       throw error;
     }
   };
@@ -881,9 +1010,9 @@ export default function App() {
     if (!activeCafe) return;
     try {
       await applyTenantUpdate({ welcome });
-      showToast('Welcome screen saved.', 'ok');
+      showToast(t('app:toast.welcomeSaved'), 'ok');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Could not save the welcome screen.', 'err');
+      showToast(error instanceof Error ? error.message : t('app:toast.welcomeSaveFailed'), 'err');
       throw error;
     }
   };
@@ -943,7 +1072,9 @@ export default function App() {
   const reorderCount = metrics.needToOrder;
 
   // 1. PUBLIC VISITOR SAAS LANDING PAGE (First visit / home)
-  if (appMode === 'landing') {
+  // An invite link always takes precedence so the invited employee lands on
+  // the PIN setup screen instead of the marketing page.
+  if (appMode === 'landing' && !inviteToken) {
     return (
       <>
         <LandingPage
@@ -956,7 +1087,7 @@ export default function App() {
             if (user) {
               setCurrentUser(user);
               if (!import.meta.env.DEV) void loadInventoryFromServer(tenant.id);
-              setCurrentTab(user.role === 'admin' ? 'overview' : 'take');
+              setCurrentTab(defaultViewForBusinessType(tenant.businessType, user.role === 'admin' ? 'admin' : user.role) as TabId);
             } else {
               setCurrentUser(null);
             }
@@ -969,7 +1100,7 @@ export default function App() {
             StorageService.saveTenants(updated);
             setActiveCafe(newTenant);
             loadTenantData(newTenant.id);
-            showToast(`Registered ${newTenant.name}! 14-day trial active.`, 'ok');
+            showToast(t('app:toast.registered', { cafe: newTenant.name }), 'ok');
           }}
         />
         {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
@@ -1037,7 +1168,7 @@ export default function App() {
   if (!activeCafe) {
     return (
       <div className="min-h-screen bg-slate-900 flex items-center justify-center text-white text-sm font-semibold">
-        Loading NileLink Stock Platform...
+        {t('app:loading.platform')}
       </div>
     );
   }
@@ -1064,12 +1195,14 @@ export default function App() {
   }
 
   // 4. AUTHENTICATED STORE WORKSPACE
+  const isPosMode = currentTab === 'pos';
   return (
     <div className={`min-h-screen font-sans flex flex-col transition-colors duration-300 ${
       !syncStatus.isOnline
         ? 'bg-amber-50/40 text-slate-900'
         : 'bg-slate-50 text-slate-900'
     }`}>
+      {!isPosMode && <>
       {/* Top Bar Contract Header */}
       <Header
         user={currentUser}
@@ -1097,14 +1230,14 @@ export default function App() {
       {emailVerificationRequired && isOwnerRole(currentUser.role) && (
         <div className="bg-amber-100 border-b border-amber-300 text-amber-900 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-medium">
-            Please verify your email address to activate your 14-day free trial. Check your inbox for the verification link.
+            {t('app:banner.verifyTrial')}
           </span>
           <button
             type="button"
             onClick={handleResendVerification}
             className="shrink-0 rounded-lg bg-amber-500 hover:bg-amber-400 text-amber-950 font-bold px-3 py-1.5 transition-colors"
           >
-            Resend email
+            {t('app:banner.resend')}
           </button>
         </div>
       )}
@@ -1113,14 +1246,14 @@ export default function App() {
         <div className="bg-red-600 text-white border-b border-red-700 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-medium flex items-center gap-2">
             <Lock className="w-4 h-4 shrink-0" />
-            Your subscription has ended. You can view and export data, but changes are locked.
+            {t('app:banner.readOnly')}
           </span>
           <button
             type="button"
             onClick={() => setIsUpgradeOpen(true)}
             className="shrink-0 rounded-lg bg-white text-red-700 hover:bg-red-50 font-bold px-3 py-1.5 transition-colors"
           >
-            Reactivate
+            {t('app:banner.upgrade')}
           </button>
         </div>
       )}
@@ -1136,16 +1269,16 @@ export default function App() {
               ? <AlertTriangle className="w-4 h-4 shrink-0" />
               : <Sparkles className="w-4 h-4 shrink-0 text-amber-400" />}
             {entitlements.daysLeft <= 0
-              ? 'Your free trial ends today.'
-              : `${entitlements.daysLeft} day${entitlements.daysLeft === 1 ? '' : 's'} left in your ${entitlements.planName} trial.`}
-            <span className="hidden sm:inline opacity-80">Upgrade any time to keep every feature.</span>
+              ? t('app:banner.trialEnded')
+              : t('app:banner.trialEnding', { days: entitlements.daysLeft })}
+            <span className="hidden sm:inline opacity-80">{t('app:banner.upgradeAnyTime')}</span>
           </span>
           <button
             type="button"
             onClick={() => setIsUpgradeOpen(true)}
             className="shrink-0 rounded-lg bg-amber-500 hover:bg-amber-400 text-amber-950 font-bold px-3 py-1.5 transition-colors"
           >
-            View plans
+            {t('app:banner.viewPlans')}
           </button>
         </div>
       )}
@@ -1155,7 +1288,7 @@ export default function App() {
         tenantId={activeCafe.id}
         user={currentUser}
         cafeName={activeCafe.name}
-        schedules={shiftSchedules}
+        schedules={shiftSchedules.filter(schedule => !schedule.employeeId || schedule.employeeId === currentUser.id)}
         onOpenShift={() => selectTab('workforce')}
         onShowToast={showToast}
       />
@@ -1165,11 +1298,16 @@ export default function App() {
         currentTab={currentTab}
         onSelectTab={selectTab}
         userRole={currentUser.role}
+        businessType={activeCafe.businessType}
         reorderCount={reorderCount}
+        entitlements={entitlements}
       />
+      </>}
 
       {/* Main View Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 pb-16">
+      <main className={isPosMode
+        ? 'flex-1 min-w-0 w-full px-0 py-0'
+        : 'flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 pb-24 sm:pb-16'}>
         {canSeeCurrentTab ? (<>
         {currentTab === 'take' && (
               <TakeItemsScreen
@@ -1177,8 +1315,25 @@ export default function App() {
                 onConfirmTake={handleConfirmTake}
                 staffName={currentUser.name}
                 cafeName={activeCafe.name}
+                businessType={activeCafe.businessType}
                 onUnknownBarcode={openAddItemWithBarcode}
+                canScan={!entitlements || featureEnabled(entitlements.entitlements, 'barcode_scanning')}
               />
+        )}
+
+        {currentTab === 'pos' && (
+          <PosScreen
+            cafeName={activeCafe.name}
+            tenantId={activeCafe.id}
+            branchId={activeCafe.id}
+            currency={activeCafe.currency || 'USD'}
+            onExit={() => selectTab('take')}
+            canCreateProduct={can(currentUser.role, 'stock.catalog')}
+            onCreateProduct={openAddItemWithBarcode}
+            onShowToast={showToast}
+            userRole={currentUser.role}
+            onSessionRoleChange={setPosSessionRole}
+          />
         )}
 
         {currentTab === 'overview' && (
@@ -1189,7 +1344,11 @@ export default function App() {
             onNavigateTab={selectTab}
             onOpenAddItem={() => openAddItemWithBarcode()}
             canManage={['admin', 'manager', 'superadmin'].includes(currentUser.role)}
+            canAudit={can(currentUser.role, 'stock.audit')}
             isAdmin={['admin', 'superadmin'].includes(currentUser.role)}
+            schedules={shiftSchedules}
+            employees={employees}
+            onSaveSchedules={handleSaveShiftSchedules}
             onShowToast={showToast}
           />
         )}
@@ -1217,9 +1376,11 @@ export default function App() {
           <StockLevelsScreen
             items={items}
             cafeName={activeCafe.name}
+            businessType={activeCafe.businessType}
             stockOutLogs={stockOutLogs}
             onOpenAddItem={() => openAddItemWithBarcode()}
             onOpenMLPredictions={() => selectTab('prediction')}
+            canAddItem={can(currentUser.role, 'stock.catalog')}
             onShowToast={showToast}
           />
         )}
@@ -1257,10 +1418,9 @@ export default function App() {
 
         {currentTab === 'transfer' && !import.meta.env.DEV && (
           <div className="m-6 rounded-2xl border border-amber-700/60 bg-amber-950/40 p-6 text-amber-100">
-            <h2 className="text-lg font-bold">Branch transfers are not available yet</h2>
+            <h2 className="text-lg font-bold">{t('app:transfer.unavailableTitle')}</h2>
             <p className="mt-2 text-sm text-amber-200/80">
-              Cross-branch inventory and branch setup are not yet stored in the cloud. Transfers are disabled
-              here so stock cannot appear to move without being saved centrally.
+              {t('app:transfer.unavailableBody')}
             </p>
           </div>
         )}
@@ -1287,6 +1447,7 @@ export default function App() {
 
         {currentTab === 'waste' && (
               <WasteScreen
+                businessType={activeCafe.businessType}
                 items={items}
                 wasteLogs={wasteLogs}
                 onRecordWaste={handleRecordWaste}
@@ -1329,6 +1490,7 @@ export default function App() {
             staffName={currentUser.name}
             items={items}
             cafeName={activeCafe.name}
+            businessType={activeCafe.businessType}
             userRole={currentUser.role}
             onShowToast={showToast}
           />
@@ -1347,6 +1509,7 @@ export default function App() {
           <TeamScreen
             employees={employees}
             currency={activeCafe.currency || 'USD'}
+            businessType={activeCafe.businessType}
             canManage={can(currentUser.role, 'team.manage')}
             canVerify={can(currentUser.role, 'team.verify')}
             onAddEmployee={handleAddEmployee}
@@ -1379,7 +1542,7 @@ export default function App() {
             onSaveWelcome={handleSaveWelcome}
             onChangePassword={async (currentPassword, nextPassword) => {
               await ApiService.changePassword(currentPassword, nextPassword, '');
-              showToast('Password updated.', 'ok');
+              showToast(t('app:toast.passwordUpdated'), 'ok');
             }}
             onNavigateTab={selectTab}
             onShowToast={showToast}
@@ -1416,8 +1579,14 @@ export default function App() {
           <PlanScreen
             entitlements={entitlements}
             plans={plans}
+            businessType={activeCafe.businessType}
             onOpenUpgrade={() => setIsUpgradeOpen(true)}
+            onRefreshEntitlements={() => activeCafe ? refreshEntitlements(activeCafe.id) : Promise.resolve()}
           />
+        )}
+
+        {currentTab === 'support' && (
+          <SupportScreen branchName={activeCafe?.name} />
         )}
 
         {currentTab === 'license' && isOwnerRole(currentUser.role) && (
@@ -1432,7 +1601,7 @@ export default function App() {
         )}
         </>) : (
           <ForbiddenScreen
-            view={currentTab}
+            view={forbiddenView || currentTab}
             onBack={() => selectTab(defaultViewFor(currentUser.role))}
           />
         )}
@@ -1444,6 +1613,7 @@ export default function App() {
         onClose={() => setIsAddItemOpen(false)}
         onAddItem={handleAddItem}
         suppliers={suppliers}
+        businessType={activeCafe.businessType}
         initialBarcode={addItemBarcode}
       />
 
@@ -1452,6 +1622,7 @@ export default function App() {
         <UpgradeModal
           entitlements={entitlements}
           plans={plans}
+          businessType={activeCafe.businessType}
           onClose={() => setIsUpgradeOpen(false)}
           onShowToast={showToast}
         />
@@ -1485,3 +1656,4 @@ export default function App() {
     </div>
   );
 }
+

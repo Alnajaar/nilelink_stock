@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { useI18n } from '../i18n/I18nProvider';
 import jsQR from 'jsqr';
 import {
   Camera,
@@ -30,11 +31,14 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   onClose,
   onScanItem,
   items,
-  title = 'Scan Item QR / Barcode',
-  subtitle = 'Point camera at shelf label, container sticker, or packaging',
+  title,
+  subtitle,
   onUnknownCode,
   onRawCode
 }) => {
+  const { t } = useI18n();
+  const displayTitle = title ?? t('sales:scanner.modal.titleDefault');
+  const displaySubtitle = subtitle ?? t('sales:scanner.modal.subtitleDefault');
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -122,14 +126,14 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
           onClose();
         }
       } else if (onUnknownCode) {
-        setErrorMessage(`Scanned "${code}" — not in inventory. Choose how to add it.`);
+        setErrorMessage(t('sales:scanner.error.notFoundUnknown', { code }));
         setTimeout(() => setErrorMessage(''), 3000);
         onUnknownCode(code);
         if (!continuousMode) {
           onClose();
         }
       } else {
-        setErrorMessage(`Scanned "${code}" — not in current inventory catalog.`);
+        setErrorMessage(t('sales:scanner.error.notFound', { code }));
         setTimeout(() => setErrorMessage(''), 3000);
       }
     },
@@ -174,8 +178,8 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
       setHasCameraPermission(false);
       setErrorMessage(
         err.name === 'NotAllowedError'
-          ? 'Camera access was denied. Please allow camera permissions in your browser.'
-          : 'Unable to start camera. You can still enter or search barcodes manually below.'
+                  ? t('sales:scanner.permission.denied')
+                  : t('sales:scanner.permission.unable')
       );
     }
   }, [facingMode]);
@@ -353,23 +357,23 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
               <ScanLine className="w-4 h-4" />
             </div>
             <div>
-              <h3 id="camera-scanner-title" className="text-sm font-bold text-white tracking-tight">{title}</h3>
-              <p className="text-[11px] text-slate-400 truncate max-w-[220px]">{subtitle}</p>
+              <h3 id="camera-scanner-title" className="text-sm font-bold text-white tracking-tight">{displayTitle}</h3>
+              <p className="text-[11px] text-slate-400 truncate max-w-[220px]">{displaySubtitle}</p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => setSoundEnabled(!soundEnabled)}
-              aria-label={soundEnabled ? 'Mute scan beep' : 'Enable scan beep'}
+              aria-label={soundEnabled ? t('sales:scanner.button.mute') : t('sales:scanner.button.enableBeep')}
               className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center transition-colors"
-              title={soundEnabled ? 'Mute beep' : 'Enable beep'}
+              title={soundEnabled ? t('sales:scanner.button.muteTitle') : t('sales:scanner.button.enableBeepTitle')}
             >
               {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
             </button>
             <button
               onClick={onClose}
-              aria-label="Close scanner"
+              aria-label={t('sales:scanner.button.close')}
               className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-colors"
             >
               <X className="w-4 h-4" />
@@ -382,12 +386,12 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
           {hasCameraPermission === false ? (
             <div className="p-6 text-center space-y-2 text-slate-400">
               <Camera className="w-10 h-10 text-slate-600 mx-auto" />
-              <p className="text-xs">{errorMessage || 'Camera offline or permission needed.'}</p>
+              <p className="text-xs">{errorMessage || t('sales:scanner.label.offline')}</p>
               <button
                 onClick={startCamera}
                 className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
               >
-                Retry Camera
+                {t('sales:scanner.button.retry')}
               </button>
             </div>
           ) : (
@@ -422,7 +426,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                     className={`p-2 rounded-xl backdrop-blur-md transition-all ${
                       torchEnabled ? 'bg-amber-500 text-white' : 'bg-black/50 text-white hover:bg-black/70'
                     }`}
-                    title="Toggle Flashlight"
+                    title={t('sales:scanner.button.toggleFlashlight')}
                   >
                     <Flashlight className="w-4 h-4" />
                   </button>
@@ -430,7 +434,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 <button
                   onClick={() => setFacingMode(prev => (prev === 'environment' ? 'user' : 'environment'))}
                   className="p-2 rounded-xl bg-black/50 backdrop-blur-md text-white hover:bg-black/70 transition-all"
-                  title="Flip camera"
+                  title={t('sales:scanner.button.flipCamera')}
                 >
                   <RefreshCw className="w-4 h-4" />
                 </button>
@@ -441,9 +445,9 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 <div className="absolute bottom-3 start-3 end-3 bg-emerald-500/90 backdrop-blur-md text-white py-2 px-3 rounded-xl flex items-center justify-between text-xs font-semibold animate-in fade-in duration-150">
                   <div className="flex items-center gap-2 truncate">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span className="truncate">Added: {lastScanned.name}</span>
+                    <span className="truncate">{t('sales:scanner.feedback.added', { name: lastScanned.name })}</span>
                   </div>
-                  <span className="text-[10px] bg-black/20 px-2 py-0.5 rounded-md font-mono">Matched</span>
+                  <span className="text-[10px] bg-black/20 px-2 py-0.5 rounded-md font-mono">{t('sales:scanner.badge.matched')}</span>
                 </div>
               )}
             </>
@@ -469,7 +473,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 ref={manualInputRef}
                 value={manualCode}
                 onChange={e => setManualCode(e.target.value)}
-                placeholder="Or type SKU / Barcode / Name..."
+                placeholder={t('sales:scanner.input.placeholder')}
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl ps-9 pe-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
               />
             </div>
@@ -478,13 +482,13 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
               disabled={!manualCode.trim()}
               className="h-8 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-semibold text-xs transition-colors shrink-0"
             >
-              Lookup
+              {t('sales:scanner.button.lookup')}
             </button>
           </form>
 
           {/* Quick Barcode Helper Pills for Testing */}
           <div className="space-y-1">
-            <span className="text-[10px] text-slate-400 block font-medium">Quick Test Barcodes:</span>
+            <span className="text-[10px] text-slate-400 block font-medium">{t('sales:scanner.label.quickTest')}</span>
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 text-[11px]">
               {items.slice(0, 4).map(it => (
                 <button
@@ -506,10 +510,10 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 onChange={e => setContinuousMode(e.target.checked)}
                 className="rounded bg-slate-800 border-slate-700 text-amber-500 focus:ring-0"
               />
-              <span>Keep camera open for rapid scanning</span>
+              <span>{t('sales:scanner.label.keepOpen')}</span>
             </label>
             <button onClick={onClose} className="text-slate-400 hover:text-white font-semibold">
-              Done
+              {t('sales:scanner.button.done')}
             </button>
           </div>
         </div>

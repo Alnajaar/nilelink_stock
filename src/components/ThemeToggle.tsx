@@ -9,17 +9,17 @@ export const ThemeToggle: React.FC<{ variant?: 'compact' | 'full' }> = ({ varian
   const { t } = useI18n();
 
   const options: { value: 'light' | 'dark' | 'system'; label: string; icon: React.ReactNode }[] = [
-    { value: 'light', label: t('common.themeLight'), icon: <Sun className="w-3.5 h-3.5" /> },
-    { value: 'dark', label: t('common.themeDark'), icon: <Moon className="w-3.5 h-3.5" /> },
-    { value: 'system', label: t('common.themeSystem'), icon: <MonitorSmartphone className="w-3.5 h-3.5" /> }
+    { value: 'light', label: t('common:themeLight'), icon: <Sun className="w-3.5 h-3.5" /> },
+    { value: 'dark', label: t('common:themeDark'), icon: <Moon className="w-3.5 h-3.5" /> },
+    { value: 'system', label: t('common:themeSystem'), icon: <MonitorSmartphone className="w-3.5 h-3.5" /> }
   ];
 
   if (variant === 'compact') {
     return (
       <button
         onClick={() => setPreference(resolvedTheme === 'dark' ? 'light' : 'dark')}
-        title={t('common.switchTheme')}
-        aria-label={t('common.switchTheme')}
+        title={t('common:switchTheme')}
+        aria-label={t('common:switchTheme')}
         className="h-8 sm:h-9 w-8 sm:w-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-amber-300 flex items-center justify-center transition-colors"
       >
         {resolvedTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -28,7 +28,7 @@ export const ThemeToggle: React.FC<{ variant?: 'compact' | 'full' }> = ({ varian
   }
 
   return (
-    <div className="flex items-center gap-0.5 rounded-lg bg-slate-800 border border-slate-700 p-0.5" role="group" aria-label={t('common.theme')}>
+    <div className="flex items-center gap-0.5 rounded-lg bg-slate-800 border border-slate-700 p-0.5" role="group" aria-label={t('common:theme')}>
       {options.map(option => {
         const active = preference === option.value;
         return (

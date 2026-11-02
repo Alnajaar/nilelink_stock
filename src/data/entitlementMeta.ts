@@ -37,3 +37,20 @@ export function limitValue(entitlements: Entitlements | undefined, key: string):
 export function formatLimit(value: number): string {
   return value >= 1_000_000 ? 'Unlimited' : String(value);
 }
+
+/**
+ * Plan features that unlock whole navigation views. Core stock-taking views are
+ * intentionally absent so every plan keeps the day-to-day workflow.
+ */
+export const VIEW_FEATURES: Record<string, string> = {
+  overview: 'reports',
+  prediction: 'ai_forecast',
+  autoorder: 'auto_order',
+  transfer: 'branch_transfer',
+  excel: 'excel_export',
+  waste: 'waste_audit'
+};
+
+export function featureForView(view: string): string | undefined {
+  return VIEW_FEATURES[view];
+}

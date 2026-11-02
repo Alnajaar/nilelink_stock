@@ -13,7 +13,9 @@ import {
   Database
 } from 'lucide-react';
 import { StockItem, CafeTenant, Supplier } from '../types/stock';
+import { useI18n } from '../i18n/I18nProvider';
 import { ExcelService } from '../services/excelService';
+import { translateCategory, translateUnit } from '../i18n/lookup';
 
 interface ExcelTemplateHubProps {
   cafe: CafeTenant;
@@ -30,6 +32,7 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
   onImportItems,
   onShowToast
 }) => {
+  const { t, formatCurrency } = useI18n();
   const [isParsing, setIsParsing] = useState(false);
   const [parsedPreview, setParsedPreview] = useState<StockItem[] | null>(null);
 
@@ -84,13 +87,13 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
     XLSX.utils.book_append_sheet(wb, ws, 'ITEMS_TEMPLATE');
 
     XLSX.writeFile(wb, 'NileLink_Cafe_Inventory_Template.xlsx');
-    onShowToast('Blank Excel template downloaded!', 'ok');
+    onShowToast(t('admin:templates.toast.blankDownloaded'), 'ok');
   };
 
   // 2. Download Pre-Filled Ready Catalog (34 items)
   const handleDownloadPreFilledCatalog = () => {
     ExcelService.exportCompleteWorkbook(cafe.name, items);
-    onShowToast('Ready-made cafe catalog exported as Excel (.xlsx)!', 'ok');
+    onShowToast(t('admin:templates.toast.catalogExported'), 'ok');
   };
 
   // 3. File Upload & Parse
@@ -104,9 +107,9 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
 
     if (result.success && result.items) {
       setParsedPreview(result.items);
-      onShowToast(`Parsed ${result.items.length} items from spreadsheet. Review below!`, 'ok');
+      onShowToast(t('admin:templates.toast.parsed', { count: result.items.length }), 'ok');
     } else {
-      onShowToast(result.message || 'Failed to read spreadsheet file.', 'err');
+      onShowToast(result.message || t('admin:templates.error.readFailed'), 'err');
     }
     e.target.value = '';
   };
@@ -116,7 +119,7 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
     if (!parsedPreview || !parsedPreview.length) return;
     onImportItems(parsedPreview);
     setParsedPreview(null);
-    onShowToast(`Successfully imported ${parsedPreview.length} items into ${cafe.name}!`, 'ok');
+    onShowToast(t('admin:templates.toast.imported', { count: parsedPreview.length, cafeName: cafe.name }), 'ok');
   };
 
   return (
@@ -125,10 +128,10 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
       <div>
         <h2 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
           <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
-          <span>Excel Template &amp; Bulk Catalog Hub</span>
+          <span>{t('admin:templates.screen.title')}</span>
         </h2>
         <p className="text-xs text-slate-500 mt-0.5">
-          Download templates to fill in your cafe products, or import your existing Excel spreadsheets into NileLink Stock
+          {t('admin:templates.screen.subtitle')}
         </p>
       </div>
 
@@ -143,14 +146,14 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
               </div>
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Download Blank Excel Template
+                  {t('admin:templates.card.blankTitle')}
                 </h3>
-                <span className="text-[11px] text-slate-500">For new cafes starting from scratch</span>
+                <span className="text-[11px] text-slate-500">{t('admin:templates.card.blankHint')}</span>
               </div>
             </div>
 
             <p className="text-xs text-slate-600 my-3 leading-relaxed">
-              Clean spreadsheet with standard columns: Item Name, Category, Unit, Opening Stock, Min/Max thresholds, Unit Cost, and Barcode. Fill it in Microsoft Excel, Apple Numbers, or any office suite, then import back with 1 click.
+              {t('admin:templates.card.blankDescription')}
             </p>
           </div>
 
@@ -159,7 +162,7 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
             className="w-full h-10 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl transition-all flex items-center justify-center gap-2 shadow-xs"
           >
             <Download className="w-4 h-4 text-amber-400" />
-            <span>Download Blank Template (.xlsx)</span>
+            <span>{t('admin:templates.button.downloadBlank')}</span>
           </button>
         </div>
 
@@ -172,14 +175,14 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
               </div>
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Ready-Made Cafe &amp; Restaurant Catalog
+                  {t('admin:templates.card.catalogTitle')}
                 </h3>
-                <span className="text-[11px] text-slate-500">34 pre-loaded industry standard items</span>
+                <span className="text-[11px] text-slate-500">{t('admin:templates.card.catalogHint')}</span>
               </div>
             </div>
 
             <p className="text-xs text-slate-600 my-3 leading-relaxed">
-              Export the current 34 cafe items (Whole milk, Oatly barista, Ethiopian single-origin, Syrups, 12oz/16oz cups, lids, Cafiza cleaner, and pastries) as your baseline Excel file.
+              {t('admin:templates.card.catalogDescription')}
             </p>
           </div>
 
@@ -187,8 +190,8 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
             onClick={handleDownloadPreFilledCatalog}
             className="w-full h-10 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-xl transition-all flex items-center justify-center gap-2 shadow-xs"
           >
-            <Download className="w-4 h-4" />
-            <span>Export Pre-Filled Cafe Catalog (.xlsx)</span>
+            <Download className="w-4 h-4 text-amber-400" />
+            <span>{t('admin:templates.button.exportCatalog')}</span>
           </button>
         </div>
       </div>
@@ -201,10 +204,10 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-900">
-              Import Your Completed Excel (.xlsx) or CSV Spreadsheet
+              {t('admin:templates.card.importTitle')}
             </h3>
             <span className="text-[11px] text-slate-500">
-              Instantly replaces or updates the active inventory catalog for {cafe.name}
+              {t('admin:templates.card.importHint', { cafeName: cafe.name })}
             </span>
           </div>
         </div>
@@ -212,10 +215,10 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
         <div className="p-8 border-2 border-dashed border-slate-200 hover:border-slate-300 rounded-2xl bg-slate-50/60 text-center transition-colors">
           <FileSpreadsheet className="w-10 h-10 text-slate-400 mx-auto mb-2" />
           <p className="text-xs font-semibold text-slate-800">
-            {isParsing ? 'Parsing Excel sheet...' : 'Drag and drop your Excel (.xlsx) or CSV file here'}
+            {isParsing ? t('admin:templates.parsing') : t('admin:templates.dropHint')}
           </p>
           <p className="text-[11px] text-slate-400 mt-1">
-            Compatible with Microsoft Excel, Apple Numbers, LibreOffice, and Google Sheets exports
+            {t('admin:templates.dropCompatibility')}
           </p>
 
           <label className="inline-flex mt-4">
@@ -228,7 +231,7 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
             />
             <span className="h-10 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer shadow-xs active:scale-95 transition-all">
               <Upload className="w-4 h-4 text-amber-400" />
-              <span>Select File from Device</span>
+              <span>{t('admin:templates.button.selectFile')}</span>
             </span>
           </label>
         </div>
@@ -240,7 +243,7 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                 <span className="text-xs font-bold text-slate-900">
-                  Ready to Import: {parsedPreview.length} Items Detected
+                  {t('admin:templates.preview.title', { count: parsedPreview.length })}
                 </span>
               </div>
 
@@ -249,13 +252,13 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
                   onClick={() => setParsedPreview(null)}
                   className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-medium"
                 >
-                  Cancel
+                  {t('admin:templates.button.cancel')}
                 </button>
                 <button
                   onClick={handleConfirmImport}
                   className="h-8 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs"
                 >
-                  <span>Apply &amp; Save to Catalog</span>
+                  <span>{t('admin:templates.button.apply')}</span>
                   <ArrowRight className="w-3.5 h-3.5 rtl-flip" />
                 </button>
               </div>
@@ -265,14 +268,14 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
               <table className="w-full text-start text-xs font-mono">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-sans">
-                    <th className="py-2 px-3 font-semibold">Item Name</th>
-                    <th className="py-2 px-2.5 font-semibold">Category</th>
-                    <th className="py-2 px-2 font-semibold text-center">Unit</th>
-                    <th className="py-2 px-2.5 font-semibold text-end">Opening</th>
-                    <th className="py-2 px-2.5 font-semibold text-end">Min</th>
-                    <th className="py-2 px-2.5 font-semibold text-end">Max</th>
-                    <th className="py-2 px-2.5 font-semibold text-end">Cost</th>
-                    <th className="py-2 px-3 font-semibold">Barcode</th>
+                    <th className="py-2 px-3 font-semibold">{t('admin:templates.table.itemName')}</th>
+                    <th className="py-2 px-2.5 font-semibold">{t('admin:templates.table.category')}</th>
+                    <th className="py-2 px-2 font-semibold text-center">{t('admin:templates.table.unit')}</th>
+                    <th className="py-2 px-2.5 font-semibold text-end">{t('admin:templates.table.opening')}</th>
+                    <th className="py-2 px-2.5 font-semibold text-end">{t('admin:templates.table.min')}</th>
+                    <th className="py-2 px-2.5 font-semibold text-end">{t('admin:templates.table.max')}</th>
+                    <th className="py-2 px-2.5 font-semibold text-end">{t('admin:templates.table.cost')}</th>
+                    <th className="py-2 px-3 font-semibold">{t('admin:templates.table.barcode')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -281,13 +284,13 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
                       <td className="py-2 px-3 font-sans font-semibold text-slate-900 truncate max-w-[160px]">
                         {it.name}
                       </td>
-                      <td className="py-2 px-2.5 font-sans text-slate-600 truncate">{it.category}</td>
-                      <td className="py-2 px-2 text-center text-slate-500 font-sans">{it.unit}</td>
+                      <td className="py-2 px-2.5 font-sans text-slate-600 truncate">{translateCategory(t, it.category)}</td>
+                      <td className="py-2 px-2 text-center text-slate-500 font-sans">{translateUnit(t, it.unit)}</td>
                       <td className="py-2 px-2.5 text-end text-slate-700 tabular-nums">{it.openingStock}</td>
                       <td className="py-2 px-2.5 text-end text-slate-500 tabular-nums">{it.minLevel}</td>
                       <td className="py-2 px-2.5 text-end text-slate-500 tabular-nums">{it.maxLevel}</td>
-                      <td className="py-2 px-2.5 text-end text-slate-700 tabular-nums">${(it.unitCost || 0).toFixed(2)}</td>
-                      <td className="py-2 px-3 text-slate-500 text-[11px]">{it.barcode || 'Auto'}</td>
+                      <td className="py-2 px-2.5 text-end text-slate-700 tabular-nums">{formatCurrency(it.unitCost || 0, '$')}</td>
+                      <td className="py-2 px-3 text-slate-500 text-[11px]">{it.barcode || t('admin:templates.table.autoBarcode')}</td>
                     </tr>
                   ))}
                 </tbody>

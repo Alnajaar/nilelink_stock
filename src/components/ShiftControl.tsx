@@ -4,6 +4,7 @@ import { Employee, ShiftSchedule } from '../types/stock';
 import { ApiService, WorkforceTimeEntry } from '../services/apiService';
 import { NotificationService } from '../services/notificationService';
 import { detectShift, shiftEndInstant } from '../services/shiftService';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface ShiftControlProps {
   tenantId: string;
@@ -17,11 +18,13 @@ interface ShiftControlProps {
 export const ShiftControl: React.FC<ShiftControlProps> = ({
   tenantId,
   user,
-  cafeName = 'your store',
+  cafeName,
   schedules = [],
   onOpenShift,
   onShowToast
 }) => {
+  const { t, formatTime } = useI18n();
+  const resolvedCafeName = cafeName ?? t('people:shift.defaultCafe');
   const canClock = user.role !== 'superadmin';
   const [entry, setEntry] = useState<WorkforceTimeEntry | null>(null);
   const [visible, setVisible] = useState(false);
@@ -68,8 +71,8 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
     if (!showReminder || !entry || remindedEntryId === entry.id) return;
     setRemindedEntryId(entry.id);
     void NotificationService.dispatchPush(
-      `Shift ended — ${user.name}`,
-      `Your ${detected.label} ended at ${detected.endTime}. Continue for an extra hour?`,
+      t('people:shift.notification.endedTitle', { name: user.name }),
+      t('people:shift.notification.endedBody', { label: detected.label, endTime: detected.endTime }),
       { kind: 'shift-ended' }
     );
   }, [showReminder, entry, remindedEntryId, detected, user.name]);
@@ -81,15 +84,15 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
       await refresh();
       onShowToast(
         next === 'clock_in'
-          ? `Shift started — ${detected.label}.`
-          : next === 'clock_out'
-            ? 'Shift ended and submitted for approval.'
-            : next === 'start_break'
-              ? 'Break started.'
-              : 'Break ended.'
+        ? t('people:shift.toast.started', { label: detected.label })
+        : next === 'clock_out'
+          ? t('people:shift.toast.ended')
+          : next === 'start_break'
+            ? t('people:shift.toast.breakStarted')
+            : t('people:shift.toast.breakEnded')
       );
     } catch (reason) {
-      onShowToast(reason instanceof Error ? reason.message : 'Could not update your shift.', 'err');
+      onShowToast(reason instanceof Error ? reason.message : t('people:shift.error.updateFailed'), 'err');
     } finally {
       setBusy(false);
     }
@@ -97,8 +100,8 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
 
   const notifyExtraHour = async () => {
     if (!entry) return;
-    const title = `⏰ Extra hour started — ${user.name}`;
-    const body = `${user.name} is continuing past their scheduled ${detected.label} end (${detected.endTime}) at ${cafeName}.`;
+    const title = `⏰ ${t('people:shift.notification.extraHourTitle', { name: user.name })}`;
+    const body = `${t('people:shift.notification.extraHourBody', { name: user.name, label: detected.label, endTime: detected.endTime, cafeName: resolvedCafeName })}`;
     NotificationService.saveLogs([
       {
         id: `notif-shift-${Date.now()}`,
@@ -122,9 +125,9 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
       setExtraHourEntryId(entry.id);
       await notifyExtraHour();
       await refresh();
-      onShowToast('Extra hour logged as overtime. Manager and owner have been notified.', 'ok');
+      onShowToast(t('people:shift.toast.extraHourLogged'), 'ok');
     } catch (reason) {
-      onShowToast(reason instanceof Error ? reason.message : 'Could not log overtime.', 'err');
+      onShowToast(reason instanceof Error ? reason.message : t('people:shift.error.overtimeFailed'), 'err');
     } finally {
       setBusy(false);
     }
@@ -140,46 +143,46 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
   return (
     <div className="bg-slate-900 text-white">
       <div className="border-b border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onOpenShift}
-            className="flex items-center gap-2 text-start group"
-            title="Open My Shift"
+            className="flex items-center gap-1.5 text-start group min-w-0"
+            title={t('people:shift.tooltip.openMyShift')}
           >
-            <span className={`w-8 h-8 rounded-lg flex items-center justify-center ${onShift ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-700/60 text-slate-300'}`}>
-              <Clock3 className="w-4 h-4" />
+            <span className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${onShift ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-700/60 text-slate-300'}`}>
+              <Clock3 className="w-3.5 h-3.5" />
             </span>
             <span className="min-w-0">
-              <span className="block text-xs font-bold leading-tight">
+              <span className="block text-[11px] font-bold leading-tight truncate">
                 {onShift
                   ? onBreak
-                    ? `On break · ${detected.label}`
-                    : `On shift · ${detected.label}`
-                  : `Off shift · ${detected.label}`}
+                    ? t('people:shift.status.onBreak', { label: detected.label })
+                    : t('people:shift.status.onShift', { label: detected.label })
+                  : t('people:shift.status.offShift', { label: detected.label })}
               </span>
-              <span className="block text-[11px] text-slate-400 leading-tight">
+              <span className="block text-[10px] text-slate-400 leading-tight truncate max-w-[190px] sm:max-w-none">
                 {onShift
-                  ? overtimeStatus === 'approved'
-                    ? `Overtime approved · ${overtimeMinutes} min`
-                    : overtimeStatus === 'requested'
-                      ? `Overtime pending approval · ${overtimeMinutes} min`
-                      : `Since ${new Date(entry!.clockIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                  : `Hi ${user.name.split(' ')[0]} — start your shift to track hours`}
+                    ? overtimeStatus === 'approved'
+                      ? t('people:shift.status.overtimeApproved', { minutes: overtimeMinutes })
+                      : overtimeStatus === 'requested'
+                        ? t('people:shift.status.overtimePending', { minutes: overtimeMinutes })
+                        : t('people:shift.status.since', { time: formatTime(new Date(entry!.clockIn)) })
+                    : t('people:shift.welcome', { name: user.name.split(' ')[0] })}
               </span>
             </span>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-slate-300 transition-colors rtl-flip" />
+            <ChevronRight className="w-3 h-3 text-slate-500 group-hover:text-slate-300 transition-colors rtl-flip shrink-0" />
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             {!onShift ? (
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void action('clock_in')}
-                className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors disabled:opacity-50 shadow-sm"
+                className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold flex items-center gap-1 transition-colors disabled:opacity-50 shadow-sm"
               >
-                <LogIn className="w-4 h-4" /> Start {detected.phase} Shift
+                <LogIn className="w-3.5 h-3.5" /> {t('people:shift.button.startShift', { phase: detected.phase })}
               </button>
             ) : (
               <>
@@ -187,19 +190,19 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => void action(onBreak ? 'end_break' : 'start_break')}
-                  className="h-9 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-white text-xs font-bold flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  className="h-7 px-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-white text-[10px] font-bold flex items-center gap-1 transition-colors disabled:opacity-50"
                 >
-                  {onBreak ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-                  {onBreak ? 'End Break' : 'Break'}
+                  {onBreak ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                  {onBreak ? t('people:shift.button.endBreak') : t('people:shift.button.break')}
                 </button>
                 {!onBreak && (
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void action('clock_out')}
-                    className="h-9 px-4 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-xs font-bold flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="h-7 px-2.5 rounded-lg bg-white text-slate-900 hover:bg-slate-100 text-[10px] font-bold flex items-center gap-1 transition-colors disabled:opacity-50"
                   >
-                    <LogOut className="w-4 h-4" /> End Shift
+                    <LogOut className="w-3.5 h-3.5" /> {t('people:shift.button.endShift')}
                   </button>
                 )}
               </>
@@ -214,7 +217,7 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
             <div className="flex items-center gap-2 text-xs font-semibold">
               <AlarmClock className="w-4 h-4" />
               <span>
-                Your {detected.label} ended at {detected.endTime}. Want to work an extra hour?
+                {t('people:shift.reminder.prompt', { label: detected.label, endTime: detected.endTime })}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -224,7 +227,7 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
                 onClick={() => void startExtraHour()}
                 className="h-8 px-3 rounded-lg bg-amber-950 text-white text-xs font-bold hover:bg-amber-900 transition-colors disabled:opacity-50"
               >
-                Continue 1 hour
+                {t('people:shift.button.continueOneHour')}
               </button>
               <button
                 type="button"
@@ -232,7 +235,7 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
                 onClick={() => void action('clock_out')}
                 className="h-8 px-3 rounded-lg bg-white/80 text-amber-950 text-xs font-bold hover:bg-white transition-colors disabled:opacity-50"
               >
-                End shift now
+                {t('people:shift.button.endShiftNow')}
               </button>
             </div>
           </div>

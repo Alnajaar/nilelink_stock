@@ -1,7 +1,22 @@
+import { i18next } from '../i18n/i18n';
+import { getActivePreferences } from '../i18n/preferences';
 import { StockItem, PushNotificationSettings, PushNotificationLog } from '../types/stock';
+import { getBusinessTypeCopyKey } from '../businessTypes';
 
 const NOTIF_SETTINGS_KEY = 'barstock_v2_push_settings';
 const NOTIF_LOGS_KEY = 'barstock_v2_push_logs';
+
+function t(key: string, values?: Record<string, unknown>): string {
+  return i18next.t(key, values as never) as unknown as string;
+}
+
+function formatNumber(value: number): string {
+  const preferences = getActivePreferences();
+  return new Intl.NumberFormat(preferences.language === 'ar' ? 'ar' : 'en-US', {
+    numberingSystem: preferences.numerals === 'arab' ? 'arab' : 'latn',
+    maximumFractionDigits: 2
+  }).format(value);
+}
 
 export class NotificationService {
   private static swRegistration: ServiceWorkerRegistration | null = null;
@@ -10,6 +25,19 @@ export class NotificationService {
 
   public static async init(): Promise<void> {
     if (typeof window === 'undefined') return;
+
+    // The development server serves its own worker (`/dev-sw.js`), so the
+    // production worker is not registered twice.
+    if (import.meta.env.DEV) {
+      if ('serviceWorker' in navigator) {
+        try {
+          this.swRegistration = (await navigator.serviceWorker.getRegistration('/')) ?? null;
+        } catch (err) {
+          console.warn('[NotificationService] Service worker lookup notice:', err);
+        }
+      }
+      return;
+    }
 
     if ('serviceWorker' in navigator) {
       try {
@@ -117,7 +145,8 @@ export class NotificationService {
   public static async checkStockAndAlert(
     items: StockItem[],
     cafeName: string,
-    forced = false
+    forced = false,
+    businessType?: string | null
   ): Promise<number> {
     const settings = this.getSettings();
     if (!settings.enabled && !forced) return 0;
@@ -139,12 +168,16 @@ export class NotificationService {
       alertCount++;
 
       const title = isDepleted
-        ? `🚨 OUT OF STOCK: ${item.name} (${cafeName})`
-        : `⚠️ Critical Stock Alert: ${item.name} (${cafeName})`;
+        ? t('documents:push.outOfStock.title', { item: item.name, cafe: cafeName })
+        : t('documents:push.criticalStock.title', { item: item.name, cafe: cafeName });
 
       const body = isDepleted
-        ? `Stock hit 0 ${item.unit}! Emergency restock required immediately for bar service.`
-        : `Only ${item.currentStock} ${item.unit} left (minimum threshold is ${item.minLevel} ${item.unit}).`;
+        ? t(getBusinessTypeCopyKey(businessType, 'notifications.outOfStock'), { unit: item.unit })
+        : t('documents:push.criticalStock.body', {
+            current: formatNumber(item.currentStock),
+            unit: item.unit,
+            minimum: formatNumber(item.minLevel)
+          });
 
       // Log notification
       const logEntry: PushNotificationLog = {
@@ -185,7 +218,9 @@ export class NotificationService {
           vibrate: [200, 100, 200, 100, 200],
           tag: 'barstock-critical-alert',
           requireInteraction: true,
-          data: data || {}
+          // The payload carries the rendered copy so the service worker can
+          // show the notification in the reader's language.
+          data: { ...(data || {}), title, body }
         });
         return true;
       }
@@ -209,8 +244,8 @@ export class NotificationService {
    * Send a test push notification to verify browser permissions and audio vibration
    */
   public static async sendTestNotification(cafeName: string): Promise<boolean> {
-    const title = `🔔 Push Notification Verified · ${cafeName}`;
-    const body = `Web Push Service is active! You will receive instant background alerts when essential stock drops below minimum thresholds.`;
+    const title = t('documents:push.test.title', { cafe: cafeName });
+    const body = t('documents:push.test.body');
 
     const logEntry: PushNotificationLog = {
       id: 'notif-test-' + Date.now(),

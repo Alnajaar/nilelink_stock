@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { NotificationService } from '../services/notificationService';
 import { PushNotificationSettings, PushNotificationLog } from '../types/stock';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface NotificationSettingsModalProps {
   isOpen: boolean;
@@ -29,6 +30,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
   cafeName,
   onShowToast
 }) => {
+  const { t } = useI18n();
   const [settings, setSettings] = useState<PushNotificationSettings>(NotificationService.getSettings());
   const [logs, setLogs] = useState<PushNotificationLog[]>([]);
   const [isTesting, setIsTesting] = useState(false);
@@ -51,9 +53,9 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
     const updated = NotificationService.getSettings();
     setSettings(updated);
     if (perm === 'granted') {
-      onShowToast('Web Push Notifications successfully authorized!', 'ok');
+      onShowToast(t('sync:notifications.toast.permissionGranted'), 'ok');
     } else if (perm === 'denied') {
-      onShowToast('Browser push permission was blocked in settings.', 'err');
+      onShowToast(t('sync:notifications.toast.permissionDenied'), 'err');
     }
   };
 
@@ -68,9 +70,9 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
     try {
       const ok = await NotificationService.sendTestNotification(cafeName);
       if (ok) {
-        onShowToast('Test Push Notification dispatched to your device!', 'ok');
+        onShowToast(t('sync:notifications.toast.testSent'), 'ok');
       } else {
-        onShowToast('Permission needed to show native push notifications.', 'err');
+        onShowToast(t('sync:notifications.toast.permissionNeeded'), 'err');
       }
     } finally {
       setIsTesting(false);
@@ -87,13 +89,14 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
               <BellRing className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold tracking-tight">Web Push Notification Service</h3>
-              <p className="text-xs text-slate-400">Background alerts when stock drops below threshold</p>
+              <h3 className="text-base font-bold tracking-tight">{t('sync:notifications.title')}</h3>
+              <p className="text-xs text-slate-400">{t('sync:notifications.subtitle')}</p>
             </div>
           </div>
           <button
             onClick={onClose}
             className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-400 hover:text-white transition-colors"
+            aria-label={t('sync:a11y.close')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -120,17 +123,17 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
               <div>
                 <p className="font-bold text-sm">
                   {settings.browserPermission === 'granted'
-                    ? 'Push Notifications Active'
+                    ? t('sync:notifications.status.active')
                     : settings.browserPermission === 'denied'
-                    ? 'Push Blocked in Browser'
-                    : 'Push Permission Required'}
+                    ? t('sync:notifications.status.blocked')
+                    : t('sync:notifications.status.required')}
                 </p>
                 <p className="text-[11px] opacity-85 mt-0.5">
                   {settings.browserPermission === 'granted'
-                    ? 'You will receive background alerts even when the tab is closed or minimized.'
+                    ? t('sync:notifications.status.active.desc')
                     : settings.browserPermission === 'denied'
-                    ? 'Please unblock notifications in your browser address bar settings.'
-                    : 'Authorize notifications to receive instant emergency stock depletion warnings.'}
+                    ? t('sync:notifications.status.blocked.desc')
+                    : t('sync:notifications.status.required.desc')}
                 </p>
               </div>
             </div>
@@ -140,7 +143,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
                 onClick={handleRequestPermission}
                 className="h-8 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs whitespace-nowrap shadow-xs transition-colors shrink-0"
               >
-                Enable Push
+                {t('sync:notifications.button.enablePush')}
               </button>
             )}
           </div>
@@ -148,13 +151,13 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
           {/* Trigger Toggles */}
           <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-2xl p-4">
             <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider text-[10px]">
-              Notification Trigger Rules
+              {t('sync:notifications.section.triggers')}
             </h4>
 
             <label className="flex items-center justify-between cursor-pointer py-1">
               <div>
-                <span className="font-semibold text-slate-900 block">Critical Minimum Level Alert</span>
-                <span className="text-[11px] text-slate-500">Alert when stock drops to or below safe minimum</span>
+                <span className="font-semibold text-slate-900 block">{t('sync:notifications.trigger.minLevel.title')}</span>
+                <span className="text-[11px] text-slate-500">{t('sync:notifications.trigger.minLevel.desc')}</span>
               </div>
               <input
                 type="checkbox"
@@ -166,8 +169,8 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
 
             <label className="flex items-center justify-between cursor-pointer py-1 border-t border-slate-200/60 pt-2">
               <div>
-                <span className="font-semibold text-slate-900 block">Zero Stock Emergency Warning</span>
-                <span className="text-[11px] text-slate-500">Emergency push when an essential product hits 0</span>
+                <span className="font-semibold text-slate-900 block">{t('sync:notifications.trigger.zeroStock.title')}</span>
+                <span className="text-[11px] text-slate-500">{t('sync:notifications.trigger.zeroStock.desc')}</span>
               </div>
               <input
                 type="checkbox"
@@ -179,8 +182,8 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
 
             <label className="flex items-center justify-between cursor-pointer py-1 border-t border-slate-200/60 pt-2">
               <div>
-                <span className="font-semibold text-slate-900 block">Theft &amp; Variance Spike Warning</span>
-                <span className="text-[11px] text-slate-500">Alert managers when audit flags suspected theft</span>
+                <span className="font-semibold text-slate-900 block">{t('sync:notifications.trigger.theft.title')}</span>
+                <span className="text-[11px] text-slate-500">{t('sync:notifications.trigger.theft.desc')}</span>
               </div>
               <input
                 type="checkbox"
@@ -192,8 +195,8 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
 
             <label className="flex items-center justify-between cursor-pointer py-1 border-t border-slate-200/60 pt-2">
               <div>
-                <span className="font-semibold text-slate-900 block">Vibrate &amp; Sound Chime</span>
-                <span className="text-[11px] text-slate-500">Play tone on mobile phones &amp; POS terminals</span>
+                <span className="font-semibold text-slate-900 block">{t('sync:notifications.trigger.sound.title')}</span>
+                <span className="text-[11px] text-slate-500">{t('sync:notifications.trigger.sound.desc')}</span>
               </div>
               <input
                 type="checkbox"
@@ -207,38 +210,38 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
           {/* Test Push Dispatch */}
           <div className="flex items-center justify-between bg-amber-500/10 border border-amber-500/20 rounded-2xl p-3.5">
             <div>
-              <p className="font-semibold text-amber-950">Test Service Worker Push Dispatch</p>
-              <p className="text-[11px] text-amber-800/80">Sends a real push notification to verify delivery</p>
+              <p className="font-semibold text-amber-950">{t('sync:notifications.testDispatchTitle')}</p>
+              <p className="text-[11px] text-amber-800/80">{t('sync:notifications.testDispatchBody')}</p>
             </div>
-            <button
-              onClick={handleSendTestPush}
-              disabled={isTesting}
-              className="h-8 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors shadow-xs"
-            >
-              <Send className="w-3.5 h-3.5 text-amber-400" />
-              <span>{isTesting ? 'Sending...' : 'Send Test Alert'}</span>
-            </button>
+          <button
+            onClick={handleSendTestPush}
+            disabled={isTesting || settings.browserPermission !== 'granted'}
+            className="w-full h-10 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-slate-900 text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>{isTesting ? t('sync:button.syncing') : t('sync:notifications.testButton')}</span>
+          </button>
           </div>
 
           {/* Recent Push Logs */}
           <div>
             <div className="flex items-center justify-between mb-2">
               <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider text-[10px]">
-                Recent Alert History ({logs.length})
+                {t('sync:notifications.section.recentHistory', { count: logs.length })}
               </h4>
               {logs.length > 0 && (
                 <button
                   onClick={() => NotificationService.markAllAsRead()}
                   className="text-[11px] text-amber-600 hover:underline font-semibold"
                 >
-                  Mark all read
+                  {t('sync:notifications.button.markAllRead')}
                 </button>
               )}
             </div>
 
             {logs.length === 0 ? (
               <div className="p-4 bg-slate-50 rounded-xl text-center text-slate-400 text-xs">
-                No recent stock alerts logged.
+                {t('sync:notifications.history.noRecent')}
               </div>
             ) : (
               <div className="space-y-1.5 max-h-36 overflow-y-auto">
@@ -271,7 +274,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
             onClick={onClose}
             className="px-5 h-9 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs transition-colors"
           >
-            Done
+            {t('common:done')}
           </button>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useI18n } from '../i18n/I18nProvider';
 import {
   Search,
   Plus,
@@ -6,32 +7,33 @@ import {
   ArrowRight,
   CheckCircle2,
   AlertTriangle,
-  Coffee,
   Camera,
   Tag,
   ScanLine,
-  Utensils,
-  Flame,
-  Layers,
-  Sparkles,
-  Check
+  X,
+  Trash2
 } from 'lucide-react';
 import { StockItem } from '../types/stock';
 import { CameraScannerModal } from './CameraScannerModal';
 import { PrintLabelsModal } from './PrintLabelsModal';
+import { translateUnit } from '../i18n/lookup';
+import { getBusinessType } from '../businessTypes';
 
 export type DispenseDestination =
   | 'Bar / Espresso Station'
   | 'Kitchen / Cook Line'
   | 'Bakery & Pastry Prep'
-  | 'Dining & Floor Service';
+  | 'Dining & Floor Service'
+  | 'Point of Sale';
 
 interface TakeItemsScreenProps {
   items: StockItem[];
   onConfirmTake: (cart: { name: string; qty: number }[], destination?: string) => void;
   staffName: string;
   cafeName?: string;
+  businessType?: string;
   onUnknownBarcode?: (code: string) => void;
+  canScan?: boolean;
 }
 
 export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
@@ -39,22 +41,25 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
   onConfirmTake,
   staffName,
   cafeName = 'Cafe',
-  onUnknownBarcode
+  businessType,
+  onUnknownBarcode,
+  canScan = true
 }) => {
-  const [destination, setDestination] = useState<DispenseDestination>('Bar / Espresso Station');
+  const { t } = useI18n();
+  const activeBusinessType = getBusinessType(businessType);
+  const destination: DispenseDestination = activeBusinessType === 'supermarket'
+    ? 'Point of Sale'
+    : 'Bar / Espresso Station';
+  const primaryActionLabel = activeBusinessType === 'supermarket'
+    ? t('app:pos.title')
+    : t('navigation:label.take');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
   const [cart, setCart] = useState<{ [itemName: string]: number }>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isReviewOpen, setIsReviewOpen] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isLabelsOpen, setIsLabelsOpen] = useState(false);
-  const [lastScannedFeedback, setLastScannedFeedback] = useState<string | null>(null);
-
-  // Extract distinct categories
-  const categories = useMemo(() => {
-    const cats = Array.from(new Set(items.map(i => i.category || 'General')));
-    return ['All', ...cats.filter(Boolean)];
-  }, [items]);
+  const [lastScannedFeedback, setLastScannedFeedback] = useState<{ name: string; dest: string } | null>(null);
 
   // Current storage quantity per item name — used to stop taking more than exists
   const stockByName = useMemo(() => {
@@ -69,16 +74,15 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
   const filteredItems = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return items.filter(it => {
-      const matchCat = selectedCategory === 'All' || it.category === selectedCategory;
-      const matchQuery =
+      return (
         !q ||
         it.name.toLowerCase().includes(q) ||
         (it.category || '').toLowerCase().includes(q) ||
         (it.barcode || '').toLowerCase().includes(q) ||
-        (it.sku || '').toLowerCase().includes(q);
-      return matchCat && matchQuery;
+        (it.sku || '').toLowerCase().includes(q)
+      );
     });
-  }, [items, searchQuery, selectedCategory]);
+  }, [items, searchQuery]);
 
   const handleUpdateQty = (name: string, delta: number) => {
     const available = stockByName[name] ?? 0;
@@ -97,16 +101,21 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
 
   const handleItemScanned = (scannedItem: StockItem) => {
     handleUpdateQty(scannedItem.name, 1);
-    setLastScannedFeedback(`Scanned ${scannedItem.name} (+1 to ${destination})`);
+    setLastScannedFeedback({ name: scannedItem.name, dest: destination });
     setTimeout(() => {
       setLastScannedFeedback(null);
     }, 3000);
   };
 
-  const cartLines = Object.keys(cart).length;
   const totalUnitsInCart = Object.values(cart).reduce((sum, q) => sum + q, 0);
+  const cartLines = Object.keys(cart).length;
 
-  const handleSubmit = () => {
+  const openReview = () => {
+    if (cartLines === 0 || isSubmitting) return;
+    setIsReviewOpen(true);
+  };
+
+  const confirmTake = () => {
     if (cartLines === 0 || isSubmitting) return;
     setIsSubmitting(true);
     const cartArray = Object.keys(cart).map(name => ({
@@ -115,152 +124,100 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
     }));
     onConfirmTake(cartArray, destination);
     setCart({});
+    setIsReviewOpen(false);
     setIsSubmitting(false);
   };
 
-  const destinationOptions: { id: DispenseDestination; label: string; icon: React.FC<any>; desc: string }[] = [
-    { id: 'Bar / Espresso Station', label: 'Bar & Espresso', icon: Coffee, desc: 'Dairy, syrups, beans, cups' },
-    { id: 'Kitchen / Cook Line', label: 'Kitchen & Cook Line', icon: Utensils, desc: 'Oils, butter, eggs, sauces' },
-    { id: 'Bakery & Pastry Prep', label: 'Bakery Prep', icon: Flame, desc: 'Flour, chocolates, berries' },
-    { id: 'Dining & Floor Service', label: 'Dining Service', icon: Layers, desc: 'Napkins, straws, condiments' }
-  ];
+  const removeLine = (name: string) => {
+    setCart(prev => {
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
+  };
 
   return (
-    <div className="pb-32 space-y-4">
-      {/* Header Info */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <span className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-600 flex items-center justify-center">
-              <ScanLine className="w-4 h-4" />
+    <div className="pb-32 space-y-3">
+      {/* Compact header */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-base font-bold text-slate-900 tracking-tight flex items-center gap-1.5">
+            <span className="w-6 h-6 rounded-lg bg-amber-500/20 text-amber-600 flex items-center justify-center shrink-0">
+              <ScanLine className="w-3.5 h-3.5" />
             </span>
-            <span>Take Stock to Bar or Kitchen</span>
+            <span className="truncate">{primaryActionLabel}</span>
           </h2>
-          <div className="text-xs text-slate-500 mt-1">
-            Signed in as <span className="font-semibold text-slate-800">{staffName}</span>
-            <span className="mx-1.5">·</span>
-            Select destination, scan shelf barcodes, or tap to transfer inventory from storage
+          <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+            {t('sales:take.screen.signedInAs')} <span className="font-semibold text-slate-700">{staffName}</span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setIsScannerOpen(true)}
-            className="h-10 px-4 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-white font-bold text-xs flex items-center gap-2 shadow-md shadow-amber-900/20 active:scale-95 transition-all"
-          >
-            <Camera className="w-4 h-4 text-white" />
-            <span>Scan Barcode / QR</span>
-          </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {canScan && (
+            <button
+              onClick={() => setIsScannerOpen(true)}
+              className="h-8 px-2.5 rounded-lg bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-white font-bold text-[11px] flex items-center gap-1.5 shadow-sm active:scale-95 transition-all"
+            >
+              <Camera className="w-3.5 h-3.5 text-white" />
+              <span className="hidden min-[420px]:inline">{t('sales:take.button.scanBarcodeQr')}</span>
+            </button>
+          )}
           <button
             onClick={() => setIsLabelsOpen(true)}
-            className="h-10 px-3.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-colors"
-            title="Print Shelf Barcode Stickers"
+            className="h-8 w-8 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center justify-center shadow-xs transition-colors"
+            title={t('sales:take.button.printLabelsTitle')}
+            aria-label={t('sales:take.button.printLabelsTitle')}
           >
             <Tag className="w-3.5 h-3.5 text-slate-500" />
-            <span className="hidden sm:inline">Print Labels</span>
           </button>
-        </div>
-      </div>
-
-      {/* Destination Zone Selector (Restaurant Bar vs Kitchen) */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-xs">
-        <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center justify-between">
-          <span>Transfer Destination:</span>
-          <span className="text-amber-600 font-semibold">{destination}</span>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {destinationOptions.map(opt => {
-            const isSelected = destination === opt.id;
-            const Icon = opt.icon;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setDestination(opt.id)}
-                className={`p-2.5 rounded-xl border text-start transition-all flex items-center gap-2.5 ${
-                  isSelected
-                    ? 'border-amber-500 bg-amber-500/10 text-slate-900 ring-1 ring-amber-500 shadow-xs'
-                    : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600'
-                }`}
-              >
-                <div
-                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                    isSelected ? 'bg-amber-600 text-white' : 'bg-slate-200 text-slate-600'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="font-bold text-xs truncate">{opt.label}</div>
-                  <div className="text-[10px] text-slate-500 truncate hidden sm:block">{opt.desc}</div>
-                </div>
-              </button>
-            );
-          })}
         </div>
       </div>
 
       {/* Last Scanned Feedback Toast */}
       {lastScannedFeedback && (
-        <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-800 text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-200 shadow-xs">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{lastScannedFeedback}</span>
+        <div className="p-2 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-800 text-[11px] font-semibold flex items-center gap-1.5 animate-in fade-in duration-200">
+          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+          <span className="truncate">{lastScannedFeedback ? t('sales:take.toast.scanned', { name: lastScannedFeedback.name, destination: lastScannedFeedback.dest }) : ''}</span>
         </div>
       )}
 
       {/* Search Input Bar with Scan Trigger */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-3.5" />
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-2.5" />
           <input
             type="text"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Search items by name, barcode, or SKU..."
-            className="w-full bg-white border border-slate-200 rounded-xl ps-10 pe-4 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-800 focus:ring-1 focus:ring-slate-800 shadow-xs"
+            placeholder={t('sales:take.input.searchPlaceholder')}
+            className="w-full bg-white border border-slate-200 rounded-lg ps-9 pe-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-800 focus:ring-1 focus:ring-slate-800 shadow-xs"
           />
           {searchQuery && (
             <button
               onClick={() => setSearchQuery('')}
-              className="absolute end-3 top-2.5 text-xs text-slate-400 hover:text-slate-600 p-1"
+              className="absolute end-2 top-1.5 text-[10px] text-slate-400 hover:text-slate-600 p-1"
             >
-              Clear
+              {t('sales:take.button.clear')}
             </button>
           )}
         </div>
-        <button
-          onClick={() => setIsScannerOpen(true)}
-          className="h-10.5 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white flex items-center gap-1.5 shrink-0 shadow-xs text-xs font-semibold active:scale-95 transition-all"
-          title="Open camera scanner"
-        >
-          <Camera className="w-4 h-4 text-amber-400" />
-          <span className="hidden sm:inline">Camera</span>
-        </button>
-      </div>
-
-      {/* Category Filter Chips */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-        {categories.map(cat => (
+        {canScan && (
           <button
-            key={cat}
-            onClick={() => setSelectedCategory(cat)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-              selectedCategory === cat
-                ? 'bg-slate-900 text-white shadow-xs'
-                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-            }`}
+            onClick={() => setIsScannerOpen(true)}
+            className="h-8 w-8 rounded-lg bg-slate-900 hover:bg-slate-800 text-white flex items-center justify-center shrink-0 shadow-xs active:scale-95 transition-all"
+            title={t('sales:take.button.openScannerTitle')}
+            aria-label={t('sales:take.button.openScannerTitle')}
           >
-            {cat}
+            <Camera className="w-3.5 h-3.5 text-amber-400" />
           </button>
-        ))}
+        )}
       </div>
 
       {/* Item List */}
       <div className="space-y-2.5">
         {filteredItems.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-400 text-sm">
-            No stock items found matching &quot;{searchQuery}&quot;.
+            {t('sales:take.empty.noItems', { searchQuery })}
           </div>
         ) : (
           filteredItems.map(item => {
@@ -289,14 +246,12 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
                     </h3>
                     {outOfStock && (
                       <span className="shrink-0 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-red-100 text-red-700">
-                        Out of stock
+                        {t('sales:take.badge.outOfStock')}
                       </span>
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
-                    <span>{item.category || 'General'}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{item.unit}</span>
+                    <span>{translateUnit(t, item.unit)}</span>
                     <span aria-hidden="true">·</span>
                     <span
                       className={`font-semibold inline-flex items-center gap-1 ${
@@ -304,7 +259,7 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
                       }`}
                     >
                       {isLow ? <AlertTriangle className="w-3 h-3" /> : null}
-                      <span className="font-mono tabular-nums">{item.currentStock}</span> in storage
+                      <span className="font-mono tabular-nums">{item.currentStock}</span> {t('sales:take.label.inStorage')}
                     </span>
                     {item.barcode && (
                       <>
@@ -327,7 +282,7 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
                         ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 active:scale-95'
                         : 'bg-slate-50 text-slate-300 cursor-not-allowed'
                     }`}
-                    aria-label={`Decrease ${item.name}`}
+                    aria-label={t('sales:take.aria.decrease', { name: item.name })}
                   >
                     <Minus className="w-4 h-4" />
                   </button>
@@ -344,7 +299,7 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
                         ? 'bg-slate-100 text-slate-300 cursor-not-allowed'
                         : 'bg-slate-900 hover:bg-slate-800 text-white active:scale-95'
                     }`}
-                    aria-label={`Increase ${item.name}`}
+                    aria-label={t('sales:take.aria.increase', { name: item.name })}
                   >
                     <Plus className="w-4 h-4" />
                   </button>
@@ -357,9 +312,9 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
                         ? 'bg-slate-50 text-slate-300 cursor-not-allowed'
                         : 'bg-slate-100 hover:bg-slate-200 text-slate-700 active:scale-95'
                     }`}
-                    title="Quick add +5 units"
+                    title={t('sales:take.button.quickAdd5')}
                   >
-                    +5
+                    {t('sales:take.button.quickAdd5')}
                   </button>
                 </div>
               </div>
@@ -378,24 +333,24 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-white truncate">
-                  Taking to {destination}
+                  {t('sales:take.cart.takingTo', { destination })}
                 </div>
                 <div className="text-[11px] text-slate-400 font-mono tabular-nums">
-                  {cartLines} {cartLines === 1 ? 'item' : 'items'} · Total: {totalUnitsInCart} units
+                  {t('sales:take.cart.itemsTotal', { cartLines, unit: cartLines === 1 ? t('sales:take.cart.item') : t('sales:take.cart.items'), total: totalUnitsInCart })}
                 </div>
               </div>
             </div>
 
             <button
-              onClick={handleSubmit}
+              onClick={openReview}
               disabled={isSubmitting}
               className="h-11 px-5 rounded-xl bg-amber-600 hover:bg-amber-500 active:scale-95 text-white font-bold text-xs sm:text-sm flex items-center gap-2 transition-all shadow-md shadow-amber-900/30 whitespace-nowrap shrink-0"
             >
-              {isSubmitting ? (
-                <span>Recording...</span>
-              ) : (
-                <>
-                  <span>Confirm Transfer</span>
+                {isSubmitting ? (
+                  <span>{t('sales:take.button.recording')}</span>
+                ) : (
+                  <>
+                    <span>{t('sales:take.button.confirmTransfer')}</span>
                   <ArrowRight className="w-4 h-4 rtl-flip" />
                 </>
               )}
@@ -404,19 +359,77 @@ export const TakeItemsScreen: React.FC<TakeItemsScreenProps> = ({
         </div>
       )}
 
+      {/* Review cart before recording the take */}
+      {isReviewOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4">
+          <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[85dvh] flex flex-col">
+            <div className="flex items-center justify-between p-4 border-b border-slate-200">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">{t('sales:take.cart.reviewTitle')}</h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">{t('sales:take.cart.reviewSubtitle')}</p>
+              </div>
+              <button
+                onClick={() => setIsReviewOpen(false)}
+                className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center"
+                aria-label={t('sales:take.cart.back')}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
+              {Object.entries(cart).map(([name, qty]) => (
+                <div key={name} className="flex items-center gap-3 px-4 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-slate-900 truncate">{name}</p>
+                    <p className="text-[10px] text-slate-500">
+                      {t('sales:take.cart.available', { qty: stockByName[name] ?? 0 })}
+                    </p>
+                  </div>
+                  <span className="font-mono font-bold text-sm text-slate-900 tabular-nums">×{qty}</span>
+                  <button
+                    onClick={() => removeLine(name)}
+                    className="w-8 h-8 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center"
+                    aria-label={t('sales:take.cart.remove', { name })}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="border-t border-slate-200 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>{t('sales:take.cart.itemsTotal', { cartLines, unit: cartLines === 1 ? t('sales:take.cart.item') : t('sales:take.cart.items'), total: totalUnitsInCart })}</span>
+              </div>
+              <button
+                onClick={confirmTake}
+                disabled={isSubmitting || cartLines === 0}
+                className="w-full h-11 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors"
+              >
+                {isSubmitting ? t('sales:take.button.recording') : t('sales:take.button.confirmTransfer')}
+                <ArrowRight className="w-4 h-4 rtl-flip" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Live Camera Barcode/QR Scanner */}
-      <CameraScannerModal
-        isOpen={isScannerOpen}
-        onClose={() => setIsScannerOpen(false)}
-        onScanItem={handleItemScanned}
-        onUnknownCode={(code) => {
-          setIsScannerOpen(false);
-          onUnknownBarcode?.(code);
-        }}
-        items={items}
-        title={`Scan to Take to ${destination}`}
-        subtitle="Aim camera at shelf labels, bags, or barcodes"
-      />
+      {canScan && (
+        <CameraScannerModal
+          isOpen={isScannerOpen}
+          onClose={() => setIsScannerOpen(false)}
+          onScanItem={handleItemScanned}
+          onUnknownCode={(code) => {
+            setIsScannerOpen(false);
+            onUnknownBarcode?.(code);
+          }}
+          items={items}
+          title={t('sales:take.scanner.title', { destination })}
+          subtitle={t('sales:take.scanner.subtitle')}
+        />
+      )}
 
       {/* Print Shelf Stickers */}
       <PrintLabelsModal

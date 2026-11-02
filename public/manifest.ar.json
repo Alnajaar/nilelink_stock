@@ -1,0 +1,64 @@
+{
+  "id": "/",
+  "name": "نيل لينك ستوك - نظام المخزون للمقاهي والمطاعم",
+  "short_name": "نيل لينك ستوك",
+  "description": "نظام سريع لإدارة المخزون في المقاهي والمطاعم، يعمل من الهاتف واللوحي والكمبيوتر.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/?view=take",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "orientation": "portrait-primary",
+  "categories": ["business", "productivity", "food"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "صرف إلى البار أو المطبخ",
+      "short_name": "صرف الأصناف",
+      "description": "صرف أصناف المخزون إلى البار أو خط المطبخ",
+      "url": "/?view=take",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "التزويد واستلام التوريدات",
+      "short_name": "التزويد",
+      "description": "مسح توريدات الموردين الواردة",
+      "url": "/?view=stockin",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "جرد المخزون الفعلي",
+      "short_name": "الجرد",
+      "description": "تدقيق المخزون الفعلي على الرفوف",
+      "url": "/?view=count",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
+    }
+  ]
+}

@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import { useI18n } from '../i18n/I18nProvider';
 import { X, Plus, Layers, ScanLine } from 'lucide-react';
 import { StockItem, Supplier } from '../types/stock';
 import { CameraScannerModal } from './CameraScannerModal';
+import { getCatalogCategories } from '../data/supermarketSeed';
+import { translateCategory } from '../i18n/lookup';
 
 interface AddItemModalProps {
   isOpen: boolean;
@@ -9,6 +12,7 @@ interface AddItemModalProps {
   onAddItem: (item: Partial<StockItem>) => void;
   suppliers: Supplier[];
   initialBarcode?: string;
+  businessType?: string | null;
 }
 
 export const AddItemModal: React.FC<AddItemModalProps> = ({
@@ -16,8 +20,11 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   onClose,
   onAddItem,
   suppliers,
-  initialBarcode
+  initialBarcode,
+  businessType
 }) => {
+  const { t } = useI18n();
+  const categories = getCatalogCategories(businessType);
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Dairy');
   const [customCategory, setCustomCategory] = useState('');
@@ -33,6 +40,12 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   useEffect(() => {
     if (isOpen) setBarcode(initialBarcode || '');
   }, [isOpen, initialBarcode]);
+
+  useEffect(() => {
+    if (category !== 'Custom' && !categories.includes(category as typeof categories[number])) {
+      setCategory(categories[0] ?? 'Dairy');
+    }
+  }, [businessType, categories, category]);
 
   if (!isOpen) return null;
 
@@ -68,7 +81,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
           <div className="flex items-center gap-2">
             <Layers className="w-5 h-5 text-amber-600" />
-            <h3 className="text-base font-bold text-slate-900">Add New Inventory Product</h3>
+            <h3 className="text-base font-bold text-slate-900">{t('sales:addItem.modal.title')}</h3>
           </div>
           <button
             onClick={onClose}
@@ -80,68 +93,63 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
 
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">Product Name *</label>
+            <label className="block font-semibold text-slate-700 mb-1">{t('sales:addItem.label.productName')}</label>
             <input
               type="text"
               value={name}
               onChange={e => setName(e.target.value)}
-              placeholder="e.g. Organic Almond Milk"
+              placeholder={t('sales:addItem.input.productNamePlaceholder')}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
               required
             />
           </div>
 
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">Barcode / SKU</label>
+            <label className="block font-semibold text-slate-700 mb-1">{t('sales:addItem.label.barcodeSku')}</label>
             <div className="flex items-center gap-2">
               <input
                 type="text"
                 value={barcode}
                 onChange={e => setBarcode(e.target.value)}
-                placeholder="Scan or type barcode (auto-generated if left blank)"
+                placeholder={t('sales:addItem.input.barcodePlaceholder')}
                 className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-800 focus:outline-none focus:border-slate-800"
               />
               <button
                 type="button"
                 onClick={() => setIsScannerOpen(true)}
                 className="h-[38px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold flex items-center gap-1.5 shrink-0"
-                aria-label="Scan barcode with camera"
-                title="Scan barcode / QR with camera"
+                aria-label={t('sales:addItem.button.scanAria')}
+                title={t('sales:addItem.button.scanTitle')}
               >
                 <ScanLine className="w-4 h-4 text-amber-400" />
-                <span className="hidden sm:inline">Scan</span>
+                <span className="hidden sm:inline">{t('sales:addItem.button.scan')}</span>
               </button>
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Department / Category</label>
+              <label className="block font-semibold text-slate-700 mb-1">{t('sales:addItem.label.department')}</label>
               <select
                 value={category}
                 onChange={e => setCategory(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
               >
-                <option value="Dairy">Dairy & Milks</option>
-                <option value="Coffee Beans">Coffee Beans</option>
-                <option value="Syrups">Syrups & Flavors</option>
-                <option value="Packaging">Packaging & Cups</option>
-                <option value="Tea & Powder">Tea & Powder</option>
-                <option value="Condiments">Condiments & Sugar</option>
-                <option value="Bakery">Bakery & Food</option>
-                <option value="Cleaning">Cleaning & Hygiene</option>
-                <option value="Beverages">Beverages & Water</option>
-                <option value="Custom">Custom Category...</option>
+                {categories.map(option => (
+                  <option key={option} value={option}>{translateCategory(t, option)}</option>
+                ))}
+                <option value="Custom">{t('sales:addItem.option.customCategory')}</option>
+                <option value="Custom">{t('sales:addItem.option.customCategory')}</option>
               </select>
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Unit of Measure *</label>
+              <label className="block font-semibold text-slate-700 mb-1">{t('sales:addItem.label.unit')}</label>
               <input
                 type="text"
                 value={unit}
                 onChange={e => setUnit(e.target.value)}
-                placeholder="e.g. Liters, kg, Bottles, Sleeves"
+                placeholder={t('sales:addItem.input.unitPlaceholder')}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                 required
               />
@@ -150,12 +158,12 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
 
           {category === 'Custom' && (
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Custom Category Name</label>
+              <label className="block font-semibold text-slate-700 mb-1">{t('sales:addItem.label.customCategory')}</label>
               <input
                 type="text"
                 value={customCategory}
                 onChange={e => setCustomCategory(e.target.value)}
-                placeholder="e.g. Seasonal Merch"
+                placeholder={t('sales:addItem.input.customCategoryPlaceholder')}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                 required
               />
@@ -164,7 +172,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
 
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Opening Stock</label>
+              <label className="block font-semibold text-slate-700 mb-1">{t('sales:addItem.label.openingStock')}</label>
               <input
                 type="number"
                 step="any"
@@ -177,7 +185,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Min Level (Alert)</label>
+              <label className="block font-semibold text-slate-700 mb-1">{t('sales:addItem.label.minLevel')}</label>
               <input
                 type="number"
                 step="any"
@@ -190,7 +198,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Max Level (Capacity)</label>
+              <label className="block font-semibold text-slate-700 mb-1">{t('sales:addItem.label.maxLevel')}</label>
               <input
                 type="number"
                 step="any"
@@ -205,26 +213,26 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Unit Cost ($)</label>
+              <label className="block font-semibold text-slate-700 mb-1">{t('sales:addItem.label.unitCost')}</label>
               <input
                 type="number"
                 step="0.01"
                 min="0"
                 value={unitCost}
                 onChange={e => setUnitCost(e.target.value)}
-                placeholder="e.g. 2.45"
+                placeholder={t('sales:addItem.input.unitCostPlaceholder')}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-800 focus:outline-none focus:border-slate-800"
               />
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Default Supplier</label>
+              <label className="block font-semibold text-slate-700 mb-1">{t('sales:addItem.label.supplier')}</label>
               <select
                 value={supplierId}
                 onChange={e => setSupplierId(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
               >
-                <option value="">-- None / General --</option>
+                <option value="">{t('sales:addItem.option.noneSupplier')}</option>
                 {suppliers.map(s => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -240,14 +248,14 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
               onClick={onClose}
               className="h-10 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
             >
-              Cancel
+              {t('sales:addItem.button.cancel')}
             </button>
             <button
               type="submit"
               className="h-10 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5 text-amber-400" />
-              <span>Save Product to Master Stock</span>
+              <span>{t('sales:addItem.button.save')}</span>
             </button>
           </div>
         </form>
@@ -258,8 +266,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
         onClose={() => setIsScannerOpen(false)}
         onScanItem={() => {}}
         items={[]}
-        title="Scan New Product Barcode"
-        subtitle="Capture the barcode / QR to tag this new product"
+        title={t('sales:addItem.scanner.title')}
+        subtitle={t('sales:addItem.scanner.subtitle')}
         onRawCode={code => {
           setBarcode(code.trim());
           setIsScannerOpen(false);

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
+import { useI18n } from '../i18n/I18nProvider';
 import { X, Printer, QrCode, CheckSquare, Square, Tag } from 'lucide-react';
 import { StockItem } from '../types/stock';
+import { translateCategory, translateUnit } from '../i18n/lookup';
 
 interface PrintLabelsModalProps {
   isOpen: boolean;
@@ -15,6 +17,7 @@ export const PrintLabelsModal: React.FC<PrintLabelsModalProps> = ({
   items,
   cafeName
 }) => {
+  const { t } = useI18n();
   const [selectedIds, setSelectedIds] = useState<string[]>(items.map(i => i.id));
 
   if (!isOpen) return null;
@@ -50,10 +53,10 @@ export const PrintLabelsModal: React.FC<PrintLabelsModalProps> = ({
             </div>
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                Print QR & Barcode Shelf Stickers
+                {t('sales:labels.modal.title')}
               </h3>
               <p className="text-xs text-slate-500">
-                Adhesive labels for espresso bars, dry storage, and milk racks
+                {t('sales:labels.modal.subtitle')}
               </p>
             </div>
           </div>
@@ -65,7 +68,7 @@ export const PrintLabelsModal: React.FC<PrintLabelsModalProps> = ({
               className="h-9 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-semibold text-xs flex items-center gap-1.5 shadow-xs"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>Print {selectedItems.length} Labels</span>
+              <span>{t('sales:labels.button.print', { count: selectedItems.length })}</span>
             </button>
             <button
               onClick={onClose}
@@ -87,10 +90,10 @@ export const PrintLabelsModal: React.FC<PrintLabelsModalProps> = ({
             ) : (
               <Square className="w-4 h-4 text-slate-400" />
             )}
-            <span>Select All ({items.length})</span>
+            <span>{t('sales:labels.button.selectAll', { count: items.length })}</span>
           </button>
           <span className="text-slate-400">
-            {selectedItems.length} selected for printing
+            {t('sales:labels.label.selected', { count: selectedItems.length })}
           </span>
         </div>
 
@@ -113,7 +116,7 @@ export const PrintLabelsModal: React.FC<PrintLabelsModalProps> = ({
                   <div className="flex items-start justify-between gap-2 mb-1">
                     <div className="min-w-0">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700 truncate">
-                        {it.category}
+                        {translateCategory(t, it.category)}
                       </div>
                       <div className="text-xs font-bold text-slate-900 leading-tight line-clamp-2">
                         {it.name}
@@ -126,11 +129,11 @@ export const PrintLabelsModal: React.FC<PrintLabelsModalProps> = ({
 
                   <div className="mt-2 pt-2 border-t border-dashed border-slate-200 flex items-center justify-between font-mono text-[10px]">
                     <span className="font-bold text-slate-800">{it.barcode || it.id}</span>
-                    <span className="text-slate-500">{it.unit}</span>
+                    <span className="text-slate-500">{translateUnit(t, it.unit)}</span>
                   </div>
 
                   <div className="text-[9px] text-slate-400 font-sans mt-1">
-                    {cafeName} · Min {it.minLevel}
+                    {cafeName} · {t('sales:labels.label.min', { value: it.minLevel })}
                   </div>
                 </div>
               );

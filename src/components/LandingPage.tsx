@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Coffee,
   Building2,
@@ -28,7 +28,9 @@ import {
 import { CafeTenant, SubscriptionPlan, Employee, UserRole } from '../types/stock';
 import { ApiService } from '../services/apiService';
 import { RestaurantOnboardingWizard } from './RestaurantOnboardingWizard';
-import { PublicSiteContent } from '../types/content';
+import { PublicSiteContent, DEFAULT_PUBLIC_SITE_CONTENT } from '../types/content';
+import { useI18n } from '../i18n/I18nProvider';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface LandingPageProps {
   tenants: CafeTenant[];
@@ -39,6 +41,47 @@ interface LandingPageProps {
   onNewTenantRegistered: (tenant: CafeTenant) => void;
 }
 
+const PLAN_META: Record<string, {
+  defaultName: string;
+  nameKey: string;
+  defaultDescription: string;
+  descriptionKey: string;
+}> = {
+  'plan-starter': {
+    defaultName: 'Espresso Solo / Starter',
+    nameKey: 'starter',
+    defaultDescription: 'Designed for single-location coffee shops needing a clean, lightning-fast stock app without bloat.',
+    descriptionKey: 'starter'
+  },
+  'plan-pro': {
+    defaultName: 'Bistro & Roastery Pro',
+    nameKey: 'pro',
+    defaultDescription: 'The sweet spot for established cafes needing automated intelligence, theft prevention, and supplier automation.',
+    descriptionKey: 'pro'
+  },
+  'plan-enterprise': {
+    defaultName: 'Multi-Branch & Chain Enterprise',
+    nameKey: 'enterprise',
+    defaultDescription: 'The ultimate enterprise platform for growing chains and hospitality groups wanting central stock control.',
+    descriptionKey: 'enterprise'
+  }
+};
+
+const PLAN_FEATURE_KEYS: Record<string, string> = {
+  'Ultra-Fast Barista PIN Quick-Take (<2 sec)': 'starterPin',
+  'Stock tracking': 'stockTracking',
+  'Offline-ready PWA': 'offlinePwa',
+  'Forecasting': 'forecasting',
+  'Waste insights': 'wasteInsights',
+  'Branch transfers': 'branchTransfers',
+  'Multi-branch': 'multiBranch',
+  'Central analytics': 'centralAnalytics',
+  'Priority support': 'prioritySupport'
+};
+
+const sameAsDefault = (value: unknown, fallback: unknown) =>
+  JSON.stringify(value) === JSON.stringify(fallback);
+
 export const LandingPage: React.FC<LandingPageProps> = ({
   tenants,
   plans,
@@ -47,11 +90,125 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onOwnerLogin,
   onNewTenantRegistered
 }) => {
+  const { t, language } = useI18n();
   const [calcBranches, setCalcBranches] = useState<number>(1);
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('plan-pro');
   const [logoFailed, setLogoFailed] = useState(false);
   const featureIcons = [Brain, ShieldAlert, BellRing, FileSpreadsheet, WifiOff, Globe];
+
+  /**
+   * The marketing copy comes from the CMS in English by default. When the
+   * stored value is still the shipped default we render the translated copy,
+   * so switching the interface language translates the whole page. Custom
+   * content edited by an administrator is always preserved.
+   */
+  const content = useMemo<PublicSiteContent>(() => {
+    const fallback = DEFAULT_PUBLIC_SITE_CONTENT;
+    const text = (key: string, value: string, defaultValue: string) =>
+      sameAsDefault(value, defaultValue) ? t(`shell:landing.content.${key}`) : value;
+
+    const features = sameAsDefault(publicContent.features, fallback.features)
+      ? fallback.features.map((_, index) => t(`shell:landing.content.feature.${index}`))
+      : publicContent.features;
+
+    const featureCards = sameAsDefault(publicContent.featureCards, fallback.featureCards)
+      ? fallback.featureCards.map((_, index) => ({
+          title: t(`shell:landing.content.featureCard.${index}.title`),
+          description: t(`shell:landing.content.featureCard.${index}.description`)
+        }))
+      : publicContent.featureCards;
+
+    const marketingMetrics = sameAsDefault(publicContent.marketingMetrics, fallback.marketingMetrics)
+      ? fallback.marketingMetrics.map((_, index) => ({
+          value: t(`shell:landing.content.metric.${index}.value`),
+          label: t(`shell:landing.content.metric.${index}.label`)
+        }))
+      : publicContent.marketingMetrics;
+
+    const multiBranchBenefits = sameAsDefault(publicContent.multiBranchBenefits, fallback.multiBranchBenefits)
+      ? fallback.multiBranchBenefits.map((_, index) => ({
+          title: t(`shell:landing.content.benefit.${index}.title`),
+          description: t(`shell:landing.content.benefit.${index}.description`)
+        }))
+      : publicContent.multiBranchBenefits;
+
+    const branchPreview = {
+      organizationName: text('branchPreview.organizationName', publicContent.branchPreview.organizationName, fallback.branchPreview.organizationName),
+      activeBranchesLabel: text('branchPreview.activeBranchesLabel', publicContent.branchPreview.activeBranchesLabel, fallback.branchPreview.activeBranchesLabel),
+      flagshipName: text('branchPreview.flagshipName', publicContent.branchPreview.flagshipName, fallback.branchPreview.flagshipName),
+      flagshipDetails: text('branchPreview.flagshipDetails', publicContent.branchPreview.flagshipDetails, fallback.branchPreview.flagshipDetails),
+      secondBranchName: text('branchPreview.secondBranchName', publicContent.branchPreview.secondBranchName, fallback.branchPreview.secondBranchName),
+      secondBranchDetails: text('branchPreview.secondBranchDetails', publicContent.branchPreview.secondBranchDetails, fallback.branchPreview.secondBranchDetails),
+      singleBranchNotice: text('branchPreview.singleBranchNotice', publicContent.branchPreview.singleBranchNotice, fallback.branchPreview.singleBranchNotice),
+      singleBranchName: text('branchPreview.singleBranchName', publicContent.branchPreview.singleBranchName, fallback.branchPreview.singleBranchName),
+      singleBranchDetails: text('branchPreview.singleBranchDetails', publicContent.branchPreview.singleBranchDetails, fallback.branchPreview.singleBranchDetails)
+    };
+
+    const pageLabels = {
+      navFeatures: text('pageLabels.navFeatures', publicContent.pageLabels.navFeatures, fallback.pageLabels.navFeatures),
+      navPricing: text('pageLabels.navPricing', publicContent.pageLabels.navPricing, fallback.pageLabels.navPricing),
+      navBranches: text('pageLabels.navBranches', publicContent.pageLabels.navBranches, fallback.pageLabels.navBranches),
+      navHowItWorks: text('pageLabels.navHowItWorks', publicContent.pageLabels.navHowItWorks, fallback.pageLabels.navHowItWorks),
+      ownerSignIn: text('pageLabels.ownerSignIn', publicContent.pageLabels.ownerSignIn, fallback.pageLabels.ownerSignIn),
+      heroSecondaryCta: text('pageLabels.heroSecondaryCta', publicContent.pageLabels.heroSecondaryCta, fallback.pageLabels.heroSecondaryCta),
+      popularPlanBadge: text('pageLabels.popularPlanBadge', publicContent.pageLabels.popularPlanBadge, fallback.pageLabels.popularPlanBadge),
+      branchCalculatorHeadline: text('pageLabels.branchCalculatorHeadline', publicContent.pageLabels.branchCalculatorHeadline, fallback.pageLabels.branchCalculatorHeadline),
+      branchCalculatorDescription: text('pageLabels.branchCalculatorDescription', publicContent.pageLabels.branchCalculatorDescription, fallback.pageLabels.branchCalculatorDescription),
+      branchUnitSingular: text('pageLabels.branchUnitSingular', publicContent.pageLabels.branchUnitSingular, fallback.pageLabels.branchUnitSingular),
+      branchUnitPlural: text('pageLabels.branchUnitPlural', publicContent.pageLabels.branchUnitPlural, fallback.pageLabels.branchUnitPlural),
+      recommendedPlanLabel: text('pageLabels.recommendedPlanLabel', publicContent.pageLabels.recommendedPlanLabel, fallback.pageLabels.recommendedPlanLabel),
+      singleBranchRecommendation: text('pageLabels.singleBranchRecommendation', publicContent.pageLabels.singleBranchRecommendation, fallback.pageLabels.singleBranchRecommendation),
+      multiBranchRecommendation: text('pageLabels.multiBranchRecommendation', publicContent.pageLabels.multiBranchRecommendation, fallback.pageLabels.multiBranchRecommendation),
+      provisionCta: text('pageLabels.provisionCta', publicContent.pageLabels.provisionCta, fallback.pageLabels.provisionCta)
+    };
+
+    return {
+      ...publicContent,
+      tagline: text('tagline', publicContent.tagline, fallback.tagline),
+      heroEyebrow: text('heroEyebrow', publicContent.heroEyebrow, fallback.heroEyebrow),
+      headline: text('headline', publicContent.headline, fallback.headline),
+      description: text('description', publicContent.description, fallback.description),
+      features,
+      primaryCta: text('primaryCta', publicContent.primaryCta, fallback.primaryCta),
+      pricingEyebrow: text('pricingEyebrow', publicContent.pricingEyebrow, fallback.pricingEyebrow),
+      pricingHeadline: text('pricingHeadline', publicContent.pricingHeadline, fallback.pricingHeadline),
+      pricingDescription: text('pricingDescription', publicContent.pricingDescription, fallback.pricingDescription),
+      multiBranchEyebrow: text('multiBranchEyebrow', publicContent.multiBranchEyebrow, fallback.multiBranchEyebrow),
+      multiBranchHeadline: text('multiBranchHeadline', publicContent.multiBranchHeadline, fallback.multiBranchHeadline),
+      multiBranchDescription: text('multiBranchDescription', publicContent.multiBranchDescription, fallback.multiBranchDescription),
+      featuresEyebrow: text('featuresEyebrow', publicContent.featuresEyebrow, fallback.featuresEyebrow),
+      featuresHeadline: text('featuresHeadline', publicContent.featuresHeadline, fallback.featuresHeadline),
+      featuresDescription: text('featuresDescription', publicContent.featuresDescription, fallback.featuresDescription),
+      featureCards,
+      marketingMetrics,
+      multiBranchBenefits,
+      branchPreview,
+      pageLabels,
+      footerTagline: text('footerTagline', publicContent.footerTagline, fallback.footerTagline),
+      trustBadge: text('trustBadge', publicContent.trustBadge, fallback.trustBadge)
+    };
+  }, [publicContent, t, language]);
+
+  const planName = (plan: SubscriptionPlan) => {
+    const meta = PLAN_META[plan.id];
+    return meta && sameAsDefault(plan.name, meta.defaultName)
+      ? t(`shell:landing.plan.${meta.nameKey}.name`)
+      : plan.name;
+  };
+
+  const planDescription = (plan: SubscriptionPlan) => {
+    const meta = PLAN_META[plan.id];
+    if (meta && sameAsDefault(plan.description, meta.defaultDescription)) {
+      return t(`shell:landing.plan.${meta.descriptionKey}.description`);
+    }
+    return plan.idealFor || plan.description;
+  };
+
+  const planFeature = (feature: string) => {
+    const key = PLAN_FEATURE_KEYS[feature];
+    return key ? t(`shell:landing.plan.feature.${key}`) : feature;
+  };
 
   useEffect(() => {
     setLogoFailed(false);
@@ -72,12 +229,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       id: 'demo-user-' + role,
       name:
         role === 'admin'
-          ? 'Store Owner'
+          ? t('shell:landing.role.owner')
           : role === 'manager'
-          ? 'Operations Manager'
+          ? t('shell:landing.role.manager')
           : role === 'teamlead'
-          ? 'Shift Team Lead'
-          : 'Barista Staff',
+          ? t('shell:landing.role.teamlead')
+          : t('shell:landing.role.staffName'),
       pin: role === 'admin' ? '2468' : role === 'manager' ? '1357' : role === 'teamlead' ? '8642' : '0000',
       role,
       active: true
@@ -95,48 +252,49 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-500 to-amber-700 flex items-center justify-center text-white shadow-lg shadow-amber-900/40 overflow-hidden">
               {logoFailed
                 ? <Coffee className="w-5 h-5" />
-                : publicContent.logoUrl
-                  ? <img src={publicContent.logoUrl} alt="" className="w-full h-full object-contain"
+                : content.logoUrl
+                  ? <img src={content.logoUrl} alt="" className="w-full h-full object-contain"
                       onError={() => setLogoFailed(true)} />
                   : <Coffee className="w-5 h-5" />}
             </div>
             <div>
               <span className="text-base font-extrabold tracking-tight text-white block leading-none">
-                {publicContent.brandName}
+                {content.brandName}
               </span>
               <span className="text-[10px] text-slate-400 font-medium">
-                {publicContent.tagline}
+                {content.tagline}
               </span>
             </div>
           </div>
 
           <nav className="hidden md:flex items-center gap-6 text-xs font-semibold text-slate-300">
             <a href="#features" className="hover:text-amber-400 transition-colors">
-              {publicContent.pageLabels.navFeatures}
+              {content.pageLabels.navFeatures}
             </a>
             <a href="#plans" className="hover:text-amber-400 transition-colors">
-              {publicContent.pageLabels.navPricing}
+              {content.pageLabels.navPricing}
             </a>
             <a href="#multibranch" className="hover:text-amber-400 transition-colors">
-              {publicContent.pageLabels.navBranches}
+              {content.pageLabels.navBranches}
             </a>
-            <a href="#features" className="hover:text-amber-400 transition-colors">{publicContent.pageLabels.navHowItWorks}</a>
+            <a href="#features" className="hover:text-amber-400 transition-colors">{content.pageLabels.navHowItWorks}</a>
           </nav>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            <LanguageSwitcher variant="compact" />
             <button
               onClick={onOwnerLogin}
-              className="px-3.5 h-9 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors flex items-center gap-1.5"
+              className="px-2.5 sm:px-3.5 h-9 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors flex items-center gap-1.5"
             >
-              <Store className="w-3.5 h-3.5 text-amber-400" />
-              <span>{publicContent.pageLabels.ownerSignIn}</span>
+              <Store className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="hidden sm:inline">{content.pageLabels.ownerSignIn}</span>
             </button>
             {import.meta.env.DEV && <button
               onClick={() => onLaunchStore(tenants[0])}
-              className="px-3.5 h-9 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors flex items-center gap-1.5"
+              className="px-2.5 sm:px-3.5 h-9 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors flex items-center gap-1.5"
             >
-              <Store className="w-3.5 h-3.5 text-amber-400" />
-              <span>Store Terminal</span>
+              <Store className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="hidden sm:inline">{t('shell:landing.nav.storeTerminal')}</span>
             </button>}
 
           </div>
@@ -151,21 +309,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-5xl mx-auto px-4 sm:px-6 text-center relative z-10">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs font-medium mb-6 animate-pulse">
             <Sparkles className="w-3.5 h-3.5" />
-            <span>{publicContent.heroEyebrow}</span>
+            <span>{content.heroEyebrow}</span>
           </div>
 
           <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight leading-[1.1]">
             <span className="bg-gradient-to-r from-amber-400 via-amber-200 to-amber-500 bg-clip-text text-transparent">
-              {publicContent.headline}
+              {content.headline}
             </span>
           </h1>
 
           <p className="mt-5 text-sm sm:text-lg text-slate-300 max-w-2xl mx-auto leading-relaxed">
-            {publicContent.description}
+            {content.description}
           </p>
-          {publicContent.features.length > 0 && (
+          {content.features.length > 0 && (
             <div className="mt-5 flex flex-wrap justify-center gap-2">
-              {publicContent.features.map((feature, index) => (
+              {content.features.map((feature, index) => (
                 <span key={`${feature}-${index}`} className="rounded-full border border-slate-700 bg-slate-900/80 px-3 py-1 text-xs text-slate-300">
                   {feature}
                 </span>
@@ -182,7 +340,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               }}
               className="w-full sm:w-auto px-7 h-12 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-sm shadow-xl shadow-amber-900/40 hover:shadow-amber-800/60 transition-all flex items-center justify-center gap-2 active:scale-95"
             >
-              <span>{publicContent.primaryCta}</span>
+              <span>{content.primaryCta}</span>
               <ArrowRight className="w-4 h-4 rtl-flip" />
             </button>
 
@@ -191,13 +349,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               className="w-full sm:w-auto px-6 h-12 rounded-2xl bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 font-semibold text-sm border border-slate-700 transition-colors flex items-center justify-center gap-2"
             >
               <Zap className="w-4 h-4 text-amber-400" />
-              <span>{publicContent.pageLabels.heroSecondaryCta}</span>
+              <span>{content.pageLabels.heroSecondaryCta}</span>
             </a>
           </div>
 
-          {publicContent.marketingMetrics.length > 0 && (
+          {content.marketingMetrics.length > 0 && (
             <div className="mt-12 grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 max-w-4xl mx-auto">
-              {publicContent.marketingMetrics.map((metric, index) => (
+              {content.marketingMetrics.map((metric, index) => (
                 <div key={`${metric.label}-${index}`} className="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800/80 text-start">
                   <span className={`text-2xl font-black block tracking-tight ${index === 1 ? 'text-emerald-400' : index === 3 ? 'text-white' : 'text-amber-400'}`}>
                     {metric.value}
@@ -216,14 +374,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="text-center max-w-2xl mx-auto mb-12">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-800 text-amber-400 text-xs font-semibold mb-3">
               <Users className="w-3.5 h-3.5" />
-              <span>Instant Live Sandbox</span>
+              <span>{t('shell:landing.sandbox.badge')}</span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-              Test Drive NileLink as Any Staff Role
+              {t('shell:landing.sandbox.title')}
             </h2>
             <p className="text-xs sm:text-sm text-slate-400 mt-2">
-              Every employee has dedicated permissions. Click below to instantly launch into the app
-              with that pre-configured role.
+              {t('shell:landing.sandbox.description')}
             </p>
           </div>
 
@@ -234,18 +391,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center mb-3">
                   <Store className="w-4 h-4" />
                 </div>
-                <h3 className="font-bold text-sm text-white">Store Owner</h3>
-                <p className="text-[10px] text-amber-400 font-mono mt-0.5">PIN: 2468</p>
+                <h3 className="font-bold text-sm text-white">{t('shell:landing.role.owner')}</h3>
+                <p className="text-[10px] text-amber-400 font-mono mt-0.5">{t('shell:landing.sandbox.pinLabel', { pin: '2468' })}</p>
                 <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-                  Full command: Smart theft audit, staff PIN management, suppliers, and legal tax
-                  PDFs.
+                  {t('shell:landing.role.ownerDescription')}
                 </p>
               </div>
               <button
                 onClick={() => handleLaunchDemoRole('admin')}
                 className="mt-4 w-full h-9 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
               >
-                <span>Launch as Owner</span>
+                <span>{t('shell:landing.role.launchOwner')}</span>
                 <ChevronRight className="w-3.5 h-3.5 rtl-flip" />
               </button>
             </div>
@@ -256,17 +412,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="w-8 h-8 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center mb-3">
                   <TrendingUp className="w-4 h-4" />
                 </div>
-                <h3 className="font-bold text-sm text-white">Operations Manager</h3>
-                <p className="text-[10px] text-blue-400 font-mono mt-0.5">PIN: 1357</p>
+                <h3 className="font-bold text-sm text-white">{t('shell:landing.role.manager')}</h3>
+                <p className="text-[10px] text-blue-400 font-mono mt-0.5">{t('shell:landing.sandbox.pinLabel', { pin: '1357' })}</p>
                 <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-                  Restock orders, ML prediction, stock-in receiving, and waste cost tracking.
+                  {t('shell:landing.role.managerDescription')}
                 </p>
               </div>
               <button
                 onClick={() => handleLaunchDemoRole('manager')}
                 className="mt-4 w-full h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
               >
-                <span>Launch as Manager</span>
+                <span>{t('shell:landing.role.launchManager')}</span>
                 <ChevronRight className="w-3.5 h-3.5 rtl-flip" />
               </button>
             </div>
@@ -277,17 +433,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center mb-3">
                   <Users className="w-4 h-4" />
                 </div>
-                <h3 className="font-bold text-sm text-white">Shift Team Lead</h3>
-                <p className="text-[10px] text-emerald-400 font-mono mt-0.5">PIN: 8642</p>
+                <h3 className="font-bold text-sm text-white">{t('shell:landing.role.teamlead')}</h3>
+                <p className="text-[10px] text-emerald-400 font-mono mt-0.5">{t('shell:landing.sandbox.pinLabel', { pin: '8642' })}</p>
                 <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-                  Fast bar take, closing night stock count verification, and floor waste entries.
+                  {t('shell:landing.role.teamleadDescription')}
                 </p>
               </div>
               <button
                 onClick={() => handleLaunchDemoRole('teamlead')}
                 className="mt-4 w-full h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
               >
-                <span>Launch Team Lead</span>
+                <span>{t('shell:landing.role.launchTeamlead')}</span>
                 <ChevronRight className="w-3.5 h-3.5 rtl-flip" />
               </button>
             </div>
@@ -298,17 +454,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="w-8 h-8 rounded-xl bg-purple-500/20 text-purple-400 flex items-center justify-center mb-3">
                   <Coffee className="w-4 h-4" />
                 </div>
-                <h3 className="font-bold text-sm text-white">Barista / Bartender</h3>
-                <p className="text-[10px] text-purple-400 font-mono mt-0.5">PIN: 0000</p>
+                <h3 className="font-bold text-sm text-white">{t('shell:landing.role.staff')}</h3>
+                <p className="text-[10px] text-purple-400 font-mono mt-0.5">{t('shell:landing.sandbox.pinLabel', { pin: '0000' })}</p>
                 <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-                  Streamlined, high-speed &quot;Take to Bar&quot; screen and camera barcode scanning only.
+                  {t('shell:landing.role.staffDescription')}
                 </p>
               </div>
               <button
                 onClick={() => handleLaunchDemoRole('staff')}
                 className="mt-4 w-full h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
               >
-                <span>Launch Barista</span>
+                <span>{t('shell:landing.role.launchStaff')}</span>
                 <ChevronRight className="w-3.5 h-3.5 rtl-flip" />
               </button>
             </div>
@@ -322,13 +478,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="text-center max-w-2xl mx-auto mb-10">
             <span className="text-amber-500 text-xs font-bold tracking-wider uppercase">
-              {publicContent.pricingEyebrow}
+              {content.pricingEyebrow}
             </span>
             <h2 className="text-3xl sm:text-4xl font-black text-white tracking-tight mt-1">
-              {publicContent.pricingHeadline}
+              {content.pricingHeadline}
             </h2>
             <p className="text-sm text-slate-400 mt-2">
-              {publicContent.pricingDescription}
+              {content.pricingDescription}
             </p>
 
           </div>
@@ -343,10 +499,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 maximumFractionDigits: 2
               }).format(plan.price);
               const periodLabel = {
-                monthly: 'per month',
-                quarterly: 'per quarter',
-                annual: 'per year',
-                lifetime: 'one-time'
+                monthly: t('shell:landing.plans.period.monthly'),
+                quarterly: t('shell:landing.plans.period.quarterly'),
+                annual: t('shell:landing.plans.period.annual'),
+                lifetime: t('shell:landing.plans.period.lifetime')
               }[plan.billingPeriod];
 
               return (
@@ -360,20 +516,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 >
                   {isPopular && (
                     <div className="absolute -top-3.5 inset-x-0 mx-auto w-fit px-3 py-1 rounded-full bg-amber-600 text-white text-[11px] font-bold tracking-wide shadow-md">
-                      {publicContent.pageLabels.popularPlanBadge}
+                      {content.pageLabels.popularPlanBadge}
                     </div>
                   )}
 
                   <div>
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-                        {plan.badge || (idx === 0 ? 'Single Branch' : idx === 1 ? 'Medium Stock' : 'Multi-Chain')}
+                        {plan.id === 'plan-starter' && plan.badge === 'Single Coffee Shop'
+                          ? t('shell:landing.plans.badge.single')
+                          : plan.badge || (idx === 0 ? t('shell:landing.plans.badge.single') : idx === 1 ? t('shell:landing.plans.badge.medium') : t('shell:landing.plans.badge.multi'))}
                       </span>
                     </div>
 
-                    <h3 className="text-xl font-bold text-white mt-1">{plan.name}</h3>
+                    <h3 className="text-xl font-bold text-white mt-1">{planName(plan)}</h3>
                     <p className="text-xs text-slate-400 mt-2 min-h-10 leading-relaxed">
-                      {plan.idealFor || plan.description}
+                      {planDescription(plan)}
                     </p>
 
                     {/* Price Tag */}
@@ -392,10 +550,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         <Store className="w-4 h-4 text-amber-400 shrink-0" />
                         <span className="font-semibold text-white">
                           {plan.maxBranches === 1
-                            ? '1 Dedicated Branch Location'
+                            ? t('shell:landing.plans.branches.one')
                             : plan.maxBranches === 2
-                            ? 'Up to 2 Branch Locations'
-                            : '3 to 10+ Integrated Branches'}
+                            ? t('shell:landing.plans.branches.two')
+                            : t('shell:landing.plans.branches.many')}
                         </span>
                       </div>
 
@@ -403,17 +561,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         <Layers className="w-4 h-4 text-amber-400 shrink-0" />
                         <span>
                           <strong className="text-white">
-                            {plan.maxItems >= 5000 ? 'Unlimited' : plan.maxItems}
+                            {plan.maxItems >= 5000 ? t('shell:landing.plans.items.unlimited') : plan.maxItems}
                           </strong>{' '}
-                          Stock Items &amp; Categories
+                          {t('shell:landing.plans.items.label')}
                         </span>
                       </div>
 
                       <div className="flex items-center gap-2">
                         <Smartphone className="w-4 h-4 text-amber-400 shrink-0" />
                         <span>
-                          Up to <strong className="text-white">{plan.maxTerminals}</strong> POS &amp;
-                          Counter Terminals
+                          {t('shell:landing.plans.terminals.upTo')} <strong className="text-white">{plan.maxTerminals}</strong> {t('shell:landing.plans.terminals.label')}
                         </span>
                       </div>
                     </div>
@@ -423,7 +580,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       {plan.features.map((feat, fIdx) => (
                         <div key={fIdx} className="flex items-start gap-2">
                           <Check className="w-3.5 h-3.5 text-amber-400 mt-0.5 shrink-0" />
-                          <span>{feat}</span>
+                          <span>{planFeature(feat)}</span>
                         </div>
                       ))}
                     </div>
@@ -440,7 +597,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                     }`}
                   >
-                    <span>Choose {plan.name.split('/')[0]}</span>
+                    <span>{t('shell:landing.plans.choose', { name: planName(plan).split('/')[0] })}</span>
                     <ArrowRight className="w-3.5 h-3.5 rtl-flip" />
                   </button>
                 </div>
@@ -454,10 +611,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div>
                 <h4 className="text-base font-bold text-white flex items-center gap-2">
                   <Sliders className="w-4 h-4 text-amber-500" />
-                  <span>{publicContent.pageLabels.branchCalculatorHeadline}</span>
+                  <span>{content.pageLabels.branchCalculatorHeadline}</span>
                 </h4>
                 <p className="text-xs text-slate-400 mt-1">
-                  {publicContent.pageLabels.branchCalculatorDescription}
+                  {content.pageLabels.branchCalculatorDescription}
                 </p>
               </div>
 
@@ -472,19 +629,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 />
                 <span className="text-lg font-black text-amber-400 font-mono w-14 text-end">
                   {calcBranches} {calcBranches === 1
-                    ? publicContent.pageLabels.branchUnitSingular
-                    : publicContent.pageLabels.branchUnitPlural}
+                    ? content.pageLabels.branchUnitSingular
+                    : content.pageLabels.branchUnitPlural}
                 </span>
               </div>
             </div>
 
             <div className="mt-5 pt-4 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
               <span className="text-slate-300">
-                {publicContent.pageLabels.recommendedPlanLabel}:{' '}
-                <strong className="text-amber-400 font-bold">{recommendedPlan.name}</strong> ·{' '}
+                {content.pageLabels.recommendedPlanLabel}:{' '}
+                <strong className="text-amber-400 font-bold">{planName(recommendedPlan)}</strong> ·{' '}
                 {calcBranches === 1
-                  ? publicContent.pageLabels.singleBranchRecommendation
-                  : publicContent.pageLabels.multiBranchRecommendation}
+                  ? content.pageLabels.singleBranchRecommendation
+                  : content.pageLabels.multiBranchRecommendation}
               </span>
 
               <button
@@ -494,9 +651,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 }}
                 className="h-8 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs whitespace-nowrap self-start sm:self-auto transition-colors"
               >
-                {publicContent.pageLabels.provisionCta} {calcBranches} {calcBranches === 1
-                  ? publicContent.pageLabels.branchUnitSingular
-                  : publicContent.pageLabels.branchUnitPlural}
+                {content.pageLabels.provisionCta} {calcBranches} {calcBranches === 1
+                  ? content.pageLabels.branchUnitSingular
+                  : content.pageLabels.branchUnitPlural}
               </button>
             </div>
           </div>
@@ -510,17 +667,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div>
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 text-amber-400 text-xs font-semibold mb-4">
                 <Building2 className="w-3.5 h-3.5" />
-                <span>{publicContent.multiBranchEyebrow}</span>
+                <span>{content.multiBranchEyebrow}</span>
               </div>
               <h2 className="text-3xl sm:text-4xl font-black text-white tracking-tight leading-tight">
-                {publicContent.multiBranchHeadline}
+                {content.multiBranchHeadline}
               </h2>
               <p className="mt-4 text-sm text-slate-300 leading-relaxed">
-                {publicContent.multiBranchDescription}
+                {content.multiBranchDescription}
               </p>
 
               <div className="mt-6 space-y-3.5 text-xs text-slate-300">
-                {publicContent.multiBranchBenefits.map((benefit, index) => (
+                {content.multiBranchBenefits.map((benefit, index) => (
                   <div key={`${benefit.title}-${index}`} className="flex items-start gap-3">
                     <div className="w-6 h-6 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
                       <Check className="w-3.5 h-3.5" />
@@ -542,11 +699,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <div className="w-3 h-3 rounded-full bg-amber-500/80" />
                   <div className="w-3 h-3 rounded-full bg-emerald-500/80" />
                   <span className="text-[11px] font-mono text-slate-400 ms-2">
-                    {publicContent.branchPreview.organizationName}
+                    {content.branchPreview.organizationName}
                   </span>
                 </div>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold">
-                  {publicContent.branchPreview.activeBranchesLabel}
+                  {content.branchPreview.activeBranchesLabel}
                 </span>
               </div>
 
@@ -555,15 +712,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <div className="flex items-center gap-3">
                     <Store className="w-5 h-5 text-amber-400" />
                     <div>
-                      <p className="font-bold text-white text-xs">{publicContent.branchPreview.flagshipName}</p>
-                      <p className="text-[10px] text-slate-400">{publicContent.branchPreview.flagshipDetails}</p>
+                      <p className="font-bold text-white text-xs">{content.branchPreview.flagshipName}</p>
+                      <p className="text-[10px] text-slate-400">{content.branchPreview.flagshipDetails}</p>
                     </div>
                   </div>
                   {import.meta.env.DEV && <button
                     onClick={() => handleLaunchDemoRole('admin', 'nile-flagship')}
                     className="px-3 h-7 bg-amber-600 hover:bg-amber-500 text-white font-semibold text-[11px] rounded-lg transition-colors"
                   >
-                    Switch In
+                    {t('shell:landing.branchPreview.switchIn')}
                   </button>}
                 </div>
 
@@ -571,36 +728,36 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <div className="flex items-center gap-3">
                     <Store className="w-5 h-5 text-slate-400" />
                     <div>
-                      <p className="font-bold text-white text-xs">{publicContent.branchPreview.secondBranchName}</p>
-                      <p className="text-[10px] text-slate-400">{publicContent.branchPreview.secondBranchDetails}</p>
+                      <p className="font-bold text-white text-xs">{content.branchPreview.secondBranchName}</p>
+                      <p className="text-[10px] text-slate-400">{content.branchPreview.secondBranchDetails}</p>
                     </div>
                   </div>
                   {import.meta.env.DEV && <button
                     onClick={() => handleLaunchDemoRole('admin', 'nile-branch-01')}
                     className="px-3 h-7 bg-slate-700 hover:bg-slate-600 text-slate-200 font-semibold text-[11px] rounded-lg transition-colors"
                   >
-                    Switch In
+                    {t('shell:landing.branchPreview.switchIn')}
                   </button>}
                 </div>
 
                 {/* Single Store Client Separator */}
                 <div className="pt-2 text-[11px] text-slate-500">
-                  <span>{publicContent.branchPreview.singleBranchNotice}</span>
+                  <span>{content.branchPreview.singleBranchNotice}</span>
                 </div>
 
                 <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between opacity-80">
                   <div className="flex items-center gap-3">
                     <Store className="w-5 h-5 text-slate-500" />
                     <div>
-                      <p className="font-bold text-slate-300 text-xs">{publicContent.branchPreview.singleBranchName}</p>
-                      <p className="text-[10px] text-slate-500">{publicContent.branchPreview.singleBranchDetails}</p>
+                      <p className="font-bold text-slate-300 text-xs">{content.branchPreview.singleBranchName}</p>
+                      <p className="text-[10px] text-slate-500">{content.branchPreview.singleBranchDetails}</p>
                     </div>
                   </div>
                   {import.meta.env.DEV && <button
                     onClick={() => handleLaunchDemoRole('admin', 'artisan-single-01')}
                     className="px-3 h-7 bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-[11px] rounded-lg transition-colors"
                   >
-                    Switch In
+                    {t('shell:landing.branchPreview.switchIn')}
                   </button>}
                 </div>
               </div>
@@ -614,18 +771,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="text-center max-w-2xl mx-auto mb-14">
             <span className="text-amber-500 text-xs font-bold tracking-wider uppercase">
-              {publicContent.featuresEyebrow}
+              {content.featuresEyebrow}
             </span>
             <h2 className="text-3xl font-black text-white tracking-tight mt-1">
-              {publicContent.featuresHeadline}
+              {content.featuresHeadline}
             </h2>
             <p className="text-sm text-slate-400 mt-2">
-              {publicContent.featuresDescription}
+              {content.featuresDescription}
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {publicContent.featureCards.map((card, index) => {
+            {content.featureCards
+              .filter(card => !/cloudflare|edge deployment|globally distributed/i.test(`${card.title} ${card.description}`))
+              .map((card, index) => {
               const FeatureIcon = featureIcons[index % featureIcons.length];
               return (
                 <div key={`${card.title}-${index}`} className="p-6 rounded-3xl bg-slate-900 border border-slate-800 hover:border-slate-700 transition-colors">
@@ -648,12 +807,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="w-6 h-6 rounded-lg bg-amber-600 flex items-center justify-center text-white font-bold text-xs">
               B
             </div>
-            <span className="text-slate-300 font-bold">{publicContent.brandName}</span>
-            <span>· {publicContent.footerTagline}</span>
+            <span className="text-slate-300 font-bold">{content.brandName}</span>
+            <span>· {content.footerTagline}</span>
           </div>
 
           <div className="flex items-center gap-6">
-            <span>{publicContent.trustBadge}</span>
+            <span>{content.trustBadge}</span>
           </div>
         </div>
       </footer>

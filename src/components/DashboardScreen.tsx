@@ -19,8 +19,12 @@ import {
   Truck,
   Settings2
 } from 'lucide-react';
-import { StockItem, CafeTenant } from '../types/stock';
+import { StockItem, CafeTenant, Employee, ShiftSchedule } from '../types/stock';
 import { ExcelService } from '../services/excelService';
+import { useI18n } from '../i18n/I18nProvider';
+import { translateCategory, translateUnit } from '../i18n/lookup';
+import { SchedulePlanner } from './SchedulePlanner';
+import { getBusinessTypeCopyKey } from '../businessTypes';
 
 interface DashboardScreenProps {
   cafe: CafeTenant;
@@ -38,7 +42,11 @@ interface DashboardScreenProps {
   onNavigateTab: (tab: any) => void;
   onOpenAddItem: () => void;
   canManage: boolean;
+  canAudit: boolean;
   isAdmin: boolean;
+  schedules: ShiftSchedule[];
+  employees: Employee[];
+  onSaveSchedules: (schedules: ShiftSchedule[]) => void;
   onShowToast: (msg: string, type?: 'ok' | 'err') => void;
 }
 
@@ -49,9 +57,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onNavigateTab,
   onOpenAddItem,
   canManage,
+  canAudit,
   isAdmin,
+  schedules,
+  employees,
+  onSaveSchedules,
   onShowToast
 }) => {
+  const { t, formatNumber, formatCurrency } = useI18n();
   const lowStockItems = items
     .filter(i => i.currentStock <= i.minLevel)
     .sort((a, b) => (a.currentStock - a.minLevel) - (b.currentStock - b.minLevel));
@@ -71,12 +84,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const handleExportCsv = () => {
     const csv = ExcelService.exportMasterStockCsv(items);
     ExcelService.downloadCsv(csv, `${cafe.name.replace(/\s+/g, '_')}_Stock_Master.csv`);
-    onShowToast('Master Stock CSV exported successfully!', 'ok');
+    onShowToast(t('dashboard:toast.exportCsvOk'), 'ok');
   };
 
   const handleExportExcel = () => {
     ExcelService.exportCompleteWorkbook(cafe.name, items);
-    onShowToast('Multi-tab Microsoft Excel (.xlsx) workbook downloaded!', 'ok');
+    onShowToast(t('dashboard:toast.exportExcelOk'), 'ok');
   };
 
   // Group items by category to calculate category unit totals
@@ -100,10 +113,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             )}
             <div className="p-4 sm:p-5 flex-1 min-w-0">
               <div className="flex items-center gap-2 text-amber-700 text-[11px] font-bold uppercase tracking-wider">
-                <Sparkles className="w-3.5 h-3.5" /> Welcome back
+                <Sparkles className="w-3.5 h-3.5" /> {t('dashboard:welcome.badge')}
               </div>
               <h3 className="mt-1.5 text-lg font-bold text-slate-900">
-                {welcome.title || `Welcome to ${cafe.name}`}
+                {welcome.title || t('dashboard:welcome.titleFallback', { cafe: cafe.name })}
               </h3>
               {welcome.body && (
                 <p className="mt-1 text-sm text-slate-600 whitespace-pre-line">{welcome.body}</p>
@@ -126,10 +139,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-            Live Stock Dashboard
+            {t('dashboard:title')}
           </h2>
           <div className="text-xs text-slate-500 mt-0.5">
-            Real-time multi-terminal inventory telemetry for <span className="font-semibold text-slate-700">{cafe.name}</span>
+            {t('dashboard:subtitle', { cafe: cafe.name })}
           </div>
         </div>
 
@@ -139,22 +152,22 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             className="h-9 px-3.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Excel Catalog Hub</span>
+            <span>{t('dashboard:button.excelHub')}</span>
           </button>
           <button
             onClick={handleExportExcel}
             className="h-9 px-3.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
-            title="Download multi-tab Excel file (.xlsx)"
+            title={t('dashboard:button.exportXlsxTitle')}
           >
             <Download className="w-3.5 h-3.5 text-slate-500" />
-            <span>Export .xlsx</span>
+            <span>{t('dashboard:button.exportXlsx')}</span>
           </button>
           <button
             onClick={() => onNavigateTab('autoorder')}
             className="h-9 px-3.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
           >
             <ShoppingCart className="w-3.5 h-3.5" />
-            <span>Reorder List</span>
+            <span>{t('dashboard:button.reorderList')}</span>
           </button>
         </div>
       </div>
@@ -170,8 +183,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               <PackagePlus className="w-4 h-4" />
             </span>
             <span>
-              <span className="block text-xs font-bold text-slate-900">Add Stock Item</span>
-              <span className="block text-[11px] text-slate-500">New catalog product</span>
+              <span className="block text-xs font-bold text-slate-900">{t('dashboard:quick.addStock')}</span>
+              <span className="block text-[11px] text-slate-500">{t('dashboard:quick.addStockSub')}</span>
             </span>
           </button>
           <button
@@ -182,8 +195,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               <Truck className="w-4 h-4" />
             </span>
             <span>
-              <span className="block text-xs font-bold text-slate-900">Add Supplier</span>
-              <span className="block text-[11px] text-slate-500">Vendor directory</span>
+              <span className="block text-xs font-bold text-slate-900">{t('dashboard:quick.addSupplier')}</span>
+              <span className="block text-[11px] text-slate-500">{t('dashboard:quick.addSupplierSub')}</span>
             </span>
           </button>
           {isAdmin && (
@@ -195,8 +208,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 <Users className="w-4 h-4" />
               </span>
               <span>
-                <span className="block text-xs font-bold text-slate-900">Add Employee</span>
-                <span className="block text-[11px] text-slate-500">Team &amp; PINs</span>
+                <span className="block text-xs font-bold text-slate-900">{t('dashboard:quick.addEmployee')}</span>
+                <span className="block text-[11px] text-slate-500">{t('dashboard:quick.addEmployeeSub')}</span>
               </span>
             </button>
           )}
@@ -208,11 +221,20 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               <Settings2 className="w-4 h-4" />
             </span>
             <span>
-              <span className="block text-xs font-bold">Manage Everything</span>
-              <span className="block text-[11px] text-slate-300">Stock, shifts, people</span>
+              <span className="block text-xs font-bold">{t('dashboard:quick.manageEverything')}</span>
+              <span className="block text-[11px] text-slate-300">{t('dashboard:quick.manageEverythingSub')}</span>
             </span>
           </button>
         </div>
+      )}
+
+      {isAdmin && (
+        <SchedulePlanner
+          schedules={schedules}
+          employees={employees}
+          onSaveSchedules={onSaveSchedules}
+          onShowToast={onShowToast}
+        />
       )}
 
       {/* Primary KPI Grid (Matching the exact cafe dashboard numbers) */}
@@ -220,58 +242,56 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         {/* Total Units */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs">
           <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
-            <span>Total Stock Units</span>
+            <span>{t('dashboard:kpi.totalUnits')}</span>
             <Package className="w-4 h-4 text-slate-400" />
           </div>
           <div className="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 font-mono tabular-nums tracking-tight">
-            {metrics.totalUnits.toLocaleString()}
+            {formatNumber(metrics.totalUnits)}
           </div>
           <div className="mt-1 text-xs text-slate-500 flex items-center gap-1">
-            <span>Across</span>
-            <span className="font-semibold text-slate-700">{metrics.totalItems}</span>
-            <span>tracked items</span>
+            {t('dashboard:kpi.totalUnitsSub', { count: metrics.totalItems })}
           </div>
         </div>
 
         {/* Needs Order */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs">
           <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
-            <span>Needs Reorder</span>
+            <span>{t('dashboard:kpi.needsReorder')}</span>
             <AlertTriangle className="w-4 h-4 text-red-500" />
           </div>
           <div className="mt-2 text-2xl sm:text-3xl font-bold text-red-600 font-mono tabular-nums tracking-tight">
             {metrics.needToOrder}
           </div>
           <div className="mt-1 text-xs text-slate-500 flex items-center gap-1">
-            <span>At or below minimum limit</span>
+            <span>{t('dashboard:kpi.needsReorderSub')}</span>
           </div>
         </div>
 
         {/* Healthy OK */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs">
           <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
-            <span>Healthy Stock</span>
+            <span>{t('dashboard:kpi.healthyStock')}</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="mt-2 text-2xl sm:text-3xl font-bold text-emerald-600 font-mono tabular-nums tracking-tight">
             {metrics.healthyCount}
           </div>
           <div className="mt-1 text-xs text-slate-500 flex items-center gap-1">
-            <span>Optimal stock levels</span>
+            <span>{t('dashboard:kpi.healthyStockSub')}</span>
           </div>
         </div>
 
         {/* Estimated Value */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs">
           <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
-            <span>Inventory Value</span>
+            <span>{t('dashboard:kpi.inventoryValue')}</span>
             <DollarSign className="w-4 h-4 text-amber-500" />
           </div>
           <div className="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 font-mono tabular-nums tracking-tight">
-            ${metrics.totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {formatCurrency(metrics.totalValue, cafe.currency || 'USD')}
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            Valued at supplier unit costs
+            {t('dashboard:kpi.inventoryValueSub')}
           </div>
         </div>
       </div>
@@ -281,38 +301,39 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div>
           <div className="text-[11px] text-slate-400 font-medium flex items-center gap-1">
             <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Total Received</span>
+            <span>{t('dashboard:movement.totalReceived')}</span>
           </div>
           <div className="mt-1 text-lg sm:text-xl font-bold text-emerald-400 font-mono tabular-nums">
-            +{metrics.totalReceived}
+            +{formatNumber(metrics.totalReceived)}
           </div>
-          <div className="text-[10px] text-slate-400">Deliveries logged</div>
+          <div className="text-[10px] text-slate-400">{t('dashboard:movement.totalReceivedSub')}</div>
         </div>
 
         <div>
           <div className="text-[11px] text-slate-400 font-medium flex items-center gap-1">
             <TrendingDown className="w-3.5 h-3.5 text-amber-400" />
-            <span>Taken to Bar</span>
+            <span>{t(getBusinessTypeCopyKey(cafe.businessType, 'dashboard.movement.out'))}</span>
           </div>
           <div className="mt-1 text-lg sm:text-xl font-bold text-amber-400 font-mono tabular-nums">
-            -{metrics.totalTaken}
+            -{formatNumber(metrics.totalTaken)}
           </div>
-          <div className="text-[10px] text-slate-400">Barista replenishments</div>
+          <div className="text-[10px] text-slate-400">{t(getBusinessTypeCopyKey(cafe.businessType, 'dashboard.movement.outSub'))}</div>
         </div>
 
         <div>
           <div className="text-[11px] text-slate-400 font-medium flex items-center gap-1">
             <Trash2 className="w-3.5 h-3.5 text-red-400" />
-            <span>Total Waste</span>
+            <span>{t('dashboard:movement.totalWaste')}</span>
           </div>
           <div className="mt-1 text-lg sm:text-xl font-bold text-red-400 font-mono tabular-nums">
-            {metrics.totalWaste}
+            {formatNumber(metrics.totalWaste)}
           </div>
-          <div className="text-[10px] text-slate-400">Spoilage / damage</div>
+          <div className="text-[10px] text-slate-400">{t('dashboard:movement.totalWasteSub')}</div>
         </div>
       </div>
 
-      {/* Smart Inventory Audit & Loss Prevention Banner */}
+      {/* Smart Inventory Audit & Loss Prevention Banner - Owner only */}
+      {canAudit && (
       <div className="bg-gradient-to-r from-red-950/50 via-slate-900 to-slate-900 border border-red-500/30 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-white shadow-xs">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-red-500/20 border border-red-500/40 flex items-center justify-center text-red-400 shrink-0">
@@ -320,13 +341,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h4 className="text-sm font-bold tracking-tight">Smart Inventory Audit &amp; Theft Watch</h4>
+              <h4 className="text-sm font-bold tracking-tight">{t('dashboard:audit.title')}</h4>
               <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/30">
-                Admin Loss Prevention
+                {t('dashboard:audit.badge')}
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Automated pattern engine comparing physical stock vs barista logs. Identify potential theft and unaccounted drains.
+              {t(getBusinessTypeCopyKey(cafe.businessType, 'dashboard.audit.subtitle'))}
             </p>
           </div>
         </div>
@@ -334,10 +355,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           onClick={() => onNavigateTab('audit')}
           className="h-9 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shrink-0 shadow-sm shadow-red-950/50"
         >
-          <span>Open Smart Audit</span>
+          <span>{t('dashboard:audit.button')}</span>
           <ArrowRight className="w-3.5 h-3.5 rtl-flip" />
         </button>
       </div>
+      )}
 
       {/* Two-Column Layout: Low Stock Warning List + Category Distribution */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -347,16 +369,16 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-red-600" />
-                <h3 className="text-sm font-bold text-slate-900">Needs Immediate Reorder</h3>
+                <h3 className="text-sm font-bold text-slate-900">{t('dashboard:reorder.title')}</h3>
               </div>
               <span className="text-xs font-semibold text-red-600 font-mono tabular-nums">
-                {lowStockItems.length} items
+                {t('dashboard:reorder.countItems', { count: lowStockItems.length })}
               </span>
             </div>
 
             {lowStockItems.length === 0 ? (
               <div className="text-center py-8 text-slate-400 text-xs">
-                All inventory items are currently above their safety thresholds.
+                {t('dashboard:reorder.empty')}
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
@@ -367,17 +389,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       <div className="min-w-0 pe-3">
                         <div className="font-semibold text-slate-900 truncate">{it.name}</div>
                         <div className="text-slate-500 text-[11px]">
-                          <span>{it.category}</span>
+                          <span>{translateCategory(t, it.category)}</span>
                           <span className="mx-1">·</span>
-                          <span>Min: {it.minLevel} {it.unit}</span>
+                          <span>{t('dashboard:reorder.minLabel', { min: it.minLevel, unit: translateUnit(t, it.unit) })}</span>
                         </div>
                       </div>
                       <div className="text-end shrink-0">
-                        <div className="font-bold text-red-600 font-mono tabular-nums">
-                          {it.currentStock} {it.unit}
-                        </div>
+                          <div className="font-bold text-red-600 font-mono tabular-nums">
+                            {formatNumber(it.currentStock)} {translateUnit(t, it.unit)}
+                          </div>
                         <div className="text-[11px] font-medium text-slate-600">
-                          Order +{toOrder}
+                          {t('dashboard:reorder.orderPlus', { toOrder })}
                         </div>
                       </div>
                     </div>
@@ -392,7 +414,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               onClick={() => onNavigateTab('autoorder')}
               className="w-full h-10 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs flex items-center justify-center gap-1.5 transition-colors shadow-xs"
             >
-              <span>View Full Order Sheet</span>
+              <span>{t('dashboard:reorder.button')}</span>
               <ArrowRight className="w-3.5 h-3.5 rtl-flip" />
             </button>
           </div>
@@ -401,25 +423,25 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         {/* Category Breakdown Card */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
           <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-slate-600" />
-              <h3 className="text-sm font-bold text-slate-900">Inventory by Category</h3>
+              <div className="flex items-center gap-2">
+                <Layers className="w-4 h-4 text-slate-600" />
+                <h3 className="text-sm font-bold text-slate-900">{t('dashboard:category.title')}</h3>
+              </div>
+              <span className="text-xs text-slate-500">
+                {t('dashboard:category.departments', { count: categoryEntries.length })}
+              </span>
             </div>
-            <span className="text-xs text-slate-500">
-              {categoryEntries.length} departments
-            </span>
-          </div>
 
-          <div className="space-y-3">
-            {categoryEntries.slice(0, 6).map(([cat, info]) => {
-              const pct = metrics.totalUnits > 0 ? (info.units / metrics.totalUnits) * 100 : 0;
-              return (
-                <div key={cat}>
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="font-medium text-slate-800">{cat}</span>
-                    <span className="font-mono tabular-nums text-slate-600 text-[11px]">
-                      {info.units.toLocaleString()} units ({pct.toFixed(0)}%)
-                    </span>
+            <div className="space-y-3">
+              {categoryEntries.slice(0, 6).map(([cat, info]) => {
+                const pct = metrics.totalUnits > 0 ? (info.units / metrics.totalUnits) * 100 : 0;
+                return (
+                  <div key={cat}>
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span className="font-medium text-slate-800">{translateCategory(t, cat)}</span>
+                      <span className="font-mono tabular-nums text-slate-600 text-[11px]">
+                        {t('dashboard:category.unitsPct', { units: formatNumber(info.units), pct: pct.toFixed(0) })}
+                      </span>
                   </div>
                   <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
                     <div
@@ -433,12 +455,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
 
           <div className="pt-4 border-t border-slate-100 mt-5 flex items-center justify-between text-xs text-slate-500">
-            <span>Fast-moving: Dairy & Coffee Beans</span>
+            <span>{t(getBusinessTypeCopyKey(cafe.businessType, 'dashboard.category.fastMoving'))}</span>
             <button
               onClick={() => onNavigateTab('stock')}
               className="text-amber-600 font-semibold hover:underline"
             >
-              Inspect Stock Table
+              {t('dashboard:category.inspectTable')}
             </button>
           </div>
         </div>
