@@ -4,6 +4,16 @@ dist/
 dev-dist/
 coverage/
 .wrangler/
+test-results/
+playwright-report/
+.dev.vars
+e2e-server.pid
+tsc.out
+backups/
+exports/
+*.bak
+*.backup
+locales/.staging/
 .DS_Store
 *.log
 .env*

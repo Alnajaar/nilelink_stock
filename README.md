@@ -34,7 +34,7 @@ The app includes synthetic tenant, supplier, access-code, and staff PIN data for
 
 The Cloudflare Pages Functions backend provides D1-backed account registration, owner and Super Admin authentication, plan/content administration, employee records, and timekeeping. Wrangler binds the production Pages environment to `nilelink-stock-production` and the preview environment to `nilelink-stock-staging`; apply and verify migrations in each environment before deployment.
 
-The D1 schema is in `migrations/`. Configure the required server-side secrets (`BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_TOKEN`, `BOOTSTRAP_ADMIN_TOTP_SECRET`, `EMPLOYEE_PIN_PEPPER`, `TURNSTILE_SECRET_KEY`, and `TURNSTILE_SITE_KEY`) separately for preview and production before enabling account creation or administration. Never put secret values in Vite variables, source control, or chat. In the Cloudflare dashboard, open **Workers & Pages → nilelink-stock → Settings → Variables and Secrets**, select the Preview or Production environment, and add the six values there. `TURNSTILE_SECRET_KEY` and `TURNSTILE_SITE_KEY` must come from a Turnstile widget configured for the app's hostnames. Generate a random one-time bootstrap token and a separate random PIN pepper, each at least 32 characters; keep the bootstrap token only until the one-time setup succeeds. Set the bootstrap email to the administrator's email and generate/store the TOTP secret in an authenticator before setup.
+The D1 schema is in `migrations/`. Configure the required server-side secrets (`BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_TOKEN`, `BOOTSTRAP_ADMIN_TOTP_SECRET`, `EMPLOYEE_PIN_PEPPER`, `POS_SESSION_SECRET`, `TURNSTILE_SECRET_KEY`, and `TURNSTILE_SITE_KEY`) separately for preview and production before enabling account creation, administration, or POS. Never put secret values in Vite variables, source control, or chat. In the Cloudflare dashboard, open **Workers & Pages → nilelink-stock → Settings → Variables and Secrets**, select the Preview or Production environment, and add the seven values there. `POS_SESSION_SECRET`, `EMPLOYEE_PIN_PEPPER`, and `BOOTSTRAP_ADMIN_TOKEN` must each be independently generated random values of at least 32 characters. `TURNSTILE_SECRET_KEY` and `TURNSTILE_SITE_KEY` must come from a Turnstile widget configured for the app's hostnames. Keep the bootstrap token only until the one-time setup succeeds. Set the bootstrap email to the administrator's email and generate/store the TOTP secret in an authenticator before setup.
 
 Bootstrap the platform administrator once through `/api/auth/setup` using the configured email, one-time token, a strong password, and the authenticator code; the endpoint rejects subsequent setup attempts. The public site has no Super Admin button: open `/?mode=superadmin` to reach the MFA-protected sign-in page. After signing in, change the password from the Super Admin dashboard's **Security** tab. Do not put the one-time token, password, TOTP secret, PIN pepper, or Turnstile secret in a terminal command, issue, log, or chat message.
 
@@ -53,7 +53,7 @@ npm run lint
 npm run build
 ```
 
-Deploy and verify Preview before Production. Set all six secrets for Preview in the dashboard, and inspect the staging migration state:
+Deploy and verify Preview before Production. Set all seven secrets for Preview in the dashboard, and inspect the staging migration state:
 
 ```powershell
 npx wrangler d1 migrations list nilelink-stock-staging --remote --env preview
