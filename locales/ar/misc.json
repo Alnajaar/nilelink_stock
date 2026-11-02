@@ -1,0 +1,16 @@
+{
+  "beta": "تجريبي",
+  "comingSoon": "قريبًا",
+  "days": "{count} يوم",
+  "hours": "{count} ساعة",
+  "itemsCount": "{count} صنف",
+  "licenseTier": "فئة الترخيص",
+  "minutes": "{count} دقيقة",
+  "newFeature": "جديد",
+  "offlineBanner": "أنت غير متصل. يتم حفظ التغييرات على هذا الجهاز وستتم مزامنتها لاحقًا.",
+  "ofTotal": "{value} من {total}",
+  "onlineRestored": "عاد الاتصال. جارٍ مزامنة تغييراتك…",
+  "optional": "اختياري",
+  "percent": "{value}%",
+  "pieces": "{count} قطعة"
+}

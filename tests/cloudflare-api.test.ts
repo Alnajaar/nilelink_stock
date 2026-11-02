@@ -88,6 +88,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     BOOTSTRAP_ADMIN_TOKEN: 'test-bootstrap-token-that-is-long-enough-32',
     SUPER_ADMIN_PIN: '426850',
     EMPLOYEE_PIN_PEPPER: 'test-pin-pepper-that-is-at-least-32-characters',
+    POS_SESSION_SECRET: 'test-pos-session-signing-secret-minimum-32',
     TURNSTILE_SECRET_KEY: 'test-turnstile-secret',
     TURNSTILE_SITE_KEY: 'test-turnstile-site'
   };
@@ -113,13 +114,28 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     return onRequest({ request, env, params: {} });
   };
 
+  const callPos = (path: string, method: string, body: unknown, token: string, overrideToken?: string) => {
+    const headers = new Headers({
+      origin: 'https://app.example',
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`
+    });
+    if (overrideToken) headers.set('x-pos-manager-override', overrideToken);
+    const request = new Request(`https://app.example${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    return onRequest({ request, env, params: {} });
+  };
+
   try {
     const registration = await call('/api/auth/register', 'POST', {
       name: 'Test Cafe',
       ownerName: '=SUM(1,1)',
       email: 'owner@example.com',
       password: 'a sufficiently long password',
-      pin: '123456',
+      pin: '482913',
       turnstileToken: 'test-turnstile-token',
       planId: 'plan-starter',
       adminPhone: '+1 555 0100',
@@ -144,7 +160,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
       ownerName: 'Other Owner',
       email: 'other-owner@example.com',
       password: 'another sufficiently long password',
-      pin: '654321',
+      pin: '482914',
       turnstileToken: 'test-turnstile-token',
       planId: 'plan-starter',
       currency: 'USD'
@@ -458,7 +474,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
       tenantId: registrationData.tenant.id,
       name: 'Manager User',
       role: 'manager',
-      pin: '789012',
+      pin: '482915',
       payType: 'salary',
       payRateMinor: 420000,
       payPeriod: 'monthly',
@@ -468,7 +484,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     const createdEmployee = await employeeCreate.json() as { employee: { id: string } };
     const managerLogin = await call('/api/auth/pin', 'POST', {
       tenantId: registrationData.tenant.id,
-      pin: '789012'
+      pin: '482915'
     });
     assert.equal(managerLogin.status, 200, await managerLogin.clone().text());
     const managerCookie = managerLogin.headers.get('set-cookie')?.split(';')[0];
@@ -510,7 +526,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
       tenantId: registrationData.tenant.id,
       name: 'Staff User',
       role: 'staff',
-      pin: '987654',
+      pin: '482916',
       payType: 'hourly',
       payRateMinor: 1500,
       payPeriod: 'monthly',
@@ -519,11 +535,334 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     assert.equal(staffCreate.status, 201);
     const staffLogin = await call('/api/auth/pin', 'POST', {
       tenantId: registrationData.tenant.id,
-      pin: '987654'
+      pin: '482916'
     });
     assert.equal(staffLogin.status, 200);
     const staffCookie = staffLogin.headers.get('set-cookie')?.split(';')[0];
     assert.ok(staffCookie);
+
+    const pricedInventory = await call('/api/inventory', 'PUT', {
+      tenantId: registrationData.tenant.id,
+      items: [{
+        ...initialInventory[0],
+        nameEn: 'Whole Milk',
+        nameAr: 'حليب كامل الدسم',
+        brand: 'Valley Dairy',
+        barcodes: ['0123456789012', '0123456789029'],
+        unitConversions: [{ unit: 'box', baseQuantityMilli: 12_000 }],
+        sellPriceMinor: 125,
+        taxRateBps: 500,
+        taxInclusive: false,
+        costMinor: 55,
+        unitCost: 0.55,
+        expiryTracked: true,
+        imageUrl: '/product-images/milk.png',
+        archived: false
+      }]
+    }, cookie);
+    assert.equal(pricedInventory.status, 200, await pricedInventory.clone().text());
+    const extendedInventory = await call(
+      `/api/inventory?tenantId=${registrationData.tenant.id}`,
+      'GET', undefined, cookie
+    );
+    const extendedProduct = (await extendedInventory.json() as { items: Array<Record<string, unknown>> }).items[0];
+    assert.deepEqual(extendedProduct.barcodes, ['0123456789012', '0123456789029']);
+    assert.deepEqual(extendedProduct.unitConversions, [{ unit: 'box', baseQuantityMilli: 12_000 }]);
+    assert.equal(extendedProduct.nameAr, 'حليب كامل الدسم');
+    assert.equal(extendedProduct.sellPriceMinor, 125);
+    assert.equal(extendedProduct.expiryTracked, true);
+    assert.equal(extendedProduct.archived, false);
+
+    const branchId = registrationData.tenant.id;
+    const secondBranchId = 'branch-location-02';
+    sqlite.prepare(
+      'INSERT INTO pos_branches (id, tenant_id, name, created_at) VALUES (?, ?, ?, ?)'
+    ).run(secondBranchId, registrationData.tenant.id, 'Second Location', new Date().toISOString());
+    const cashierCrossBranchPin = await call('/api/pos/pin-session', 'POST', {
+      tenantId: registrationData.tenant.id,
+      branchId: secondBranchId,
+      pin: '482916'
+    });
+    assert.equal(cashierCrossBranchPin.status, 403);
+    const managerPosSession = await call('/api/pos/pin-session', 'POST', {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      pin: '482915'
+    });
+    assert.equal(managerPosSession.status, 201, await managerPosSession.clone().text());
+    const managerToken = (await managerPosSession.json() as { token: string }).token;
+    const cashierPosSession = await call('/api/pos/pin-session', 'POST', {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      pin: '482916'
+    });
+    assert.equal(cashierPosSession.status, 201, await cashierPosSession.clone().text());
+    const cashierToken = (await cashierPosSession.json() as { token: string }).token;
+
+    const registerCreate = await callPos('/api/pos/registers', 'POST', {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      name: 'Front Register'
+    }, managerToken);
+    assert.equal(registerCreate.status, 201, await registerCreate.clone().text());
+    const register = (await registerCreate.json() as { register: { id: string } }).register;
+    const registerOpen = await callPos(`/api/pos/registers/${register.id}/open`, 'POST', {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      openingFloatMinor: 10_000
+    }, managerToken);
+    assert.equal(registerOpen.status, 201, await registerOpen.clone().text());
+    const registerSessionId = (await registerOpen.json() as { registerSession: { id: string } }).registerSession.id;
+    const cashierRegisters = await callPos(
+      `/api/pos/registers?tenantId=${registrationData.tenant.id}&branchId=${branchId}`,
+      'GET', undefined, cashierToken
+    );
+    assert.equal(cashierRegisters.status, 200, await cashierRegisters.clone().text());
+    const cashierRegister = (await cashierRegisters.json() as {
+      registers: Array<Record<string, unknown>>;
+    }).registers[0];
+    assert.equal(cashierRegister.open, true);
+    assert.equal(cashierRegister.registerSessionId, registerSessionId);
+    assert.equal('openingFloatMinor' in cashierRegister, false);
+
+    const cashierCatalog = await callPos(
+      `/api/pos/catalog?tenantId=${registrationData.tenant.id}&branchId=${branchId}&registerSessionId=${registerSessionId}`,
+      'GET', undefined, cashierToken
+    );
+    assert.equal(cashierCatalog.status, 200, await cashierCatalog.clone().text());
+    const catalogItem = (await cashierCatalog.json() as { items: Array<Record<string, unknown>> }).items[0];
+    assert.equal('costMinor' in catalogItem, false);
+    assert.equal('profitMinor' in catalogItem, false);
+    const cashierInventory = await call(`/api/inventory?tenantId=${registrationData.tenant.id}`, 'GET', undefined, staffCookie);
+    const cashierInventoryItem = (await cashierInventory.json() as { items: Array<Record<string, unknown>> }).items[0];
+    assert.equal('unitCost' in cashierInventoryItem, false);
+    assert.equal('costMinor' in cashierInventoryItem, false);
+
+    const crossTenantCatalog = await callPos(
+      `/api/pos/catalog?tenantId=${otherTenant.tenant.id}&branchId=${otherTenant.tenant.id}&registerSessionId=${registerSessionId}`,
+      'GET', undefined, cashierToken
+    );
+    assert.equal(crossTenantCatalog.status, 403);
+    const catalogWithoutRegister = await callPos(
+      `/api/pos/catalog?tenantId=${registrationData.tenant.id}&branchId=${branchId}`,
+      'GET', undefined, cashierToken
+    );
+    assert.equal(catalogWithoutRegister.status, 409);
+    const unauthorizedRegister = await callPos('/api/pos/registers', 'POST', {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      name: 'Unauthorized Register'
+    }, cashierToken);
+    assert.equal(unauthorizedRegister.status, 403);
+
+    const saleBody = {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      registerSessionId,
+      saleId: '4a0a9f6b-4745-4c33-9a9f-a204a9fd3f72',
+      deviceId: 'register-device-1',
+      deviceSequence: 1,
+      expectedTotalMinor: 131,
+      lines: [{ itemId: 'milk-item-1', quantityMilli: 1_000 }],
+      payments: [
+        { method: 'cash', amountMinor: 65, tenderedMinor: 100 },
+        { method: 'card', amountMinor: 66 }
+      ]
+    };
+    const tamperedSale = await callPos('/api/pos/sales', 'POST', {
+      ...saleBody,
+      expectedTotalMinor: 130
+    }, cashierToken);
+    assert.equal(tamperedSale.status, 409);
+    const crossTenantSale = await callPos('/api/pos/sales', 'POST', {
+      ...saleBody,
+      tenantId: otherTenant.tenant.id,
+      branchId: otherTenant.tenant.id
+    }, cashierToken);
+    assert.equal(crossTenantSale.status, 403);
+    const postedSale = await callPos('/api/pos/sales', 'POST', saleBody, cashierToken);
+    assert.equal(postedSale.status, 201, await postedSale.clone().text());
+    const storedSale = await callPos(
+      `/api/pos/sales/${saleBody.saleId}?tenantId=${registrationData.tenant.id}&branchId=${branchId}&registerSessionId=${registerSessionId}`,
+      'GET', undefined, cashierToken
+    );
+    assert.equal(storedSale.status, 200, await storedSale.clone().text());
+    const storedSaleBody = (await storedSale.json() as { sale: Record<string, unknown> }).sale;
+    assert.equal(storedSaleBody.totalMinor, 131);
+    assert.equal('costMinor' in storedSaleBody, false);
+    assert.equal('profitMinor' in storedSaleBody, false);
+    assert.equal(
+      (storedSaleBody.payments as Array<{ changeMinor: number }>).find(payment => payment.changeMinor > 0)?.changeMinor,
+      35
+    );
+    const regressiveSequence = await callPos('/api/pos/sales', 'POST', {
+      ...saleBody,
+      saleId: '4a0a9f6b-4745-4c33-9a9f-a204a9fd3f74'
+    }, cashierToken);
+    assert.equal(regressiveSequence.status, 409);
+    const saleReplay = await callPos('/api/pos/sales', 'POST', saleBody, cashierToken);
+    assert.equal(saleReplay.status, 200);
+    assert.equal((await saleReplay.json() as { replayed: boolean }).replayed, true);
+    const saleCount = sqlite.prepare('SELECT COUNT(*) AS count FROM pos_sales WHERE tenant_id = ?')
+      .get(registrationData.tenant.id) as { count: number };
+    assert.equal(saleCount.count, 1);
+    const saleStock = sqlite.prepare('SELECT current_stock AS currentStock FROM inventory_items WHERE tenant_id = ? AND id = ?')
+      .get(registrationData.tenant.id, 'milk-item-1') as { currentStock: number };
+    assert.equal(saleStock.currentStock, 7);
+
+    const saleItem = sqlite.prepare('SELECT id FROM pos_sale_items WHERE sale_id = ?').get(saleBody.saleId) as { id: string };
+    const refundBody = {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      registerSessionId,
+      saleId: saleBody.saleId,
+      reason: 'Damaged package return',
+      paymentMethod: 'cash',
+      lines: [{ saleItemId: saleItem.id, quantityMilli: 333, restock: true }]
+    };
+    const refundWithoutManagerPin = await callPos('/api/pos/refunds', 'POST', refundBody, cashierToken);
+    assert.equal(refundWithoutManagerPin.status, 403);
+    const managerApprovalResponse = await callPos('/api/pos/manager-override', 'POST', {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      registerSessionId,
+      pin: '482915',
+      permission: 'pos.refund',
+      reason: refundBody.reason
+    }, cashierToken);
+    assert.equal(managerApprovalResponse.status, 201, await managerApprovalResponse.clone().text());
+    const managerOverrideToken = (await managerApprovalResponse.json() as { overrideToken: string }).overrideToken;
+    const approvedRefund = await callPos('/api/pos/refunds', 'POST', refundBody, cashierToken, managerOverrideToken);
+    assert.equal(approvedRefund.status, 201, await approvedRefund.clone().text());
+    const replayedOverride = await callPos('/api/pos/refunds', 'POST', refundBody, cashierToken, managerOverrideToken);
+    assert.equal(replayedOverride.status, 403);
+    const secondManagerApproval = await callPos('/api/pos/manager-override', 'POST', {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      registerSessionId,
+      pin: '482915',
+      permission: 'pos.refund',
+      reason: refundBody.reason
+    }, cashierToken);
+    assert.equal(secondManagerApproval.status, 201);
+    const secondRefund = await callPos('/api/pos/refunds', 'POST', {
+      ...refundBody,
+      lines: [{ saleItemId: saleItem.id, quantityMilli: 667, restock: true }]
+    }, cashierToken, (await secondManagerApproval.json() as { overrideToken: string }).overrideToken);
+    assert.equal(secondRefund.status, 201, await secondRefund.clone().text());
+    const refundTotal = sqlite.prepare(
+      'SELECT SUM(amount_minor) AS total FROM pos_refunds WHERE tenant_id = ? AND sale_id = ?'
+    ).get(registrationData.tenant.id, saleBody.saleId) as { total: number };
+    assert.equal(refundTotal.total, 131);
+    const restoredStock = sqlite.prepare(
+      'SELECT current_stock AS currentStock FROM inventory_items WHERE tenant_id = ? AND id = ?'
+    ).get(registrationData.tenant.id, 'milk-item-1') as { currentStock: number };
+    assert.equal(restoredStock.currentStock, 8);
+    const refundAudit = sqlite.prepare(
+      `SELECT actor_id AS actorId, approver_id AS approverId, reason, before_json AS beforeJson, after_json AS afterJson
+       FROM pos_audit_log WHERE tenant_id = ? AND action = 'sale.refunded' LIMIT 1`
+    ).get(registrationData.tenant.id) as {
+      actorId: string; approverId: string; reason: string; beforeJson: string; afterJson: string;
+    };
+    assert.ok(refundAudit.actorId);
+    assert.ok(refundAudit.approverId);
+    assert.equal(refundAudit.reason, refundBody.reason);
+    assert.ok(JSON.parse(refundAudit.beforeJson).saleTotalMinor);
+    assert.ok(JSON.parse(refundAudit.afterJson).amountMinor);
+
+    // --- Cart discount: ceiling, manager override and voided-line audit -----
+    // 131 minor at 16% -> 21 discount -> 110 charged.
+    const discountReason = 'Staff purchase approved by manager';
+    const aboveLimitSale = {
+      ...saleBody,
+      saleId: '4a0a9f6b-4745-4c33-9a9f-a204a9fd3f75',
+      deviceSequence: 5,
+      expectedTotalMinor: 110,
+      discount: { kind: 'percent', rateBps: 1_600, reason: discountReason },
+      payments: [{ method: 'card', amountMinor: 110 }]
+    };
+    const discountWithoutApproval = await callPos('/api/pos/sales', 'POST', aboveLimitSale, cashierToken);
+    assert.equal(discountWithoutApproval.status, 403);
+    const discountApproval = await callPos('/api/pos/manager-override', 'POST', {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      registerSessionId,
+      pin: '482915',
+      permission: 'pos.discount',
+      reason: discountReason
+    }, cashierToken);
+    assert.equal(discountApproval.status, 201, await discountApproval.clone().text());
+    const discountToken = (await discountApproval.json() as { overrideToken: string }).overrideToken;
+    const discountedSale = await callPos('/api/pos/sales', 'POST', aboveLimitSale, cashierToken, discountToken);
+    assert.equal(discountedSale.status, 201, await discountedSale.clone().text());
+    const discountedRow = sqlite.prepare(
+      'SELECT total_minor AS totalMinor, discount_minor AS discountMinor FROM pos_sales WHERE client_sale_id = ?'
+    ).get(aboveLimitSale.saleId) as { totalMinor: number; discountMinor: number };
+    assert.equal(discountedRow.discountMinor, 20);
+    assert.equal(discountedRow.totalMinor, 110);
+    const discountAudit = sqlite.prepare(
+      `SELECT approver_id AS approverId, reason FROM pos_audit_log
+       WHERE tenant_id = ? AND action = 'sale.discount' AND entity_id = ?`
+    ).get(registrationData.tenant.id, aboveLimitSale.saleId) as { approverId: string; reason: string };
+    assert.ok(discountAudit.approverId);
+    assert.equal(discountAudit.reason, discountReason);
+
+    // 131 minor at 5% -> 7 discount -> 124 charged, no PIN needed.
+    const voidedSale = {
+      ...saleBody,
+      saleId: '4a0a9f6b-4745-4c33-9a9f-a204a9fd3f76',
+      deviceSequence: 6,
+      expectedTotalMinor: 125,
+      discount: { kind: 'percent', rateBps: 500, reason: 'Loyalty discount' },
+      voidedLines: [{
+        itemId: 'milk-item-1',
+        itemName: 'Whole Milk',
+        quantityMilli: 1_000,
+        reason: 'Customer changed mind'
+      }],
+      payments: [{ method: 'card', amountMinor: 125 }]
+    };
+    const smallDiscount = await callPos('/api/pos/sales', 'POST', voidedSale, cashierToken);
+    assert.equal(smallDiscount.status, 201, await smallDiscount.clone().text());
+    const voidAudit = sqlite.prepare(
+      `SELECT actor_id AS actorId, reason FROM pos_audit_log
+       WHERE tenant_id = ? AND action = 'sale.line_voided' AND entity_id = ?`
+    ).get(registrationData.tenant.id, voidedSale.saleId) as { actorId: string; reason: string };
+    assert.ok(voidAudit.actorId);
+    assert.equal(voidAudit.reason, 'Customer changed mind');
+
+    const cashMovement = await callPos('/api/pos/cash-movements', 'POST', {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      registerSessionId,
+      movementId: '4a0a9f6b-4745-4c33-9a9f-a204a9fd3f73',
+      type: 'pay_in',
+      amountMinor: 500,
+      reason: 'Till float top-up'
+    }, managerToken);
+    assert.equal(cashMovement.status, 201, await cashMovement.clone().text());
+    const registerClose = await callPos(`/api/pos/register-sessions/${registerSessionId}/close`, 'POST', {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      countedCashMinor: 10_434,
+      blindCount: false
+    }, managerToken);
+    assert.equal(registerClose.status, 200, await registerClose.clone().text());
+    const zReport = (await registerClose.json() as { zReport: Record<string, number | null> }).zReport;
+    // 131 (cash sale) + 110 (16% discount, card) + 124 (5% discount, card).
+    assert.equal(zReport.salesTotalMinor, 366);
+    assert.equal(zReport.saleCount, 3);
+    assert.equal(zReport.expectedCashMinor, 10_434);
+    assert.equal(zReport.overShortMinor, 0);
+    assert.throws(
+      () => sqlite.prepare('UPDATE pos_sales SET total_minor = 0 WHERE id = ?').run(saleBody.saleId),
+      /pos_sales_are_append_only/
+    );
+    const mismatchAudit = sqlite.prepare(
+      `SELECT COUNT(*) AS count FROM pos_audit_log WHERE tenant_id = ? AND action = 'sale.total_mismatch'`
+    ).get(registrationData.tenant.id) as { count: number };
+    assert.equal(mismatchAudit.count, 1);
+
     for (const actionType of ['UPDATE_ITEM', 'ADD_ITEM']) {
       const catalogMutation = await call('/api/sync', 'POST', {
         cafeId: registrationData.tenant.id,
@@ -538,7 +877,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
 
     const pinLogin = await call('/api/auth/pin', 'POST', {
       tenantId: registrationData.tenant.id,
-      pin: '123456'
+      pin: '482913'
     });
     assert.equal(pinLogin.status, 200);
     const pinCookie = pinLogin.headers.get('set-cookie')?.split(';')[0];
@@ -964,7 +1303,7 @@ test('registration defers trial activation until the email link is verified', as
       ownerName: 'Owner Person',
       email: 'verify-owner@example.com',
       password: 'a sufficiently long password',
-      pin: '123456',
+      pin: '482913',
       turnstileToken: 'test-turnstile-token',
       planId: 'plan-starter',
       currency: 'USD'
@@ -992,7 +1331,18 @@ test('registration defers trial activation until the email link is verified', as
     const unverifiedUser = (await unverifiedLogin.json() as { user: { emailVerified: boolean } }).user;
     assert.equal(unverifiedUser.emailVerified, false);
 
-    const verified = await call(`/api/auth/verify-email?token=${encodeURIComponent(token)}`);
+    const confirm = await call(`/api/auth/verify-email?token=${encodeURIComponent(token)}`);
+    assert.equal(confirm.status, 200);
+    assert.match(await confirm.text(), /Confirm your email/);
+
+    const unverifiedAfterPreview = await call('/api/auth/login', 'POST', {
+      email: 'verify-owner@example.com',
+      password: 'a sufficiently long password'
+    });
+    const previewUser = (await unverifiedAfterPreview.json() as { user: { emailVerified: boolean } }).user;
+    assert.equal(previewUser.emailVerified, false, 'GET must not consume the token');
+
+    const verified = await call('/api/auth/verify-email', 'POST', { token });
     assert.equal(verified.status, 200);
     assert.match(await verified.text(), /Email verified/);
 
@@ -1060,7 +1410,7 @@ test('entitlements, invite links, PIN lockout, and expired-trial read-only mode 
       ownerName: 'Owner Person',
       email: 'invite-owner@example.com',
       password: 'a sufficiently long password',
-      pin: '123456',
+      pin: '482913',
       planId: 'plan-starter',
       currency: 'USD'
     });
@@ -1107,7 +1457,7 @@ test('entitlements, invite links, PIN lockout, and expired-trial read-only mode 
     assert.equal(inviteInfoData.invite.requiresPinSetup, true);
 
     // First open: the invitee chooses a PIN, which creates the employee and signs them in.
-    const setup = await call(`/api/invite/${encodeURIComponent(firstInviteData.invite.token)}`, 'POST', { pin: '654321' });
+    const setup = await call(`/api/invite/${encodeURIComponent(firstInviteData.invite.token)}`, 'POST', { pin: '482914' });
     assert.equal(setup.status, 200, await setup.clone().text());
     const setupCookie = setup.headers.get('set-cookie')?.split(';')[0] || '';
     assert.ok(setupCookie, 'invite setup should return a session cookie');
@@ -1119,7 +1469,7 @@ test('entitlements, invite links, PIN lockout, and expired-trial read-only mode 
       const failed = await call(`/api/invite/${encodeURIComponent(firstInviteData.invite.token)}/login`, 'POST', { pin: '000000' });
       assert.equal(failed.status, 401, await failed.clone().text());
     }
-    const locked = await call(`/api/invite/${encodeURIComponent(firstInviteData.invite.token)}/login`, 'POST', { pin: '654321' });
+    const locked = await call(`/api/invite/${encodeURIComponent(firstInviteData.invite.token)}/login`, 'POST', { pin: '482914' });
     assert.equal(locked.status, 429, await locked.clone().text());
 
     // Expire the trial → the workspace drops to read-only and writes are rejected with 402.
