@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "react-example",
   "private": true,
   "version": "0.0.0",
@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
-    "test": "node --import tsx --test tests/business-type-system.test.ts tests/cloudflare-api.test.ts tests/i18n.pseudo-locale.test.ts tests/migrations.test.ts tests/pin-policy.test.ts tests/pos-math.test.ts tests/pos-http.test.ts tests/pos-http-workerd.test.ts tests/pos-http-refund-tax.test.ts tests/product-search.test.ts tests/security.test.ts",
+    "test": "node --import tsx --test tests/business-type-system.test.ts tests/cloudflare-api.test.ts tests/i18n.pseudo-locale.test.ts tests/migrations.test.ts tests/pin-policy.test.ts tests/pos-math.test.ts tests/pos-http.test.ts tests/pos-http-workerd.test.ts tests/pos-http-refund-tax.test.ts tests/product-search.test.ts tests/security.test.ts tests/security-headers.test.ts",
     "test:i18n": "node --import tsx --test tests/i18n.pseudo-locale.test.ts",
     "test:http:workerd": "tsx scripts/pos-workerd-http.ts",
     "check:migrations": "node --import tsx --test tests/migrations.test.ts",

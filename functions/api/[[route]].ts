@@ -2843,8 +2843,11 @@ async function inviteRequest(request: Request, env: Env, url: URL): Promise<Resp
   if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'employee_login_unavailable');
   const body = await readJson<{ pin?: unknown }>(request);
   const pin = String(body.pin || '');
-  const invitePin = checkPin(pin);
-  if (!invitePin.valid) throw new HttpError(400, pinErrorCode(invitePin.problem));
+  if (!/^\d{6,8}$/.test(pin)) throw new HttpError(400, 'invalid_pin_format');
+  if (!action) {
+    const invitePin = checkPin(pin);
+    if (!invitePin.valid) throw new HttpError(400, pinErrorCode(invitePin.problem));
+  }
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
   await enforceLoginRateLimit(db, `invite:${ip}:${invite.id}`);
 
@@ -3062,6 +3065,5 @@ function changedRows(result: unknown): number {
   if (!meta || typeof meta !== 'object' || !('changes' in meta) || typeof meta.changes !== 'number') return 0;
   return meta.changes;
 }
-
 
 

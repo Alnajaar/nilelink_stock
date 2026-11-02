@@ -152,6 +152,20 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     const cookie = registration.headers.get('set-cookie')?.split(';')[0];
     assert.ok(cookie);
 
+    for (const weakPin of ['000000', '123456', '987654']) {
+      const weakRegistration = await call('/api/auth/register', 'POST', {
+        name: 'Weak PIN Cafe',
+        ownerName: 'Weak PIN Owner',
+        email: `weak-${weakPin}@example.com`,
+        password: 'a sufficiently long test password',
+        pin: weakPin,
+        turnstileToken: 'test-turnstile-token',
+        planId: 'plan-starter',
+        currency: 'USD'
+      });
+      assert.equal(weakRegistration.status, 400, 'Weak owner PINs must be rejected.');
+    }
+
     const session = await call('/api/auth/me', 'GET', undefined, cookie);
     assert.equal(session.status, 200);
 
