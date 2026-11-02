@@ -1,11 +1,84 @@
 # POS deployment checklist (Cloudflare Pages + D1)
 
-Verified locally with `wrangler` 4.95 against a real D1 database and the Workers
-runtime (`wrangler pages dev`), not the node shim.
+## Release mode and one-command deployment
 
-## 1. Migrations (order matters)
+This project uses Cloudflare Pages **Direct Upload**. A GitHub push does not
+deploy it. Uploading or dragging only `dist/` in the dashboard is not a complete
+deployment: Pages Functions are in the repository-root `functions/` directory,
+not inside `dist/`. Deploy from the project root so Wrangler packages the
+functions together with the static output.
 
-Apply in filename order; `wrangler d1 migrations apply` does this for you.
+The repeatable release command is:
+
+```powershell
+npm run deploy -- --confirm main
+```
+
+The explicit `--confirm <branch>` argument is required. The script prints the
+equivalent Wrangler command. npm runs `predeploy` as a lifecycle hook in the
+same command invocation and starts the deployment script only if every local
+gate passes. It will not deploy without the confirmation argument. Run it from
+the intended release checkout and confirm the branch and Pages project before
+proceeding.
+
+The pre-deploy gate fails if any required command cannot start or exits
+nonzero: TypeScript, unit/API tests, i18n, migrations, real-workerd HTTP,
+Playwright POS, release build, local Pages/D1 route verification, or dist
+security scan. `npm run release:build` verifies the generated manifests,
+hashed assets, `_headers`, `_routes.json`, `dist/sw.js`, registration of
+`/sw.js`, and root `functions/` source. The route configuration includes
+`/api/*` for Functions while allowing static SPA fallback elsewhere.
+
+After deployment, the same safe GET route checks can be run read-only against
+the live URL:
+
+```powershell
+npm run release:verify-url -- https://your-live-pages-domain.example
+```
+
+This checks the routes in the `release-routes` manifest in
+`docs/RELEASE-AUDIT.md`. It does not submit forms or write application data.
+Expected API outcomes are `200` for public health/content/config routes and
+`401` for unauthenticated protected routes; API responses must be JSON and
+must never fall back to the HTML app shell. SPA paths must return the app shell.
+
+## Migrations (order matters)
+
+Apply migrations in filename order, `0001_core.sql` through
+`0020_pos_settings_admin.sql`. The full ordered list is:
+
+```text
+0001_core.sql
+0002_public_site_controls.sql
+0003_editable_landing_details.sql
+0004_editable_public_page_labels.sql
+0005_time_entry_compensation_snapshot.sql
+0006_email_verification.sql
+0007_rebrand_nilelink_stock.sql
+0008_plan_presentation_fields.sql
+0009_tenant_welcome.sql
+0010_shift_overtime.sql
+0011_entitlements_trial_invites.sql
+0012_employee_email_verification.sql
+0013_user_preferences.sql
+0014_billing_support.sql
+0015_pos_ledger.sql
+0016_pos_cash_change.sql
+0017_pos_discount_limit.sql
+0018_pos_tax_on_discounted_base.sql
+0019_pos_refund_tax.sql
+0020_pos_settings_admin.sql
+```
+
+To inspect applied migration state on remote D1, this is a read-only command;
+do not confuse it with `migrations apply`:
+
+```powershell
+npx wrangler d1 migrations list nilelink-stock-production --remote
+```
+
+No remote migration command is part of `predeploy`. Apply migrations only in a
+separately approved release step, after a verified backup and restore plan.
 
 | # | File | Adds |
 |---|------|------|
@@ -15,10 +88,6 @@ Apply in filename order; `wrangler d1 migrations apply` does this for you.
 | 0018 | `pos_tax_on_discounted_base.sql` | `pos_settings.tax_on_discounted_base` |
 | 0019 | `pos_refund_tax.sql` | `pos_refunds.tax_minor`, `pos_refund_items.tax_minor` + backfill (drops and restores the append-only trigger while it backfills) |
 | 0020 | `pos_settings_admin.sql` | `pos_settings.receipt_paper`, `receipt_footer`, `tax_number` |
-
-```bash
-npx wrangler d1 migrations apply nilelink-stock-production --remote
-```
 
 Local rehearsal (safe, uses `.wrangler/state`):
 
@@ -58,24 +127,40 @@ append-only guards must still be armed afterwards.
   `npm run test:http:workerd` and the smoke test. Update the comment above the
   line in the same commit.
 
-## 2. Required environment
+## Runtime bindings and environment variable names
 
-Secrets (`wrangler pages secret put <NAME>` or the dashboard):
+Configure these names in the Pages environment. **This document intentionally
+contains names only, never values.**
 
-| Name | Purpose |
+| Name | Type / purpose |
 |------|---------|
-| `POS_SESSION_SECRET` | HMAC for POS session and manager-override tokens (32+ chars) |
-| `EMPLOYEE_PIN_PEPPER` | keyed lookup digest for employee PINs (32+ chars) |
-| `BOOTSTRAP_ADMIN_TOKEN` | one-time platform admin bootstrap |
-| `SUPER_ADMIN_PIN` | platform admin PIN |
-| `TURNSTILE_SECRET_KEY` / `TURNSTILE_SITE_KEY` | registration CAPTCHA |
-| `LICENSE_*` / mail provider keys | billing and email |
+| `DB` | D1 binding in `wrangler.toml` |
+| `APP_BASE_URL` | Optional canonical URL for generated links |
+| `BOOTSTRAP_ADMIN_EMAIL` | Bootstrap platform administrator identity |
+| `BOOTSTRAP_ADMIN_TOKEN` | One-time bootstrap token |
+| `BOOTSTRAP_ADMIN_TOTP_SECRET` | Declared in types/docs; currently not consumed by runtime auth |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Email Sending account |
+| `EMAIL_API_TOKEN` | Cloudflare Email Sending API token |
+| `EMPLOYEE_PIN_PEPPER` | HMAC lookup pepper for employee PINs (32+ characters) |
+| `LICENSE_SIGNING_SECRET` | Server-side license-code signing key (32+ characters) |
+| `MAIL_FROM` | Transactional email sender |
+| `POS_SESSION_SECRET` | HMAC key for POS session/manager override tokens (32+ characters) |
+| `RESEND_API_KEY` | Optional Resend provider API key |
+| `SESSION_TTL_HOURS` | Optional session lifetime configuration |
+| `SUPER_ADMIN_PIN` | Platform administrator PIN |
+| `SUPPORT_EMAIL` | Optional support address |
+| `TURNSTILE_SECRET_KEY` | Turnstile verification secret |
+| `TURNSTILE_SITE_KEY` | Public Turnstile widget key |
 
-Bindings: `DB` (D1), configured in `wrangler.toml` under `[[d1_databases]]`.
+`RESEND_API_KEY` is preferred when present; otherwise the Cloudflare email
+provider needs `EMAIL_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Both require
+`MAIL_FROM`. Do not put secret values in Vite variables, source control, logs,
+or chat.
+
 Rotating `EMPLOYEE_PIN_PEPPER` invalidates every PIN lookup hash — re-seed PINs
 in the same release.
 
-## 3. Functions build
+## Functions build
 
 `functions/api/[[route]].ts` exports `onRequest` and dispatches `/api/pos/*`
 through `handlePosRequest` in every build; it is not E2E-only. Confirmed on the
@@ -87,7 +172,7 @@ GET /api/pos/nope     -> 404
 GET /api/inventory    -> 401
 ```
 
-## 4. Real-runtime HTTP suite
+## Real-runtime HTTP suite
 
 ```bash
 npm run test:http:workerd
@@ -110,7 +195,7 @@ Extras the runner expects: `wrangler` is a pinned devDependency
 `node <entry>.js` with an argument array because this workspace path contains a
 space that `cmd /c` quoting used to mangle.
 
-## 5. Post-deploy smoke test
+## Post-deploy POS smoke test
 
 ```bash
 POS_TENANT_ID=<tenant> POS_BRANCH_ID=<branch> POS_PIN=<cashier pin> \
@@ -130,7 +215,7 @@ POS_BASE_URL=http://127.0.0.1:8788 POS_TENANT_ID=d1-check POS_BRANCH_ID=d1-check
   POS_PIN=123456 POS_MANAGER_PIN=123456 node scripts/smoke-pos.mjs
 ```
 
-## 6. POS endpoints added for the owner screen and the cash drawer
+## POS endpoints added for the owner screen and the cash drawer
 
 | Method | Path | Who | Purpose |
 |--------|------|-----|---------|
@@ -143,7 +228,7 @@ POS_BASE_URL=http://127.0.0.1:8788 POS_TENANT_ID=d1-check POS_BRANCH_ID=d1-check
 A cashier PIN session gets `403` from every write above and from the summary;
 the browser test asserts the cashier never even renders those controls.
 
-## 7. Rollback
+## Rollback
 
 1. Re-deploy the previous Pages build (functions and assets ship together).
 2. Restore the D1 export taken before the release:
@@ -154,7 +239,7 @@ the browser test asserts the cashier never even renders those controls.
 4. Append-only triggers must never be dropped while the app is live: they are
    the only guard against editing posted sales.
 
-## 8. What D1 differs on (observed)
+## What D1 differs on (observed)
 
 - `compatibility_date` must be supported by the bundled workerd.
 - `wrangler pages dev --d1=...` creates its own local database; use the binding

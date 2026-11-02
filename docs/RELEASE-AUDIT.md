@@ -46,7 +46,7 @@ environment-variable **names** are listed for configuration inventory only.
 | Production branch | README says `main` must be configured as the Pages production branch | The actual Pages branch setting was not inspected. This checkout is `pos-supermarket-snapshot`, not `main`. |
 | CI | `.github/workflows/ci.yml` runs install, `npm audit --audit-level=high`, API/security tests, i18n, type-check, and build on push/PR | CI verifies code but does not deploy. The remaining development advisories may affect the audit gate; confirm its current CI result before release. |
 | Release gate | `package.json` has no `predeploy` script | No single mandatory local pre-deploy gate exists. |
-| SPA/functions routing | `functions/api/[[route]].ts` is the catch-all Pages API function. No `_redirects` or `_routes.json` is present in `public` or the inspected `dist`. | Pages default routing behavior is relied upon; verify the deployed Pages configuration and app fallback behavior in preview. |
+| SPA/functions routing | `functions/api/[[route]].ts` is the catch-all Pages API function. The G4 release process adds `public/_routes.json` to invoke Functions for `/api/*` only while static navigation uses the SPA fallback. | `release:build` verifies the generated route configuration and root `functions/` source. |
 
 ### Existing local `dist` file inventory
 
@@ -95,7 +95,7 @@ implemented. Dynamic `:id` and `:token` segments below are placeholders.
 | Tenant/content administration | `GET /api/tenants`, `PUT /api/tenants/:id`, `GET/PUT /api/inventory`, `POST /api/sync`, `GET /api/content/draft`, `PUT /api/content`, `POST /api/plans`, `PUT /api/plans/:id` | Shared role rules plus handler checks; platform content/plan writes require platform administration. |
 | Super Admin | `GET /api/superadmin/audit`, `/analytics`, `/license-codes`, `/renewal-requests`, `/support-tickets`; `POST /api/superadmin/license-codes`, `/license-codes/:id/revoke`, `/renewal-requests/:id/resolve`, `/support-tickets/:id/reply`, `/support-tickets/:id/status` | Platform-admin-only. Some sensitive reads and support reply/status writes do not create audit records. |
 | Workforce | `/api/workforce/my-time`, `/clock`, `/overtime/request`, `/overtime/review`, `/time-entries`, `/time-entries/:id`, `/timesheets/approve`, `/payroll/export`, `/employees`, `/employees/:id`, `/employees/:id/pin`, `/employees/:id/verification`, `/invites`, `/invites/:id`, `/invites/:id/revoke`, `/invites/:id/regenerate`, `/verify-email` | Permission matrix distinguishes own time, team/employee management, approvals, export and owner-only payroll. Employee verification exposes limited data to owner/manager. |
-| POS | `POST /api/pos/pin-session`; `GET /api/pos/catalog`, `/settings`, `/registers`, `/sales/:id`, `/register-sessions/:id/summary`; `PUT /api/pos/settings`; `POST /api/pos/registers`, `/registers/:id/open`, `/sales`, `/refunds`, `/manager-override`, `/cash-movements`, `/register-sessions/:id/close` | Signed bearer POS token backed by a D1 session, active employee, tenant/branch validation, per-operation role checks, open-register checks and sale idempotency. |
+| POS | `POST /api/pos/pin-session`; `GET /api/pos/catalog`, `/settings`, `/registers`, `/register-sessions/:id/summary`; `PUT /api/pos/settings`; `POST /api/pos/registers`, `/registers/:id/open`, `/sales`, `/refunds`, `/manager-override`, `/cash-movements`, `/register-sessions/:id/close` | Signed bearer POS token backed by a D1 session, active employee, tenant/branch validation, per-operation role checks, open-register checks and sale idempotency. |
 
 `POST /api/tenants/register` returns a retired-route response; new registration
 uses `/api/auth/register`. The local Express E2E routes require `E2E_MODE=1`.
@@ -105,6 +105,73 @@ values are guarded by `import.meta.env.DEV`. The demo-code phrase found in the
 bundle is UI placeholder copy, not a credential. Because this was an existing
 build rather than a fresh reproducible build, repeat this check against the
 exact release artifact.
+
+The following safe, read-only smoke routes are the executable release route
+manifest. Both `release:verify-local` and `release:verify-url` use this list.
+The verification-link endpoint is intentionally omitted: it returns a
+purpose-built HTML confirmation page and requires a real verification token,
+not the SPA shell.
+
+```release-routes
+{
+  "migrations": [
+    "0001_core.sql",
+    "0002_public_site_controls.sql",
+    "0003_editable_landing_details.sql",
+    "0004_editable_public_page_labels.sql",
+    "0005_time_entry_compensation_snapshot.sql",
+    "0006_email_verification.sql",
+    "0007_rebrand_nilelink_stock.sql",
+    "0008_plan_presentation_fields.sql",
+    "0009_tenant_welcome.sql",
+    "0010_shift_overtime.sql",
+    "0011_entitlements_trial_invites.sql",
+    "0012_employee_email_verification.sql",
+    "0013_user_preferences.sql",
+    "0014_billing_support.sql",
+    "0015_pos_ledger.sql",
+    "0016_pos_cash_change.sql",
+    "0017_pos_discount_limit.sql",
+    "0018_pos_tax_on_discounted_base.sql",
+    "0019_pos_refund_tax.sql",
+    "0020_pos_settings_admin.sql"
+  ],
+  "spa": [
+    { "path": "/", "status": 200 },
+    { "path": "/?view=pos", "status": 200 },
+    { "path": "/?view=stock", "status": 200 },
+    { "path": "/?view=overview", "status": 200 },
+    { "path": "/?view=workforce", "status": 200 },
+    { "path": "/?mode=superadmin", "status": 200 }
+  ],
+  "api": [
+    { "method": "GET", "path": "/api/health", "status": 200 },
+    { "method": "GET", "path": "/api/plans", "status": 200 },
+    { "method": "GET", "path": "/api/content", "status": 200 },
+    { "method": "GET", "path": "/api/auth/config", "status": 200 },
+    { "method": "GET", "path": "/api/auth/me", "status": 401 },
+    { "method": "GET", "path": "/api/tenant/entitlements?tenantId=release-probe", "status": 401 },
+    { "method": "GET", "path": "/api/tenant/billing?tenantId=release-probe", "status": 401 },
+    { "method": "GET", "path": "/api/support/tickets", "status": 401 },
+    { "method": "GET", "path": "/api/tenants", "status": 401 },
+    { "method": "GET", "path": "/api/inventory?tenantId=release-probe", "status": 401 },
+    { "method": "GET", "path": "/api/workforce/my-time", "status": 401 },
+    { "method": "GET", "path": "/api/workforce/employees?tenantId=release-probe", "status": 401 },
+    { "method": "GET", "path": "/api/workforce/time-entries?tenantId=release-probe", "status": 401 },
+    { "method": "GET", "path": "/api/workforce/payroll/export?tenantId=release-probe", "status": 401 },
+    { "method": "GET", "path": "/api/workforce/invites?tenantId=release-probe", "status": 401 },
+    { "method": "GET", "path": "/api/superadmin/audit", "status": 401 },
+    { "method": "GET", "path": "/api/superadmin/analytics", "status": 401 },
+    { "method": "GET", "path": "/api/superadmin/license-codes", "status": 401 },
+    { "method": "GET", "path": "/api/superadmin/renewal-requests", "status": 401 },
+    { "method": "GET", "path": "/api/superadmin/support-tickets", "status": 401 },
+    { "method": "GET", "path": "/api/pos/catalog?tenantId=release-probe&branchId=release-probe", "status": 401 },
+    { "method": "GET", "path": "/api/pos/settings?tenantId=release-probe&branchId=release-probe", "status": 401 },
+    { "method": "GET", "path": "/api/pos/registers?tenantId=release-probe&branchId=release-probe", "status": 401 },
+    { "method": "GET", "path": "/api/pos/register-sessions/release-probe/summary?tenantId=release-probe&branchId=release-probe", "status": 401 }
+  ]
+}
+```
 
 ## Role and page manifest
 
