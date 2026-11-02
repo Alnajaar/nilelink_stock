@@ -20,10 +20,10 @@ export interface EmployeeVerificationRow {
 }
 
 export function normalizeVerificationEmail(value: unknown): string {
-  if (typeof value !== 'string') throw new HttpError(400, 'A valid email address is required.');
+  if (typeof value !== 'string') throw new HttpError(400, 'invalid_email');
   const email = value.trim().toLowerCase();
   if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new HttpError(400, 'A valid email address is required.');
+    throw new HttpError(400, 'invalid_email');
   }
   return email;
 }
@@ -95,8 +95,8 @@ export async function deliverEmployeeVerification(
     await markEmployeeVerificationError(db, input.tenantId, input.employeeId, error);
     return { sent: false, error };
   }
-  const tenant = await db.prepare('SELECT name FROM tenants WHERE id = ?').bind(input.tenantId)
-    .first<{ name: string }>();
+  const tenant = await db.prepare('SELECT name, default_language AS defaultLanguage FROM tenants WHERE id = ?')
+    .bind(input.tenantId).first<{ name: string; defaultLanguage: string | null }>();
   const employee = await db.prepare('SELECT name FROM employees WHERE id = ? AND tenant_id = ?')
     .bind(input.employeeId, input.tenantId).first<{ name: string }>();
   const link = `${appBaseUrl(env, request)}/api/workforce/verify-email?token=${encodeURIComponent(input.token)}`;
@@ -104,7 +104,8 @@ export async function deliverEmployeeVerification(
     to: input.email,
     name: employee?.name || '',
     link,
-    businessName: tenant?.name || 'your business'
+    businessName: tenant?.name || 'your business',
+    language: tenant?.defaultLanguage || undefined
   });
   if (!delivery.sent) {
     const error = delivery.error || 'The verification email could not be sent.';

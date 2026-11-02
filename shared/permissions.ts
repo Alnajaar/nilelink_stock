@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Central permission matrix for NileLink Stock.
  *
  * This module is the single source of truth for "who may do what". It is imported
@@ -46,6 +46,15 @@ export type Permission =
   | 'plan.view'
   | 'license.view'
   | 'license.manage'
+  /* point of sale */
+  | 'pos.sale'
+  | 'pos.refund'
+  | 'pos.register.manage'
+  | 'pos.cash.manage'
+  | 'pos.price.override'
+  | 'pos.discount'
+  | 'pos.cost.view'
+  | 'support.contact'
   | 'platform.manage';
 
 const OWNER_LEVEL: ApiRole[] = ['owner', 'admin'];
@@ -84,6 +93,14 @@ export const PERMISSION_MATRIX: Record<Permission, ApiRole[]> = {
   'plan.view': OWNER_LEVEL,
   'license.view': OWNER_LEVEL,
   'license.manage': ['platform_admin'],
+  'pos.sale': ALL_TENANT_ROLES,
+  'pos.refund': MANAGER_LEVEL.concat(OWNER_LEVEL),
+  'pos.register.manage': MANAGER_LEVEL.concat(OWNER_LEVEL),
+  'pos.cash.manage': MANAGER_LEVEL.concat(OWNER_LEVEL),
+  'pos.price.override': MANAGER_LEVEL.concat(OWNER_LEVEL),
+  'pos.discount': MANAGER_LEVEL.concat(OWNER_LEVEL),
+  'pos.cost.view': MANAGER_LEVEL.concat(OWNER_LEVEL),
+  'support.contact': ALL_TENANT_ROLES,
   'platform.manage': ['platform_admin']
 };
 
@@ -128,6 +145,10 @@ export interface ApiRouteRule {
  */
 export const API_ROUTE_RULES: ApiRouteRule[] = [
   { methods: ['GET'], pattern: /^\/api\/tenant\/entitlements$/, permission: 'plan.view' },
+  { methods: ['GET'], pattern: /^\/api\/tenant\/billing$/, permission: 'plan.view' },
+  { methods: ['POST'], pattern: /^\/api\/tenant\/activate-code$/, permission: 'plan.view' },
+  { methods: ['POST'], pattern: /^\/api\/tenant\/renewal-request$/, permission: 'plan.view' },
+  { methods: ['GET', 'POST'], pattern: /^\/api\/support\/tickets/, permission: 'support.contact' },
   { methods: ['GET'], pattern: /^\/api\/tenant\/lookup$/, permission: 'tenant.view', public: true },
   { methods: ['GET'], pattern: /^\/api\/tenants$/, permission: 'tenant.view' },
   { methods: ['PUT'], pattern: /^\/api\/tenants\/[^/]+$/, permission: 'tenant.manage' },
@@ -191,6 +212,7 @@ export type ViewId =
   | 'workforce'
   | 'plan'
   | 'license'
+  | 'support'
   | 'superadmin';
 
 export const VIEW_PERMISSIONS: Record<ViewId, Permission> = {
@@ -212,6 +234,7 @@ export const VIEW_PERMISSIONS: Record<ViewId, Permission> = {
   workforce: 'workforce.viewOwn',
   plan: 'plan.view',
   license: 'license.view',
+  support: 'support.contact',
   superadmin: 'platform.manage'
 };
 
@@ -223,3 +246,4 @@ export function canAccessView(role: string | null | undefined, view: string): bo
 export function isViewId(value: string): value is ViewId {
   return value in VIEW_PERMISSIONS;
 }
+

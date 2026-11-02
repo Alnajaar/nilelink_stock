@@ -4,6 +4,7 @@ import {
   D1Database,
   HttpError,
   clearSessionCookie,
+  clearLoginRateLimit,
   createSession,
   enforceLoginRateLimit,
   enforceSendRateLimit,
@@ -22,6 +23,7 @@ import {
   verifySuperAdminPin
 } from './security';
 import { can } from '../../../shared/permissions';
+import { checkPin, pinErrorCode } from '../../../shared/pinPolicy';
 import { appBaseUrl, emailDeliveryConfigured, sendVerificationEmail } from './email';
 
 interface LoginBody {
@@ -57,7 +59,7 @@ interface StoredUser {
 async function verifyCaptcha(request: Request, token: unknown, env: AuthEnv): Promise<void> {
   if (!env.TURNSTILE_SECRET_KEY) return;
   if (typeof token !== 'string' || token.length < 10 || token.length > 2048) {
-    throw new HttpError(400, 'Complete the verification challenge.');
+    throw new HttpError(400, 'verification_required');
   }
 
   const form = new URLSearchParams({
@@ -71,11 +73,11 @@ async function verifyCaptcha(request: Request, token: unknown, env: AuthEnv): Pr
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: form
   });
-  if (!response.ok) throw new HttpError(503, 'Registration verification is temporarily unavailable.');
+  if (!response.ok) throw new HttpError(503, 'verification_unavailable');
   const result = await response.json() as { success?: boolean; hostname?: string; action?: string };
   const expectedHost = new URL(request.url).hostname.toLowerCase();
   if (!result.success || result.hostname?.toLowerCase() !== expectedHost || result.action !== 'register') {
-    throw new HttpError(400, 'Verification failed. Please try again.');
+    throw new HttpError(400, 'invalid_verification');
   }
 }
 
@@ -122,33 +124,39 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
   if (request.method === 'GET' && pathname === '/api/auth/verify-email') {
     const db = requireDatabase(env);
     const token = new URL(request.url).searchParams.get('token');
-    const result = await consumeVerificationToken(db, token);
-    return verificationPage(result);
+    // Never consume the token on GET: mail gateways and link previews prefetch
+    // URLs, which previously burned the link before the human clicked it.
+    const result = await peekVerificationToken(db, token);
+    if (result !== 'ok') return verificationPage(result);
+    return verificationConfirmPage(token as string);
   }
 
   requireSameOrigin(request);
   const db = requireDatabase(env);
 
   if (request.method === 'POST' && pathname === '/api/auth/verify-email') {
-    const body = await readJson<{ token?: unknown }>(request);
-    const result = await consumeVerificationToken(db, body.token);
-    if (result === 'expired') throw new HttpError(410, 'This verification link has expired. Request a new one.');
-    if (result !== 'ok') throw new HttpError(400, 'This verification link is invalid.');
-    return json({ success: true, verified: true });
+    const contentType = request.headers.get('content-type') || '';
+    const token = contentType.includes('application/json')
+      ? (await readJson<{ token?: unknown }>(request)).token
+      : contentType.includes('application/x-www-form-urlencoded')
+        ? (await request.formData()).get('token')
+        : new URL(request.url).searchParams.get('token');
+    const result = await consumeVerificationToken(db, token);
+    return verificationPage(result);
   }
 
   if (request.method === 'POST' && pathname === '/api/auth/resend-verification') {
     const user = await getSession(request, env);
-    if (!user) throw new HttpError(401, 'Authentication required.');
-    if (user.role === 'platform_admin') throw new HttpError(400, 'Email verification is not required for this account.');
+    if (!user) throw new HttpError(401, 'authentication_required');
+    if (user.role === 'platform_admin') throw new HttpError(400, 'verification_not_required');
     // Only the business owner can manage account email verification. Managers,
     // team leads and employees are rejected here even if they somehow hold a
     // session, so verification state never leaks down the hierarchy.
     if (!can(user.role, 'account.verify')) {
-      throw new HttpError(403, 'Only the business owner can manage email verification.');
+      throw new HttpError(403, 'owner_only_verification');
     }
     if (user.emailVerified) return json({ success: true, alreadyVerified: true });
-    if (!emailDeliveryConfigured(env)) throw new HttpError(503, 'Email delivery is not configured.');
+    if (!emailDeliveryConfigured(env)) throw new HttpError(503, 'email_not_configured');
     await enforceLoginRateLimit(
       db,
       `resend-verification:${request.headers.get('CF-Connecting-IP') || 'unknown'}:${user.id}`
@@ -168,35 +176,35 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       user.id
     ).run();
     const tenant = user.tenantId
-      ? await db.prepare('SELECT name FROM tenants WHERE id = ?').bind(user.tenantId).first<{ name: string }>()
+      ? await db.prepare('SELECT name, default_language AS defaultLanguage FROM tenants WHERE id = ?')
+        .bind(user.tenantId).first<{ name: string; defaultLanguage: string | null }>()
       : null;
     const link = `${appBaseUrl(env, request)}/api/auth/verify-email?token=${encodeURIComponent(token)}`;
     const delivery = await sendVerificationEmail(env, {
       to: user.email,
       name: user.name,
       link,
-      businessName: tenant?.name || 'your business'
+      businessName: tenant?.name || 'your business',
+      language: tenant?.defaultLanguage || undefined
     });
-    if (!delivery.sent) throw new HttpError(502, 'The verification email could not be sent. Please try again later.');
+    if (!delivery.sent) throw new HttpError(502, 'email_send_failed');
     return json({ success: true, sent: true });
   }
 
   if (request.method === 'POST' && pathname === '/api/auth/change-password') {
     const user = await getSession(request, env);
-    if (!user) throw new HttpError(401, 'Authentication required.');
+    if (!user) throw new HttpError(401, 'authentication_required');
     const body = await readJson<LoginBody & { newPassword?: unknown }>(request);
-    await enforceLoginRateLimit(
-      db,
-      `password-change:${request.headers.get('CF-Connecting-IP') || 'unknown'}:${user.id}`
-    );
+    const changeSubject = `password-change:${request.headers.get('CF-Connecting-IP') || 'unknown'}:${user.id}`;
+    await enforceLoginRateLimit(db, changeSubject);
     const currentPassword = validatePasswordForLogin(body.password);
     const newPassword = validatePassword(body.newPassword);
-    if (currentPassword === newPassword) throw new HttpError(400, 'Choose a different new password.');
+    if (currentPassword === newPassword) throw new HttpError(400, 'new_password_reused');
     if (user.role === 'platform_admin' && !verifySuperAdminPin(env, body.pin)) {
-      throw new HttpError(401, 'Super Admin PIN is invalid.');
+      throw new HttpError(401, 'super_admin_pin_invalid');
     }
     const existing = await authenticate(db, user.email, currentPassword);
-    if (!existing || existing.id !== user.id) throw new HttpError(401, 'Current password is incorrect.');
+    if (!existing || existing.id !== user.id) throw new HttpError(401, 'current_password_incorrect');
     const credentials = await hashPassword(newPassword);
     await db.batch([
       db.prepare(
@@ -218,8 +226,9 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     ]);
     const authenticated = await authenticate(db, user.email, newPassword);
     if (!authenticated || authenticated.id !== user.id) {
-      throw new HttpError(409, 'Password could not be changed. Please sign in again.');
+      throw new HttpError(409, 'password_change_failed');
     }
+    await clearLoginRateLimit(db, changeSubject);
     return createSession(db, env, asSessionUser(authenticated));
   }
 
@@ -229,7 +238,7 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const configuredToken = env.BOOTSTRAP_ADMIN_TOKEN;
     if (!configuredEmail || !configuredToken || configuredToken.length < 32 ||
         !env.SUPER_ADMIN_PIN || env.SUPER_ADMIN_PIN.length < 4) {
-      throw new HttpError(503, 'Super Admin bootstrap is not configured.');
+      throw new HttpError(503, 'super_admin_bootstrap_missing');
     }
 
     const email = validateEmail(body.email);
@@ -240,15 +249,15 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       typeof body.token !== 'string' ||
       !constantTimeToken(body.token, configuredToken)
     ) {
-      throw new HttpError(403, 'Bootstrap credentials are invalid.');
+      throw new HttpError(403, 'bootstrap_credentials_invalid');
     }
     if (!verifySuperAdminPin(env, body.pin)) {
-      throw new HttpError(401, 'Super Admin PIN is invalid.');
+      throw new HttpError(401, 'super_admin_pin_invalid');
     }
 
     const existing = await db.prepare('SELECT id FROM users WHERE role = ? LIMIT 1')
       .bind('platform_admin').first<{ id: string }>();
-    if (existing) throw new HttpError(409, 'Super Admin setup has already been completed.');
+    if (existing) throw new HttpError(409, 'super_admin_setup_done');
 
     const credentials = await hashPassword(password);
     const userId = id();
@@ -259,7 +268,7 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     ).bind(userId, email, credentials.hash, credentials.salt, new Date().toISOString()).run();
 
     const created = await authenticate(db, email, password);
-    if (!created || created.id !== userId) throw new HttpError(409, 'Super Admin setup has already been completed.');
+    if (!created || created.id !== userId) throw new HttpError(409, 'super_admin_setup_done');
     return createSession(db, env, asSessionUser(created));
   }
 
@@ -271,26 +280,34 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     await enforceLoginRateLimit(db, subject);
 
     const user = await authenticate(db, email, password);
-    if (!user) throw new HttpError(401, 'Email or password is incorrect.');
+    if (!user) throw new HttpError(401, 'invalid_login_credentials');
     if (user.role === 'platform_admin' && !verifySuperAdminPin(env, body.pin)) {
-      throw new HttpError(401, 'Super Admin PIN is invalid.');
+      throw new HttpError(401, 'super_admin_pin_invalid');
     }
+    // Successful logins must not consume the failure budget.
+    await clearLoginRateLimit(db, subject);
     return createSession(db, env, asSessionUser(user));
   }
 
   if (request.method === 'POST' && pathname === '/api/auth/pin') {
     const body = await readJson<{ tenantId?: unknown; pin?: unknown }>(request);
     if (typeof body.tenantId !== 'string' || !/^[a-zA-Z0-9-]{8,64}$/.test(body.tenantId)) {
-      throw new HttpError(400, 'A valid tenant is required.');
+      throw new HttpError(400, 'tenant_required');
     }
     if (typeof body.pin !== 'string' || !/^\d{6,8}$/.test(body.pin)) {
-      throw new HttpError(400, 'Enter a valid 6–8 digit PIN.');
+      throw new HttpError(400, 'invalid_pin_format');
     }
     if (!env.EMPLOYEE_PIN_PEPPER || env.EMPLOYEE_PIN_PEPPER.length < 32) {
-      throw new HttpError(503, 'Employee sign-in is not configured.');
+      throw new HttpError(503, 'employee_login_unavailable');
     }
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-    await enforceLoginRateLimit(db, `${ip}:${body.tenantId}`);
+    // Two independent budgets: per device+tenant and per tenant. The tenant
+    // budget is the account lockout for a shared terminal, where a wrong PIN
+    // cannot be attributed to a specific employee row.
+    const deviceSubject = `${ip}:${body.tenantId}`;
+    const tenantSubject = `pin-tenant:${body.tenantId}`;
+    await enforceLoginRateLimit(db, deviceSubject, 5);
+    await enforceLoginRateLimit(db, tenantSubject, 5);
     const lookupHash = await hmacSha256(env.EMPLOYEE_PIN_PEPPER, `${body.tenantId}:${body.pin}`);
     const employee = await db.prepare(
       `SELECT u.id, u.email, u.name, u.role, u.tenant_id AS tenantId,
@@ -300,9 +317,14 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
        WHERE e.tenant_id = ? AND e.pin_lookup_hash = ? AND e.active = 1 AND u.active = 1`
     ).bind(body.tenantId, lookupHash)
       .first<StoredUser & { employeeId: string; pinHash: string; pinSalt: string }>();
-    if (!employee) throw new HttpError(401, 'PIN is incorrect.');
+    if (!employee) throw new HttpError(401, 'pin_incorrect');
     const candidate = await hashPassword(body.pin, employee.pinSalt);
-    if (candidate.hash !== employee.pinHash) throw new HttpError(401, 'PIN is incorrect.');
+    if (candidate.hash !== employee.pinHash) throw new HttpError(401, 'pin_incorrect');
+    await clearLoginRateLimit(db, deviceSubject);
+    await clearLoginRateLimit(db, tenantSubject);
+    await db.prepare(
+      'UPDATE employees SET failed_pin_attempts = 0, pin_locked_until = NULL WHERE tenant_id = ? AND user_id = ?'
+    ).bind(body.tenantId, employee.id).run();
     return createSession(db, env, {
       ...asSessionUser(employee),
       employeeId: employee.employeeId
@@ -317,27 +339,27 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const password = validatePassword(body.password);
     const ownerName = typeof body.ownerName === 'string' ? body.ownerName.trim() : '';
     if (ownerName.length < 2 || ownerName.length > 120) {
-      throw new HttpError(400, 'Owner name must be 2–120 characters.');
+      throw new HttpError(400, 'owner_name_invalid');
     }
-    if (typeof body.pin !== 'string' || !/^\d{6,8}$/.test(body.pin)) {
-      throw new HttpError(400, 'Owner PIN must contain 6–8 digits.');
-    }
+    // The first owner's PIN is the till's only secret: policy applies here.
+    const ownerPin = checkPin(body.pin);
+    if (!ownerPin.valid) throw new HttpError(400, pinErrorCode(ownerPin.problem));
     if (!env.EMPLOYEE_PIN_PEPPER || env.EMPLOYEE_PIN_PEPPER.length < 32) {
-      throw new HttpError(503, 'Owner terminal access is not configured.');
+      throw new HttpError(503, 'terminal_access_unavailable');
     }
     if (typeof body.name !== 'string' || body.name.trim().length < 2 || body.name.trim().length > 120) {
-      throw new HttpError(400, 'Business name must be 2–120 characters.');
+      throw new HttpError(400, 'business_name_invalid');
     }
-    const adminPhone = optionalProfileValue(body.adminPhone, 'Phone', 40);
-    const city = optionalProfileValue(body.city, 'City', 120);
+    const adminPhone = optionalProfileValue(body.adminPhone, 'phone', 40);
+    const city = optionalProfileValue(body.city, 'city', 120);
     if (typeof body.planId !== 'string' || !/^[a-z0-9-]{1,64}$/.test(body.planId)) {
-      throw new HttpError(400, 'A valid subscription plan is required.');
+      throw new HttpError(400, 'plan_required');
     }
     const name = body.name.trim();
     const plan = await db.prepare(
       'SELECT id, name, max_branches AS maxBranches FROM plans WHERE id = ? AND published = 1'
     ).bind(body.planId).first<{ id: string; name: string; maxBranches: number }>();
-    if (!plan) throw new HttpError(400, 'Selected plan is not available.');
+    if (!plan) throw new HttpError(400, 'plan_unavailable');
 
     const userId = id();
     const tenantId = id();
@@ -345,9 +367,10 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const organizationId = id();
     const now = new Date();
     const expiry = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const ownerPinValue = String(body.pin);
     const credentials = await hashPassword(password);
-    const pinCredentials = await hashPassword(body.pin);
-    const pinLookupHash = await hmacSha256(env.EMPLOYEE_PIN_PEPPER, `${tenantId}:${body.pin}`);
+    const pinCredentials = await hashPassword(ownerPinValue);
+    const pinLookupHash = await hmacSha256(env.EMPLOYEE_PIN_PEPPER, `${tenantId}:${ownerPinValue}`);
     const verificationRequired = emailDeliveryConfigured(env);
     const verificationToken = verificationRequired ? randomToken() : null;
     const verificationHash = verificationToken ? await sha256(verificationToken) : null;
@@ -390,7 +413,7 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     } catch (error) {
       const duplicate = await db.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE')
         .bind(email).first<{ id: string }>();
-      if (duplicate) throw new HttpError(409, 'An account with this email already exists.');
+      if (duplicate) throw new HttpError(409, 'email_already_registered');
       throw error;
     }
 
@@ -457,7 +480,7 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     return json({ success: true }, 200, { 'Set-Cookie': clearSessionCookie() });
   }
 
-  return json({ error: 'Not found.' }, 404);
+  return json({ error: 'not_found' }, 404);
 }
 
 async function consumeVerificationToken(db: D1Database, token: unknown): Promise<'ok' | 'invalid' | 'expired'> {
@@ -479,21 +502,87 @@ async function consumeVerificationToken(db: D1Database, token: unknown): Promise
   return 'ok';
 }
 
+async function peekVerificationToken(db: D1Database, token: unknown): Promise<'ok' | 'invalid' | 'expired'> {
+  if (typeof token !== 'string' || token.length < 16 || token.length > 256) return 'invalid';
+  const tokenHash = await sha256(token);
+  const row = await db.prepare(
+    'SELECT verification_expires_at AS expiresAt FROM users WHERE verification_token_hash = ?'
+  ).bind(tokenHash).first<{ expiresAt: string | null }>();
+  if (!row) return 'invalid';
+  if (!row.expiresAt || row.expiresAt < new Date().toISOString()) return 'expired';
+  return 'ok';
+}
+
+function verificationConfirmPage(token: string): Response {
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Confirm your email · NileLink Stock</title>
+<style>
+  body{margin:0;background:#0f172a;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#e2e8f0}
+  .wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+  .card{max-width:440px;width:100%;background:#1e293b;border:1px solid #334155;border-radius:20px;padding:32px;text-align:center}
+  .brand{font-size:20px;font-weight:800;color:#f59e0b;letter-spacing:-0.02em;margin-bottom:16px}
+  .dot{width:56px;height:56px;border-radius:16px;margin:0 auto 16px;background:#f59e0b22;border:1px solid #f59e0b66}
+  h1{font-size:20px;margin:0 0 8px;color:#f59e0b}
+  p{font-size:14px;line-height:1.6;color:#94a3b8;margin:0 0 14px}
+  .ar{direction:rtl;font-size:14px;line-height:1.9;color:#cbd5e1;border-top:1px solid #334155;padding-top:14px;margin-top:4px}
+  button{background:#f59e0b;color:#0f172a;font-weight:700;border:0;border-radius:12px;padding:14px 26px;font-size:15px;cursor:pointer;min-height:48px}
+  a{display:inline-block;background:#1e293b;color:#e2e8f0;font-weight:600;text-decoration:none;padding:14px 22px;border-radius:12px;font-size:14px;border:1px solid #334155;min-height:48px;line-height:18px}
+</style></head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="brand">NileLink Stock</div>
+      <div class="dot"></div>
+      <h1>Confirm your email</h1>
+      <p>Press the button to confirm your email address and activate your account.</p>
+      <p class="ar">اضغط الزر لتأكيد بريدك الإلكتروني وتنشيط حسابك.</p>
+      <form method="post" action="/api/auth/verify-email" style="margin-top:20px">
+        <input type="hidden" name="token" value="${escapeHtml(token)}">
+        <button type="submit">Confirm my email</button>
+      </form>
+      <p style="margin-top:16px"><a href="/">Open NileLink Stock</a></p>
+    </div>
+  </div>
+</body></html>`;
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'same-origin'
+    }
+  });
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function verificationPage(status: 'ok' | 'invalid' | 'expired'): Response {
-  const content: Record<typeof status, { title: string; message: string; accent: string }> = {
+  const content: Record<typeof status, { title: string; message: string; arabic: string; accent: string }> = {
     ok: {
       title: 'Email verified',
       message: 'Your email address has been confirmed and your 14-day trial is active. You can close this tab and sign in.',
+      arabic: 'تم تأكيد بريدك الإلكتروني، وأصبحت فترتك التجريبية المجانية البالغة 14 يومًا نشطة. يمكنك إغلاق هذه الصفحة وتسجيل الدخول.',
       accent: '#10b981'
     },
     expired: {
       title: 'Link expired',
       message: 'This verification link has expired. Return to NileLink Stock and request a new verification email.',
+      arabic: 'انتهت صلاحية رابط التأكيد. عد إلى NileLink Stock واطلب رسالة تأكيد جديدة.',
       accent: '#f59e0b'
     },
     invalid: {
       title: 'Invalid link',
       message: 'This verification link is not valid. It may have already been used.',
+      arabic: 'رابط التأكيد غير صالح. ربما تم استخدامه من قبل.',
       accent: '#ef4444'
     }
   };
@@ -508,6 +597,7 @@ function verificationPage(status: 'ok' | 'invalid' | 'expired'): Response {
       <div style="width:56px;height:56px;border-radius:16px;margin:0 auto 16px;background:${view.accent}22;border:1px solid ${view.accent}66"></div>
       <h1 style="font-size:20px;margin:0 0 8px;color:${view.accent}">${view.title}</h1>
       <p style="font-size:14px;line-height:1.6;color:#94a3b8;margin:0">${view.message}</p>
+      <p dir="rtl" lang="ar" style="font-size:14px;line-height:1.9;color:#cbd5e1;border-top:1px solid #334155;padding-top:14px;margin:14px 0 0">${view.arabic}</p>
     </div>
   </div>
 </body></html>`;
@@ -539,24 +629,24 @@ function constantTimeToken(value: string, expected: string): boolean {
 
 function validatePasswordForLogin(value: unknown): string {
   if (typeof value !== 'string' || value.length < 1 || value.length > 256) {
-    throw new HttpError(400, 'A password is required.');
+    throw new HttpError(400, 'password_required');
   }
   return value;
 }
 
 function validCurrency(value: unknown): string {
   if (value === undefined) return 'USD';
-  if (typeof value !== 'string' || !/^[A-Z]{3}$/.test(value)) throw new HttpError(400, 'Currency must be an ISO 4217 code.');
+  if (typeof value !== 'string' || !/^[A-Z]{3}$/.test(value)) throw new HttpError(400, 'invalid_currency');
   return value;
 }
 
 function validTimezone(value: unknown): string {
   if (value === undefined) return 'UTC';
-  if (typeof value !== 'string' || value.length > 64) throw new HttpError(400, 'Invalid time zone.');
+  if (typeof value !== 'string' || value.length > 64) throw new HttpError(400, 'invalid_timezone');
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: value });
   } catch {
-    throw new HttpError(400, 'Invalid time zone.');
+    throw new HttpError(400, 'invalid_timezone');
   }
   return value;
 }
@@ -564,7 +654,7 @@ function validTimezone(value: unknown): string {
 function optionalProfileValue(value: unknown, field: string, maxLength: number): string | null {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string' || value.trim().length > maxLength) {
-    throw new HttpError(400, `Invalid ${field.toLowerCase()}.`);
+    throw new HttpError(400, 'invalid_field', { field });
   }
   const normalized = value.trim();
   return normalized || null;

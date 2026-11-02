@@ -1,4 +1,5 @@
 import { AuthEnv } from './security';
+import { ServerLanguage, normalizeLanguage, translateDocument } from './i18n';
 
 export type EmailProvider = 'resend' | 'cloudflare';
 
@@ -55,7 +56,7 @@ export function appBaseUrl(env: AuthEnv, request?: Request): string {
 
 export async function sendTransactionalEmail(env: AuthEnv, email: TransactionalEmail): Promise<EmailResult> {
   const config = resolveConfig(env);
-  if (!config) return { sent: false, error: 'Email delivery is not configured.' };
+  if (!config) return { sent: false, error: 'email_not_configured' };
 
   try {
     if (config.provider === 'resend') {
@@ -74,7 +75,7 @@ export async function sendTransactionalEmail(env: AuthEnv, email: TransactionalE
         })
       });
       if (!response.ok) {
-        return { sent: false, provider: 'resend', error: `Resend responded with ${response.status}.` };
+        return { sent: false, provider: 'resend', error: `resend_status_${response.status}` };
       }
       return { sent: true, provider: 'resend' };
     }
@@ -97,56 +98,66 @@ export async function sendTransactionalEmail(env: AuthEnv, email: TransactionalE
       }
     );
     if (!response.ok) {
-      return { sent: false, provider: 'cloudflare', error: `Cloudflare Email Service responded with ${response.status}.` };
+      return { sent: false, provider: 'cloudflare', error: `cloudflare_email_status_${response.status}` };
     }
     return { sent: true, provider: 'cloudflare' };
   } catch (error) {
     return {
       sent: false,
       provider: config.provider,
-      error: error instanceof Error ? error.message : 'Unknown email delivery error.'
+      error: error instanceof Error ? error.message : 'unknown_email_delivery_error'
     };
   }
 }
 
+/**
+ * The sign-up confirmation email. It is written in the language the person
+ * registered with, never in a mixed bilingual blob.
+ */
 export async function sendVerificationEmail(
   env: AuthEnv,
-  input: { to: string; name: string; link: string; businessName: string }
+  input: { to: string; name: string; link: string; businessName: string; language?: string }
 ): Promise<EmailResult> {
-  const greeting = input.name ? `Hi ${input.name},` : 'Hi,';
-  const text = [
-    greeting,
-    '',
-    `Confirm your email address to activate the 14-day free trial for ${input.businessName} on NileLink Stock.`,
-    '',
-    `Verify your email: ${input.link}`,
-    '',
-    'This link expires in 24 hours. If you did not create this account, you can ignore this email.'
-  ].join('\n');
+  const language = normalizeLanguage(input.language);
+  const t = (key: string, values?: Record<string, unknown>) => translateDocument(language, key, values);
+  const greeting = input.name
+    ? language === 'ar'
+      ? `مرحبًا ${input.name}،`
+      : `Hi ${input.name},`
+    : language === 'ar'
+      ? 'مرحبًا،'
+      : 'Hi,';
+
+  const subject = t('email.tenant.subject');
+  const body = t('email.tenant.body', { businessName: input.businessName });
+  const button = t('email.tenant.button');
+  const paste = t('email.tenant.pasteLink');
+  const expiry = t('email.tenant.expiry');
+
+  const text = [greeting, '', body, '', `${paste} ${input.link}`, '', expiry].join('\n');
+
+  const dir = language === 'ar' ? 'rtl' : 'ltr';
   const html = `<!doctype html>
-<html><body style="margin:0;background:#0f172a;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#e2e8f0">
+<html lang="${language}" dir="${dir}"><body style="margin:0;background:#0f172a;font-family:${language === 'ar' ? "'Cairo','Tajawal','Segoe UI',sans-serif" : "'Plus Jakarta Sans','Segoe UI',Roboto,Helvetica,Arial,sans-serif"};color:#e2e8f0">
   <div style="max-width:560px;margin:0 auto;padding:32px 24px">
-    <div style="font-size:20px;font-weight:800;color:#f59e0b;letter-spacing:-0.02em">NileLink Stock</div>
-    <h1 style="font-size:20px;margin:24px 0 8px">Confirm your email address</h1>
-    <p style="font-size:14px;line-height:1.6;color:#94a3b8">${escapeHtml(greeting)}</p>
-    <p style="font-size:14px;line-height:1.6;color:#cbd5e1">
-      Confirm your email address to activate the 14-day free trial for
-      <strong style="color:#e2e8f0">${escapeHtml(input.businessName)}</strong>.
+    <div style="font-size:20px;font-weight:800;color:#f59e0b;letter-spacing:0">NileLink Stock</div>
+    <h1 style="font-size:20px;margin:24px 0 8px">${escapeHtml(t('email.tenant.header'))}</h1>
+    <p style="font-size:14px;line-height:1.8;color:#94a3b8">${escapeHtml(greeting)}</p>
+    <p style="font-size:14px;line-height:1.8;color:#cbd5e1">
+      ${escapeHtml(body).replace(
+        escapeHtml(input.businessName),
+        `<strong style="color:#e2e8f0">${escapeHtml(input.businessName)}</strong>`
+      )}
     </p>
     <p style="margin:28px 0">
-      <a href="${escapeHtml(input.link)}" style="display:inline-block;background:#f59e0b;color:#0f172a;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:12px">Verify my email</a>
+      <a href="${escapeHtml(input.link)}" style="display:inline-block;background:#f59e0b;color:#0f172a;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:12px">${escapeHtml(button)}</a>
     </p>
-    <p style="font-size:12px;line-height:1.6;color:#64748b">Or paste this link into your browser:<br>${escapeHtml(input.link)}</p>
-    <p style="font-size:12px;line-height:1.6;color:#64748b">This link expires in 24 hours. If you did not create this account, you can safely ignore this email.</p>
+    <p style="font-size:12px;line-height:1.8;color:#64748b">${escapeHtml(paste)}<br><bdi>${escapeHtml(input.link)}</bdi></p>
+    <p style="font-size:12px;line-height:1.8;color:#64748b">${escapeHtml(expiry)}</p>
   </div>
 </body></html>`;
 
-  return sendTransactionalEmail(env, {
-    to: input.to,
-    subject: `Confirm your email to activate your NileLink Stock trial`,
-    html,
-    text
-  });
+  return sendTransactionalEmail(env, { to: input.to, subject, html, text });
 }
 
 function escapeHtml(value: string): string {
@@ -159,62 +170,131 @@ function escapeHtml(value: string): string {
 }
 
 /**
- * Bilingual (English + Arabic) confirmation email sent to a team member when
- * the Owner or Manager asks them to verify the work email on their profile.
+ * The work-email confirmation sent to a team member when the Owner or Manager
+ * asks them to verify the address on their profile. It is written in the
+ * recipient's own language.
  */
 export async function sendEmployeeVerificationEmail(
   env: AuthEnv,
-  input: { to: string; name: string; link: string; businessName: string }
+  input: { to: string; name: string; link: string; businessName: string; language?: string }
 ): Promise<EmailResult> {
-  const greeting = input.name ? `Hi ${input.name},` : 'Hi,';
-  const text = [
-    greeting,
-    '',
-    `${input.businessName} added this email address to your staff profile on NileLink Stock.`,
-    'Confirm that this is your email address so your manager can mark you as verified.',
-    '',
-    `Confirm your email: ${input.link}`,
-    '',
-    'This link expires in 24 hours. If you did not expect this email you can ignore it.',
-    '',
-    '—',
-    `أضاف ${input.businessName} هذا البريد الإلكتروني إلى ملفك الوظيفي في NileLink Stock.`,
-    'يرجى التأكد أن هذا هو بريدك الإلكتروني ليتم اعتمادك من قبل مديرك.',
-    '',
-    `تأكيد البريد الإلكتروني: ${input.link}`,
-    'تنتهي صلاحية هذا الرابط خلال ٢٤ ساعة.'
-  ].join('\n');
+  const language = normalizeLanguage(input.language);
+  const t = (key: string, values?: Record<string, unknown>) => translateDocument(language, key, values);
+
+  const greeting = input.name
+    ? language === 'ar'
+      ? `مرحبًا ${input.name}،`
+      : `Hi ${input.name},`
+    : language === 'ar'
+      ? 'مرحبًا،'
+      : 'Hi,';
+
+  const subject = t('email.employee.subject');
+  const body = t('email.employee.body', { businessName: input.businessName });
+  const textBody = t('email.employee.text');
+  const button = t('email.employee.button');
+  const expiry = t('email.employee.expiry');
+  const ignore = t('email.employee.ignore');
+
+  const text = [greeting, '', body, textBody, '', `${t('email.employee.linkLabel', { link: '' })} ${input.link}`, '', expiry, ignore].join('\n');
+
+  const dir = language === 'ar' ? 'rtl' : 'ltr';
   const html = `<!doctype html>
-<html><body style="margin:0;background:#0f172a;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#e2e8f0">
+<html lang="${language}" dir="${dir}"><body style="margin:0;background:#0f172a;font-family:${language === 'ar' ? "'Cairo','Tajawal','Segoe UI',sans-serif" : "'Plus Jakarta Sans','Segoe UI',Roboto,Helvetica,Arial,sans-serif"};color:#e2e8f0">
   <div style="max-width:560px;margin:0 auto;padding:32px 24px">
-    <div style="font-size:20px;font-weight:800;color:#f59e0b;letter-spacing:-0.02em">NileLink Stock</div>
-    <h1 style="font-size:20px;margin:24px 0 8px">Confirm your work email</h1>
-    <p style="font-size:14px;line-height:1.6;color:#94a3b8">${escapeHtml(greeting)}</p>
-    <p style="font-size:14px;line-height:1.6;color:#cbd5e1">
-      <strong style="color:#e2e8f0">${escapeHtml(input.businessName)}</strong> added this email address to your
-      staff profile. Confirm it so your manager can mark you as verified.
+    <div style="font-size:20px;font-weight:800;color:#f59e0b;letter-spacing:0">NileLink Stock</div>
+    <h1 style="font-size:20px;margin:24px 0 8px">${escapeHtml(t('email.employee.header'))}</h1>
+    <p style="font-size:14px;line-height:1.8;color:#94a3b8">${escapeHtml(greeting)}</p>
+    <p style="font-size:14px;line-height:1.8;color:#cbd5e1">
+      ${escapeHtml(body).replace(
+        escapeHtml(input.businessName),
+        `<strong style="color:#e2e8f0">${escapeHtml(input.businessName)}</strong>`
+      )}
     </p>
+    <p style="font-size:14px;line-height:1.8;color:#cbd5e1">${escapeHtml(textBody)}</p>
     <p style="margin:28px 0">
-      <a href="${escapeHtml(input.link)}" style="display:inline-block;background:#f59e0b;color:#0f172a;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:12px">Confirm my email</a>
+      <a href="${escapeHtml(input.link)}" style="display:inline-block;background:#f59e0b;color:#0f172a;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:12px">${escapeHtml(button)}</a>
     </p>
-    <p style="font-size:12px;line-height:1.6;color:#64748b">This link expires in 24 hours.</p>
-    <hr style="border:none;border-top:1px solid #1e293b;margin:28px 0">
-    <h2 dir="rtl" style="font-size:18px;margin:0 0 8px;color:#f59e0b">تأكيد بريد العمل</h2>
-    <p dir="rtl" style="font-size:14px;line-height:1.8;color:#cbd5e1;margin:0 0 20px">
-      أضاف <strong style="color:#e2e8f0">${escapeHtml(input.businessName)}</strong> هذا البريد الإلكتروني إلى ملفك
-      الوظيفي. يرجى التأكيد ليتم اعتمادك من قبل مديرك.
-    </p>
-    <p style="margin:0 0 20px">
-      <a href="${escapeHtml(input.link)}" dir="rtl" style="display:inline-block;background:#f59e0b;color:#0f172a;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:12px">تأكيد بريدي</a>
-    </p>
-    <p dir="rtl" style="font-size:12px;line-height:1.8;color:#64748b;margin:0">تنتهي صلاحية هذا الرابط خلال ٢٤ ساعة.</p>
+    <p style="font-size:12px;line-height:1.8;color:#64748b">${escapeHtml(expiry)}</p>
+    <p style="font-size:12px;line-height:1.8;color:#64748b">${escapeHtml(ignore)}</p>
   </div>
 </body></html>`;
 
-  return sendTransactionalEmail(env, {
-    to: input.to,
-    subject: 'Confirm your work email · تأكيد بريد العمل',
-    html,
-    text
-  });
+  return sendTransactionalEmail(env, { to: input.to, subject, html, text });
+}
+
+/**
+ * Sends an activation code to the business owner. The code is printed in a
+ * monospace block so it survives copy/paste from email clients.
+ */
+export async function sendLicenseCodeEmail(
+  env: AuthEnv,
+  input: {
+    to: string;
+    businessName: string;
+    planName: string;
+    months: number;
+    code: string;
+    expiresAt: string;
+    language?: string;
+  }
+): Promise<EmailResult> {
+  const language = normalizeLanguage(input.language);
+  const arabic = language === 'ar';
+  const subject = arabic
+    ? `كود تفعيل NileLink Stock — ${input.businessName}`
+    : `NileLink Stock activation code — ${input.businessName}`;
+  const title = arabic ? 'كود التفعيل الخاص بك' : 'Your activation code';
+  const intro = arabic
+    ? `تم إصدار كود تفعيل لـ ${input.businessName} على خطة ${input.planName} لمدة ${input.months} شهرًا.`
+    : `An activation code was issued for ${input.businessName} on the ${input.planName} plan for ${input.months} month(s).`;
+  const how = arabic
+    ? 'أدخل الكود من شاشة «الخطة والفواتير» داخل التطبيق. الكود مرتبط بحسابك ولا يمكن استخدامه لحساب آخر.'
+    : 'Enter the code on the Plan & Billing screen inside the app. The code is bound to your workspace and cannot be used by another account.';
+  const expiry = arabic
+    ? `ينتهي صلاحية الكود في ${input.expiresAt}.`
+    : `The code expires on ${input.expiresAt}.`;
+  const dir = arabic ? 'rtl' : 'ltr';
+  const text = [intro, '', input.code, '', how, expiry].join('\n');
+  const html = `<!doctype html>
+<html lang="${language}" dir="${dir}"><body style="margin:0;background:#0f172a;font-family:${arabic ? "'Cairo','Tajawal','Segoe UI',sans-serif" : "'Plus Jakarta Sans','Segoe UI',Roboto,Helvetica,Arial,sans-serif"};color:#e2e8f0">
+  <div style="max-width:560px;margin:0 auto;padding:32px 24px">
+    <div style="font-size:20px;font-weight:800;color:#f59e0b">NileLink Stock</div>
+    <h1 style="font-size:20px;margin:24px 0 8px">${escapeHtml(title)}</h1>
+    <p style="font-size:14px;line-height:1.8;color:#cbd5e1">${escapeHtml(intro)}</p>
+    <pre style="white-space:pre-wrap;word-break:break-all;background:#1e293b;border:1px solid #334155;border-radius:12px;padding:16px;font-size:13px;color:#fbbf24">${escapeHtml(input.code)}</pre>
+    <p style="font-size:14px;line-height:1.8;color:#cbd5e1">${escapeHtml(how)}</p>
+    <p style="font-size:12px;line-height:1.8;color:#64748b">${escapeHtml(expiry)}</p>
+  </div>
+</body></html>`;
+  return sendTransactionalEmail(env, { to: input.to, subject, html, text });
+}
+
+/** Acknowledgement for a support request submitted from the app. */
+export async function sendSupportAckEmail(
+  env: AuthEnv,
+  input: { to: string; name: string; ticketNumber: string; subject: string; language?: string }
+): Promise<EmailResult> {
+  const language = normalizeLanguage(input.language);
+  const arabic = language === 'ar';
+  const subject = arabic
+    ? `تم استلام طلب الدعم ${input.ticketNumber}`
+    : `Support request ${input.ticketNumber} received`;
+  const intro = arabic
+    ? `مرحبًا ${input.name}، استلمنا طلبك بخصوص «${input.subject}».`
+    : `Hi ${input.name}, we received your request about “${input.subject}”.`;
+  const body = arabic
+    ? `رقم التذكرة: ${input.ticketNumber}. سيرد فريق الدعم على البريد المسجل خلال يوم عمل واحد.`
+    : `Ticket number: ${input.ticketNumber}. Our support team will reply to this email within one business day.`;
+  const dir = arabic ? 'rtl' : 'ltr';
+  const html = `<!doctype html>
+<html lang="${language}" dir="${dir}"><body style="margin:0;background:#0f172a;font-family:${arabic ? "'Cairo','Tajawal','Segoe UI',sans-serif" : "'Plus Jakarta Sans','Segoe UI',Roboto,Helvetica,Arial,sans-serif"};color:#e2e8f0">
+  <div style="max-width:560px;margin:0 auto;padding:32px 24px">
+    <div style="font-size:20px;font-weight:800;color:#f59e0b">NileLink Stock</div>
+    <h1 style="font-size:20px;margin:24px 0 8px">${escapeHtml(subject)}</h1>
+    <p style="font-size:14px;line-height:1.8;color:#cbd5e1">${escapeHtml(intro)}</p>
+    <p style="font-size:14px;line-height:1.8;color:#94a3b8">${escapeHtml(body)}</p>
+  </div>
+</body></html>`;
+  return sendTransactionalEmail(env, { to: input.to, subject, html, text: `${intro}\n\n${body}` });
 }
