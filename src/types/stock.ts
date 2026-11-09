@@ -260,6 +260,10 @@ export interface CafeTenant {
   welcome?: TenantWelcome;
   trialStart?: string;
   trialEnd?: string;
+  locationLat?: number | null;
+  locationLng?: number | null;
+  geofenceRadiusMeters?: number;
+  requireLocationForShift?: boolean;
 }
 
 export interface LicenseInfo {

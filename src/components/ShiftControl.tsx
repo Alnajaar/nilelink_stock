@@ -77,7 +77,29 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
   const action = async (next: 'clock_in' | 'clock_out' | 'start_break' | 'end_break') => {
     setBusy(true);
     try {
-      await ApiService.recordClockAction({ tenantId, action: next });
+      let lat: number | undefined;
+      let lng: number | undefined;
+      if (next === 'clock_in' && typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+        try {
+          const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              enableHighAccuracy: true,
+              timeout: 10_000,
+              maximumAge: 0
+            })
+          );
+          lat = pos.coords.latitude;
+          lng = pos.coords.longitude;
+        } catch (geoErr: unknown) {
+          const geoError = geoErr as GeolocationPositionError;
+          if (geoError && geoError.code === 1) {
+            onShowToast('Location access is required to start your shift. Please allow location permissions in your browser.', 'err');
+            return;
+          }
+          // Timeout or position unavailable - let server decide if location is strictly required
+        }
+      }
+      await ApiService.recordClockAction({ tenantId, action: next, lat, lng });
       await refresh();
       onShowToast(
         next === 'clock_in'
@@ -89,7 +111,16 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
               : 'Break ended.'
       );
     } catch (reason) {
-      onShowToast(reason instanceof Error ? reason.message : 'Could not update your shift.', 'err');
+      const msg = reason instanceof Error ? reason.message : 'Could not update your shift.';
+      if (msg.includes('outside_geofence')) {
+        onShowToast('You are outside the business location range. You must be on-site to start your shift.', 'err');
+      } else if (msg.includes('location_required_for_clock_in')) {
+        onShowToast('Your location is required to start your shift. Please turn on GPS/location services.', 'err');
+      } else if (msg.includes('business_location_not_set')) {
+        onShowToast('Business location is not configured by the store owner yet.', 'err');
+      } else {
+        onShowToast(msg, 'err');
+      }
     } finally {
       setBusy(false);
     }

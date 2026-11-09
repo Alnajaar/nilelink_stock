@@ -9,11 +9,14 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
-    "test": "node --import tsx --test tests/security.test.ts tests/cloudflare-api.test.ts",
+    "test": "node --import tsx --test tests/security.test.ts tests/cloudflare-api.test.ts tests/geofence-shift.test.ts",
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "lint:eslint": "eslint --no-error-on-unmatched-pattern src functions scripts tests --max-warnings 0",
+    "release:verify-local": "node scripts/release-verify-local.mjs",
+    "release:build": "node scripts/release-build.mjs"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
@@ -38,6 +41,7 @@
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
     "sharp": "^0.35.5",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",

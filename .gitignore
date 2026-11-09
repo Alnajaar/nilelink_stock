@@ -8,3 +8,11 @@ coverage/
 *.log
 .env*
 !.env.example
+*.pid
+*.out
+playwright-report/
+test-results/
+.vscode/
+.kilo/
+.kombai/
+locales/
