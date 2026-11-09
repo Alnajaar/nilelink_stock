@@ -94,5 +94,5 @@ export function resolveInitialLanguage(accountLanguage?: string | null): Languag
   if (isLanguage(accountLanguage)) return accountLanguage;
   const stored = readStoredPreferences().language;
   if (stored) return stored;
-  return detectDeviceLanguage();
+  return DEFAULT_PREFERENCES.language;
 }

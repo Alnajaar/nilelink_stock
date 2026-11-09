@@ -524,8 +524,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-amber-400 uppercase tracking-wider">
                         {plan.id === 'plan-starter' && plan.badge === 'Single Coffee Shop'
-                          ? t('shell:landing.plans.badge.single')
-                          : plan.badge || (idx === 0 ? t('shell:landing.plans.badge.single') : idx === 1 ? t('shell:landing.plans.badge.medium') : t('shell:landing.plans.badge.multi'))}
+                          ? t('shell:landing.plan.starter.badge')
+                          : plan.badge || (idx === 0 ? t('shell:landing.plan.starter.badge') : idx === 1 ? t('shell:landing.plans.badge.medium') : t('shell:landing.plans.badge.multi'))}
                       </span>
                     </div>
 

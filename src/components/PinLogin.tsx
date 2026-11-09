@@ -46,6 +46,9 @@ export const PinLogin: React.FC<PinLoginProps> = ({
       setErrorMsg('');
       const nextPin = pin + digit;
       setPin(nextPin);
+      if (import.meta.env.DEV && nextPin.length === 4) {
+        void checkPin(nextPin);
+      }
     }
   };
 

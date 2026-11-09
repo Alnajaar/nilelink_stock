@@ -412,7 +412,7 @@ export const ManageScreen: React.FC<ManageScreenProps> = ({
             <span className="text-[11px] text-slate-400">{t('admin:settings.section.welcomeHint')}</span>
           </div>
           <label className="block text-xs font-semibold text-slate-700">{t('admin:settings.field.welcomeTitle')}
-            <input value={welcomeForm.title} maxLength={160} placeholder={t('admin:settings.placeholder.welcomeTitle')}
+            <input value={welcomeForm.title} maxLength={160} placeholder={t('admin:settings.placeholder.welcomeTitle', { store: tenant.name })}
               onChange={e => setWelcomeForm({ ...welcomeForm, title: e.target.value })}
               className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" />
           </label>

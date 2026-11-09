@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   User,
   LogOut,
@@ -52,6 +53,7 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
   const { t, language, isRtl } = useI18n();
 
   if (!open) return null;
+  if (typeof document === 'undefined') return null;
 
   const roleLabel = (role: string): string => {
     switch (role) {
@@ -71,7 +73,7 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
     .join('')
     .toUpperCase();
 
-  return (
+  return createPortal(
     <div
       className={`fixed inset-0 z-50 ${open ? '' : 'pointer-events-none'}`}
       aria-hidden={!open}
@@ -151,7 +153,8 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

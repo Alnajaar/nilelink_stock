@@ -383,6 +383,50 @@ if (process.env.E2E_MODE === '1') {
     });
   });
 
+  app.get('/api/invite/:token', (req, res) => {
+    const token = req.params.token;
+    if (!token || token.length < 5) {
+      res.status(404).json({ error: 'invite_link_invalid' });
+      return;
+    }
+    res.json({
+      success: true,
+      invite: {
+        tenantName: 'Demo Specialty Roastery',
+        employeeName: 'New Team Member',
+        role: 'staff',
+        requiresPinSetup: true,
+        expiresAt: new Date(Date.now() + 86400000).toISOString()
+      }
+    });
+  });
+
+  app.post('/api/invite/:token', (_req, res) => {
+    res.json({
+      success: true,
+      user: {
+        id: 'emp-invited',
+        name: 'New Team Member',
+        role: 'staff',
+        email: 'staff@example.com'
+      },
+      tenant: tenantsDb[0]
+    });
+  });
+
+  app.post('/api/invite/:token/login', (_req, res) => {
+    res.json({
+      success: true,
+      user: {
+        id: 'emp-invited',
+        name: 'New Team Member',
+        role: 'staff',
+        email: 'staff@example.com'
+      },
+      tenant: tenantsDb[0]
+    });
+  });
+
   // A minimal worker so the browser never asks the dev server for a file
   // that is not there and complains about its MIME type.
   app.get('/sw.js', (_req, res) => {

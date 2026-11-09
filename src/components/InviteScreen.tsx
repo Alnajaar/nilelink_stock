@@ -71,7 +71,7 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ token, onAuthenticat
           <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center">
             {requiresSetup ? <UserPlus className="w-7 h-7 text-amber-400" /> : <KeyRound className="w-7 h-7 text-amber-400" />}
           </div>
-          <h1 className="mt-4 text-xl font-bold text-white">{t('people:invite.appTitle')}</h1>
+          <h2 className="mt-4 text-xl font-bold text-white">{t('people:invite.appTitle')}</h2>
           <p className="mt-1 text-sm text-slate-400">{t('people:invite.screen.tagline')}</p>
         </div>
 

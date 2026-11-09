@@ -112,7 +112,7 @@ export const Header: React.FC<HeaderProps> = ({
       {isExpiringSoon && (
         <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-200 px-4 py-1.5 text-xs text-center flex items-center justify-center gap-2">
           <span>{t('navigation:header.licenseExpiring', { days: license.daysLeft })}</span>
-          {isSuperAdmin && (
+          {Boolean(onOpenLicenseModal) && (
             <button
               onClick={onOpenLicenseModal}
               className="underline font-semibold hover:text-white ms-1"

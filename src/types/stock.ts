@@ -355,6 +355,10 @@ export interface CafeTenant {
   welcome?: TenantWelcome;
   trialStart?: string;
   trialEnd?: string;
+  locationLat?: number;
+  locationLng?: number;
+  geofenceRadiusMeters?: number;
+  requireLocationForShift?: boolean;
 }
 
 export interface LicenseInfo {

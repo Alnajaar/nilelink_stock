@@ -171,7 +171,7 @@ async function main() {
         const ok = response.status === route.status && isAppShell;
         console.log(`${ok ? 'PASS' : 'FAIL'} ${route.method ?? 'GET'} ${route.path} -> ${response.status}${isAppShell ? ' (SPA)' : ''}`);
         if (!ok) failed = true;
-      } catch (error) {
+      } catch {
         console.log(`FAIL GET ${route.path} -> request error`);
         failed = true;
       }

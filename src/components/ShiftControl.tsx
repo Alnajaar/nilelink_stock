@@ -80,7 +80,28 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
   const action = async (next: 'clock_in' | 'clock_out' | 'start_break' | 'end_break') => {
     setBusy(true);
     try {
-      await ApiService.recordClockAction({ tenantId, action: next });
+      if (next === 'clock_in') {
+        const getLocation = () => new Promise<{ lat: number; lng: number }>((resolve, reject) => {
+          if (!navigator.geolocation) {
+            reject(new Error(t('people:shift.error.locationUnavailable')));
+            return;
+          }
+          navigator.geolocation.getCurrentPosition(
+            pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+            err => {
+              if (err.code === err.PERMISSION_DENIED) {
+                reject(new Error(t('people:shift.error.locationPermissionDenied')));
+              } else {
+                reject(new Error(t('people:shift.error.locationUnavailable')));
+              }
+            }
+          );
+        });
+        const { lat, lng } = await getLocation();
+        await ApiService.recordClockAction({ tenantId, action: next, lat, lng });
+      } else {
+        await ApiService.recordClockAction({ tenantId, action: next });
+      }
       await refresh();
       onShowToast(
         next === 'clock_in'

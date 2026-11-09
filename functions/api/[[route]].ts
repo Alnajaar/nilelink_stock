@@ -57,6 +57,7 @@ import {
   readEmployeeVerification,
   startEmployeeVerification
 } from './_lib/employeeVerification';
+import { calculateDistanceMeters, isValidCoordinate } from '../../shared/geoMath';
 
 interface Env extends AuthEnv {}
 
@@ -97,6 +98,10 @@ interface TenantRow {
   welcomeJson?: string | null;
   trialStart?: string | null;
   trialEnd?: string | null;
+  locationLat?: number | null;
+  locationLng?: number | null;
+  geofenceRadiusMeters?: number | null;
+  requireLocationForShift?: number | null;
 }
 
 const PLAN_SELECT = `SELECT p.id, p.name, p.price_minor AS priceMinor, p.currency,
@@ -110,7 +115,10 @@ const TENANT_SELECT = `SELECT t.id, t.name, t.admin_email AS adminEmail,
   t.admin_phone AS adminPhone, t.city, t.plan_id AS planId, p.name AS plan,
   t.paid_until AS paidUntil, t.status, t.currency, t.created_at AS created,
   t.organization_id AS organizationId, t.is_multi_branch AS isMultiBranch,
-  t.welcome_json AS welcomeJson, t.trial_start AS trialStart, t.trial_end AS trialEnd
+  t.welcome_json AS welcomeJson, t.trial_start AS trialStart, t.trial_end AS trialEnd,
+  t.location_lat AS locationLat, t.location_lng AS locationLng,
+  t.geofence_radius_meters AS geofenceRadiusMeters,
+  t.require_location_for_shift AS requireLocationForShift
   FROM tenants t JOIN plans p ON p.id = t.plan_id`;
 
 export async function onRequest(context: {
@@ -1078,7 +1086,11 @@ function publicTenant(row: TenantRow) {
     isMultiBranch: Boolean(row.isMultiBranch),
     welcome: parseWelcome(row.welcomeJson),
     trialStart: row.trialStart || undefined,
-    trialEnd: row.trialEnd || undefined
+    trialEnd: row.trialEnd || undefined,
+    locationLat: row.locationLat ?? undefined,
+    locationLng: row.locationLng ?? undefined,
+    geofenceRadiusMeters: row.geofenceRadiusMeters ?? 100,
+    requireLocationForShift: Boolean(row.requireLocationForShift)
   };
 }
 
@@ -1104,7 +1116,11 @@ function redactedTenant(row: TenantRow) {
     isMultiBranch: Boolean(row.isMultiBranch),
     welcome: parseWelcome(row.welcomeJson),
     trialStart: undefined,
-    trialEnd: undefined
+    trialEnd: undefined,
+    locationLat: undefined,
+    locationLng: undefined,
+    geofenceRadiusMeters: row.geofenceRadiusMeters ?? 100,
+    requireLocationForShift: Boolean(row.requireLocationForShift)
   };
 }
 
@@ -1116,8 +1132,8 @@ async function updateTenant(
 ): Promise<Response> {
   const body = await readJson<Record<string, unknown>>(request, 1_000_000);
   const allowed = actor.role === 'platform_admin'
-    ? ['name', 'adminEmail', 'adminPhone', 'city', 'planId', 'paidUntil', 'status', 'currency', 'welcome']
-    : ['name', 'adminPhone', 'city', 'currency', 'welcome'];
+    ? ['name', 'adminEmail', 'adminPhone', 'city', 'planId', 'paidUntil', 'status', 'currency', 'welcome', 'locationLat', 'locationLng', 'geofenceRadiusMeters', 'requireLocationForShift']
+    : ['name', 'adminPhone', 'city', 'currency', 'welcome', 'locationLat', 'locationLng', 'geofenceRadiusMeters', 'requireLocationForShift'];
   const keys = Object.keys(body);
   if (keys.length === 0 || keys.some(key => !allowed.includes(key))) {
     throw new HttpError(400, 'unsupported_tenant_fields');
@@ -1127,7 +1143,9 @@ async function updateTenant(
   const columnMap: Record<string, string> = {
     name: 'name', adminEmail: 'admin_email', adminPhone: 'admin_phone',
     city: 'city', planId: 'plan_id', paidUntil: 'paid_until', status: 'status',
-    currency: 'currency', welcome: 'welcome_json'
+    currency: 'currency', welcome: 'welcome_json',
+    locationLat: 'location_lat', locationLng: 'location_lng',
+    geofenceRadiusMeters: 'geofence_radius_meters', requireLocationForShift: 'require_location_for_shift'
   };
   for (const key of keys) {
     const value = body[key];
@@ -1145,6 +1163,35 @@ async function updateTenant(
       const serialized = JSON.stringify({ title, body: welcomeBody, imageUrl, highlights });
       fields.push('welcome_json = ?');
       values.push(serialized);
+      continue;
+    }
+    if (key === 'locationLat' || key === 'locationLng') {
+      if (value !== null && (typeof value !== 'number' || !Number.isFinite(value))) {
+        throw new HttpError(400, 'invalid_coordinate', { field: key });
+      }
+      if (key === 'locationLat' && value !== null && (value < -90 || value > 90)) {
+        throw new HttpError(400, 'latitude_out_of_range');
+      }
+      if (key === 'locationLng' && value !== null && (value < -180 || value > 180)) {
+        throw new HttpError(400, 'longitude_out_of_range');
+      }
+      fields.push(`${columnMap[key]} = ?`);
+      values.push(value);
+      continue;
+    }
+    if (key === 'geofenceRadiusMeters') {
+      const radius = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : null;
+      if (radius === null || radius < 10 || radius > 50_000) {
+        throw new HttpError(400, 'invalid_geofence_radius');
+      }
+      fields.push('geofence_radius_meters = ?');
+      values.push(radius);
+      continue;
+    }
+    if (key === 'requireLocationForShift') {
+      const boolVal = value === true || value === 1 ? 1 : 0;
+      fields.push('require_location_for_shift = ?');
+      values.push(boolVal);
       continue;
     }
     if (typeof value !== 'string' || value.length > 254) throw new HttpError(400, 'invalid_field', { field: key });
@@ -2265,7 +2312,9 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
         COALESCE(te.pay_type, e.pay_type) AS payType,
         COALESCE(te.pay_rate_minor, e.pay_rate_minor) AS payRateMinor,
         COALESCE(te.pay_period, e.pay_period) AS payPeriod,
-        COALESCE(te.currency, e.currency) AS currency
+        COALESCE(te.currency, e.currency) AS currency,
+        te.clock_in_lat AS clockInLat, te.clock_in_lng AS clockInLng,
+        te.clock_in_distance_meters AS clockInDistanceMeters
        FROM time_entries te JOIN employees e ON e.id = te.employee_id AND e.tenant_id = te.tenant_id
        WHERE te.tenant_id = ? AND te.clock_in >= ? AND te.clock_in < ?
        ORDER BY te.clock_in DESC LIMIT 1000`
@@ -2319,21 +2368,54 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     const stamp = now.toISOString();
     if (body.action === 'clock_in') {
       if (active) throw new HttpError(409, 'shift_already_open');
+      const tenantRow = await db.prepare(
+        `SELECT location_lat AS locationLat, location_lng AS locationLng,
+                geofence_radius_meters AS geofenceRadiusMeters,
+                require_location_for_shift AS requireLocationForShift
+         FROM tenants WHERE id = ?`
+      ).bind(user.tenantId).first<{
+        locationLat: number | null;
+        locationLng: number | null;
+        geofenceRadiusMeters: number | null;
+        requireLocationForShift: number;
+      }>();
+
+      let distanceMeters: number | null = null;
+      const clientLat = typeof (body as Record<string, unknown>).lat === 'number' && Number.isFinite((body as Record<string, unknown>).lat)
+        ? (body as Record<string, unknown>).lat as number
+        : null;
+      const clientLng = typeof (body as Record<string, unknown>).lng === 'number' && Number.isFinite((body as Record<string, unknown>).lng)
+        ? (body as Record<string, unknown>).lng as number
+        : null;
+
+      if (tenantRow && Number(tenantRow.requireLocationForShift) === 1 && tenantRow.locationLat != null && tenantRow.locationLng != null) {
+        if (clientLat === null || clientLng === null || !isValidCoordinate(clientLat, clientLng)) {
+          throw new HttpError(400, 'location_required_for_clock_in');
+        }
+        distanceMeters = calculateDistanceMeters(clientLat, clientLng, tenantRow.locationLat, tenantRow.locationLng);
+        const maxAllowed = tenantRow.geofenceRadiusMeters ?? 100;
+        if (distanceMeters > maxAllowed) {
+          throw new HttpError(403, 'outside_geofence', { distanceMeters, maxAllowed });
+        }
+      }
+
       const entryId = id();
       await db.prepare(
         `INSERT INTO time_entries
          (id, tenant_id, employee_id, branch_id, clock_in, status, created_at, updated_at,
-          pay_type, pay_rate_minor, pay_period, currency)
-         SELECT ?, e.tenant_id, e.id, ?, ?, 'open', ?, ?, e.pay_type, e.pay_rate_minor, e.pay_period, e.currency
+          pay_type, pay_rate_minor, pay_period, currency,
+          clock_in_lat, clock_in_lng, clock_in_distance_meters)
+         SELECT ?, e.tenant_id, e.id, ?, ?, 'open', ?, ?, e.pay_type, e.pay_rate_minor, e.pay_period, e.currency,
+                ?, ?, ?
          FROM employees e
          WHERE e.tenant_id = ? AND e.id = ? AND e.active = 1`
-      ).bind(entryId, optionalId(body.branchId), stamp, stamp, stamp, user.tenantId, user.employeeId).run();
+      ).bind(entryId, optionalId(body.branchId), stamp, stamp, stamp, clientLat, clientLng, distanceMeters, user.tenantId, user.employeeId).run();
       const createdEntry = await db.prepare(
         'SELECT id FROM time_entries WHERE id = ? AND tenant_id = ?'
       ).bind(entryId, user.tenantId).first<{ id: string }>();
       if (!createdEntry) throw new HttpError(403, 'employee_account_required');
-      await audit(db, user.id, user.tenantId, 'time.clock_in', 'time_entry', entryId, { at: stamp });
-      return json({ success: true, action: body.action, entryId, timestamp: stamp }, 201);
+      await audit(db, user.id, user.tenantId, 'time.clock_in', 'time_entry', entryId, { at: stamp, lat: clientLat, lng: clientLng, distanceMeters });
+      return json({ success: true, action: body.action, entryId, timestamp: stamp, distanceMeters }, 201);
     }
     if (!active) throw new HttpError(409, 'no_open_shift');
     if (body.action === 'start_break') {

@@ -22,7 +22,7 @@ if (!tenantId || !branchId || !pin) {
 
 const origin = new URL(base).origin;
 let token = '';
-let registerSessionId = '';
+let registerSessionId;
 
 async function call(path, { method = 'GET', body, override } = {}) {
   const headers = { origin, accept: 'application/json' };
@@ -35,7 +35,7 @@ async function call(path, { method = 'GET', body, override } = {}) {
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const text = await response.text();
-  let data = {};
+  let data;
   try { data = JSON.parse(text); } catch { data = { raw: text }; }
   return { status: response.status, data };
 }
@@ -89,7 +89,7 @@ const taxMinor = item.taxInclusive
   : Math.round((amount * rate) / 10000);
 const totalMinor = item.taxInclusive ? amount : amount + taxMinor;
 const saleId = crypto.randomUUID();
-const sale = step('post sale', await call('/api/pos/sales', {
+step('post sale', await call('/api/pos/sales', {
   method: 'POST',
   body: {
     tenantId, branchId, registerSessionId, saleId,

@@ -56,6 +56,9 @@ export interface WorkforceTimeEntry {
   overtimeReviewedBy?: string | null;
   overtimeReviewedAt?: string | null;
   grossPayMinor?: number | null;
+  clockInLat?: number | null;
+  clockInLng?: number | null;
+  clockInDistanceMeters?: number | null;
   currency?: string;
 }
 
@@ -595,6 +598,8 @@ export class ApiService {
   public static async recordClockAction(input: {
     tenantId: string;
     action: 'clock_in' | 'clock_out' | 'start_break' | 'end_break';
+    lat?: number;
+    lng?: number;
   }): Promise<void> {
     const response = await fetch(`${this.baseUrl}/workforce/clock`, {
       method: 'POST',
