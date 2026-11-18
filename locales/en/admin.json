@@ -541,5 +541,17 @@
   "templates.toast.blankDownloaded": "Blank Excel template downloaded!",
   "templates.toast.catalogExported": "Ready-made cafe catalog exported as Excel (.xlsx)!",
   "templates.toast.imported": "Successfully imported {count} items into {cafeName}!",
-  "templates.toast.parsed": "Parsed {count} items from spreadsheet. Review below!"
+  "templates.toast.parsed": "Parsed {count} items from spreadsheet. Review below!",
+  "settings.geofence.title": "Business Location & Geofence",
+  "settings.geofence.subtitle": "Set your business location so employees can only start their shift within range (around 100 meters).",
+  "settings.geofence.latitude": "Latitude",
+  "settings.geofence.longitude": "Longitude",
+  "settings.geofence.latPlaceholder": "e.g. 24.7136",
+  "settings.geofence.lngPlaceholder": "e.g. 46.6753",
+  "settings.geofence.useCurrentLocation": "Use My Current Location",
+  "settings.geofence.radius": "Allowed radius (meters)",
+  "settings.geofence.require": "Require location for shift clock-in",
+  "settings.geofence.warning": "⚠ Set your business location above before enabling this feature.",
+  "settings.geofence.notAvailable": "Geolocation is not available on this device.",
+  "settings.geofence.failed": "Could not get your location. Enable location services and try again."
 }

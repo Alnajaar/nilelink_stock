@@ -1,6 +1,7 @@
 import React, { FormEvent, useState } from 'react';
 import { ArrowLeft, KeyRound, CheckCircle2, AlertCircle } from 'lucide-react';
 import { ApiService } from '../services/apiService';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface ResetPasswordProps {
   token: string;
@@ -8,6 +9,7 @@ interface ResetPasswordProps {
 }
 
 export const ResetPassword: React.FC<ResetPasswordProps> = ({ token, onBackToLogin }) => {
+  const { t } = useI18n();
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -17,11 +19,11 @@ export const ResetPassword: React.FC<ResetPasswordProps> = ({ token, onBackToLog
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (newPassword.length < 14) {
-      setError('Password must be at least 14 characters.');
+      setError(t('auth:passwordMustBe14'));
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError('Passwords do not match.');
+      setError(t('auth:passwordMismatch'));
       return;
     }
     setBusy(true);
@@ -43,16 +45,16 @@ export const ResetPassword: React.FC<ResetPasswordProps> = ({ token, onBackToLog
           <div className="mx-auto mb-4 w-14 h-14 rounded-2xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/40 flex items-center justify-center">
             <CheckCircle2 className="w-7 h-7" />
           </div>
-          <h1 className="text-xl font-bold">Password reset</h1>
+          <h1 className="text-xl font-bold">{t('auth:resetSuccessTitle')}</h1>
           <p className="text-sm text-slate-400">
-            Your password has been updated successfully. You can now sign in with your new password.
+            {t('auth:resetSuccessBody')}
           </p>
           <button
             type="button"
             onClick={onBackToLogin}
             className="w-full h-11 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-sm font-bold flex items-center justify-center gap-2"
           >
-            <KeyRound className="w-4 h-4" /> Go to sign in
+            <KeyRound className="w-4 h-4" /> {t('auth:goToSignIn')}
           </button>
         </div>
       </main>
@@ -63,17 +65,17 @@ export const ResetPassword: React.FC<ResetPasswordProps> = ({ token, onBackToLog
     <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
       <form onSubmit={submit} className="w-full max-w-md rounded-3xl border border-slate-800 bg-slate-900 p-7 shadow-2xl space-y-5">
         <button type="button" onClick={onBackToLogin} className="text-xs text-slate-400 hover:text-white flex items-center gap-2">
-          <ArrowLeft className="w-4 h-4 rtl-flip" /> Back to sign in
+          <ArrowLeft className="w-4 h-4 rtl-flip" /> {t('auth:backToSignIn')}
         </button>
         <div className="text-center">
           <div className="mx-auto mb-4 w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-400 flex items-center justify-center">
             <KeyRound className="w-7 h-7" />
           </div>
-          <h1 className="text-xl font-bold">Set a new password</h1>
-          <p className="text-sm text-slate-400 mt-1">Choose a strong password (at least 14 characters).</p>
+          <h1 className="text-xl font-bold">{t('auth:setNewPasswordTitle')}</h1>
+          <p className="text-sm text-slate-400 mt-1">{t('auth:setNewPasswordSubtitle')}</p>
         </div>
         <label className="block text-xs font-semibold text-slate-300">
-          New password
+          {t('auth:newPassword')}
           <input
             autoComplete="new-password"
             required
@@ -85,7 +87,7 @@ export const ResetPassword: React.FC<ResetPasswordProps> = ({ token, onBackToLog
           />
         </label>
         <label className="block text-xs font-semibold text-slate-300">
-          Confirm new password
+          {t('auth:confirmPassword')}
           <input
             autoComplete="new-password"
             required
@@ -105,7 +107,7 @@ export const ResetPassword: React.FC<ResetPasswordProps> = ({ token, onBackToLog
           disabled={busy}
           className="w-full h-11 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2"
         >
-          <KeyRound className="w-4 h-4" /> {busy ? 'Resetting…' : 'Reset password'}
+          <KeyRound className="w-4 h-4" /> {busy ? t('auth:busy') : t('auth:resetTitle')}
         </button>
       </form>
     </main>

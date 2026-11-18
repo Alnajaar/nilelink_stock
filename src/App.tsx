@@ -562,7 +562,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
       if ('needsRegistration' in result && result.needsRegistration) {
         setGoogleSignupData({ email: result.email, name: result.name, googleId: result.googleId });
         setAppMode('landing');
-        showToast('Please complete registration to activate your business.', 'ok');
+        showToast(t('auth:completeRegistrationRequired'), 'ok');
         return;
       }
       const user = result as SessionUser;

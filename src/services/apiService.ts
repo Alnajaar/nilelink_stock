@@ -60,9 +60,6 @@ export interface WorkforceTimeEntry {
   clockInLng?: number | null;
   clockInDistanceMeters?: number | null;
   currency?: string;
-  clockInLat?: number | null;
-  clockInLng?: number | null;
-  clockInDistanceMeters?: number | null;
 }
 
 export interface SessionUser {

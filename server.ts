@@ -8,6 +8,7 @@ import { createServer as createViteServer } from 'vite';
 import { DatabaseSync } from 'node:sqlite';
 import { onRequest } from './functions/api/[[route]].ts';
 import { D1Database, D1Statement, hashPassword } from './functions/api/_lib/security.ts';
+import { INITIAL_EMPLOYEES, INITIAL_STOCK_ITEMS, INITIAL_SUPPLIERS, INITIAL_TENANTS } from './src/data/initialData';
 
 dotenv.config();
 
@@ -230,6 +231,7 @@ app.all('/api/*', async (req, res) => {
 // in as each role and walk every screen in both languages.
 if (process.env.E2E_MODE === '1') {
   const E2E_COOKIE = 'nilelink_e2e_session';
+  const tenantsDb = INITIAL_TENANTS;
   const e2ePreferences = new Map<string, { language: string; numerals: string; calendar: string }>();
 
   const E2E_USERS: Record<string, { id: string; email: string; name: string; role: string }> = {

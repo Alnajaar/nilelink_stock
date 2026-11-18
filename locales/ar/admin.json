@@ -541,5 +541,17 @@
   "templates.toast.blankDownloaded": "تم تنزيل قالب Excel فارغ!",
   "templates.toast.catalogExported": "تم تصدير كتالوج المقهري الجاهز بصيغة Excel (.xlsx)!",
   "templates.toast.imported": "تم استيراد {count} صنفًا بنجاح إلى {cafeName}!",
-  "templates.toast.parsed": "تم تحليل {count} صنفًا من الملف. راجعها أدناه!"
+  "templates.toast.parsed": "تم تحليل {count} صنفًا من الملف. راجعها أدناه!",
+  "settings.geofence.title": "موقع المنشأة والنطاق الجغرافي",
+  "settings.geofence.subtitle": "حدد موقع المنشأة الجغرافي لتمكين الموظفين من تسجيل الحضور فقط داخل النطاق المحدد (حوالي 100 متر).",
+  "settings.geofence.latitude": "خط العرض",
+  "settings.geofence.longitude": "خط الطول",
+  "settings.geofence.latPlaceholder": "مثال: 24.7136",
+  "settings.geofence.lngPlaceholder": "مثال: 46.6753",
+  "settings.geofence.useCurrentLocation": "استخدام موقعي الحالي",
+  "settings.geofence.radius": "نصف القطر المسموح (بالأمتار)",
+  "settings.geofence.require": "إلزام تحديد الموقع لتسجيل الحضور",
+  "settings.geofence.warning": "⚠ يرجى تحديد موقع المنشأة أعلاه قبل تفعيل هذه الخاصية.",
+  "settings.geofence.notAvailable": "خدمة تحديد الموقع غير متوفرة على هذا الجهاز.",
+  "settings.geofence.failed": "تعذر الحصول على موقعك. يرجى تفعيل خدمة الموقع والمحاولة مرة أخرى."
 }

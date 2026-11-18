@@ -210,7 +210,7 @@ test('Google OAuth flow: account linking, needsRegistration, and register with g
     ownerName: 'Google User',
     email: 'google-owner@example.com',
     password: 'password-must-be-long-enough',
-    pin: '654321',
+    pin: '849204',
     planId: 'plan-pro',
     currency: 'USD',
     googleId: 'google-user-id-9988'

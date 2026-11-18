@@ -92,17 +92,16 @@ export const OwnerLogin: React.FC<OwnerLoginProps> = ({ onSubmit, onBack, google
             <div className="mx-auto mb-4 w-14 h-14 rounded-2xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/40 flex items-center justify-center">
               <CheckCircle2 className="w-7 h-7" />
             </div>
-            <h1 className="text-xl font-bold">Check your email</h1>
+            <h1 className="text-xl font-bold">{t('auth:resetSentTitle')}</h1>
             <p className="text-sm text-slate-400">
-              If an account exists for <span className="font-semibold text-slate-200">{forgotEmail.trim()}</span>,
-              we sent a password reset link. Check your inbox and follow the link.
+              {t('auth:resetSentBody', { email: forgotEmail.trim() })}
             </p>
             <button
               type="button"
               onClick={() => { setShowForgot(false); setForgotSent(false); setForgotEmail(''); }}
               className="w-full h-11 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-sm font-bold flex items-center justify-center gap-2"
             >
-              <ArrowLeft className="w-4 h-4 rtl-flip" /> Back to sign in
+              <ArrowLeft className="w-4 h-4 rtl-flip" /> {t('auth:backToSignIn')}
             </button>
           </div>
         </main>
@@ -113,17 +112,17 @@ export const OwnerLogin: React.FC<OwnerLoginProps> = ({ onSubmit, onBack, google
       <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
         <form onSubmit={submitForgot} className="w-full max-w-md rounded-3xl border border-slate-800 bg-slate-900 p-7 shadow-2xl space-y-5">
           <button type="button" onClick={() => setShowForgot(false)} className="text-xs text-slate-400 hover:text-white flex items-center gap-2">
-            <ArrowLeft className="w-4 h-4 rtl-flip" /> Back to sign in
+            <ArrowLeft className="w-4 h-4 rtl-flip" /> {t('auth:backToSignIn')}
           </button>
           <div className="text-center">
             <div className="mx-auto mb-4 w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-400 flex items-center justify-center">
               <Mail className="w-7 h-7" />
             </div>
-            <h1 className="text-xl font-bold">Reset your password</h1>
-            <p className="text-sm text-slate-400 mt-1">Enter the email address you used to register and we'll send you a reset link.</p>
+            <h1 className="text-xl font-bold">{t('auth:resetTitle')}</h1>
+            <p className="text-sm text-slate-400 mt-1">{t('auth:resetSubtitle')}</p>
           </div>
           <label className="block text-xs font-semibold text-slate-300">
-            Email address
+            {t('auth:email')}
             <input
               autoComplete="email"
               required
@@ -138,7 +137,7 @@ export const OwnerLogin: React.FC<OwnerLoginProps> = ({ onSubmit, onBack, google
             disabled={forgotBusy}
             className="w-full h-11 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2"
           >
-            <Mail className="w-4 h-4" /> {forgotBusy ? 'Sending…' : 'Send reset link'}
+            <Mail className="w-4 h-4" /> {forgotBusy ? t('auth:busy') : t('auth:sendResetLink')}
           </button>
         </form>
       </main>
@@ -174,7 +173,7 @@ export const OwnerLogin: React.FC<OwnerLoginProps> = ({ onSubmit, onBack, google
             onClick={() => { setShowForgot(true); setForgotEmail(email); }}
             className="text-xs text-amber-400/80 hover:text-amber-300 transition-colors"
           >
-            Forgot your password?
+            {t('auth:forgotPassword')}
           </button>
         </div>
         {error && <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
