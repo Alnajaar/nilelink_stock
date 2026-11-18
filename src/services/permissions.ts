@@ -18,6 +18,7 @@ import {
   isKnownRole,
   isViewId
 } from '../../shared/permissions';
+import { isViewAllowedForBusinessType } from '../businessTypes';
 
 export type { ApiRole, Permission, ViewId };
 export { PERMISSION_MATRIX, VIEW_PERMISSIONS, isViewId, isKnownRole };
@@ -32,9 +33,10 @@ export function can(role: string | null | undefined, permission: Permission): bo
   return canShared(normalizeRole(role), permission);
 }
 
-export function canAccessView(role: string | null | undefined, view: string): boolean {
+export function canAccessView(role: string | null | undefined, view: string, businessType?: string | null): boolean {
   if (!isViewId(view)) return false;
-  return can(role, VIEW_PERMISSIONS[view]);
+  return can(role, VIEW_PERMISSIONS[view]) &&
+    (businessType === undefined || isViewAllowedForBusinessType(businessType, view));
 }
 
 /** The business Owner (UI role `admin`) and the SaaS operator. */

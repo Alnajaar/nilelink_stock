@@ -17,6 +17,7 @@ import {
 import { StorageService, SyncStatusInfo } from '../services/storageService';
 import { IndexedDBService } from '../services/indexedDBService';
 import { PendingSyncAction } from '../types/stock';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface OfflineSyncModalProps {
   isOpen: boolean;
@@ -29,6 +30,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
   onClose,
   cafeId
 }) => {
+  const { t, formatTime } = useI18n();
   const [syncStatus, setSyncStatus] = useState<SyncStatusInfo>(StorageService.getSyncStatus());
   const [queue, setQueue] = useState<PendingSyncAction[]>([]);
   const [dbMetrics, setDbMetrics] = useState<{
@@ -75,10 +77,10 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
     setSyncFeedback(null);
     try {
       const res = await StorageService.syncPendingQueue(cafeId);
-      setSyncFeedback(`Successfully synced ${res.syncedCount} offline record(s) to cloud!`);
+      setSyncFeedback(t('sync:success.syncedCount', { count: res.syncedCount }));
       await loadData();
     } catch {
-      setSyncFeedback('Sync encountered a transient network issue. Will retry automatically.');
+      setSyncFeedback(t('sync:error.transient'));
     } finally {
       setIsSyncing(false);
     }
@@ -115,7 +117,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-slate-900">PWA Offline & IndexedDB Engine</h2>
+                <h2 className="text-base font-bold text-slate-900">{t('sync:offline.title')}</h2>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
                     syncStatus.isOnline
@@ -123,17 +125,18 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                       : 'bg-amber-100 text-amber-800'
                   }`}
                 >
-                  {syncStatus.isOnline ? 'Online (Connected)' : 'Offline (Local IndexedDB)'}
+                  {syncStatus.isOnline ? t('sync:status.online') : t('sync:status.offline')}
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Full offline inventory capability with automatic background sync
+                {t('sync:offline.subtitle')}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
             className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center"
+            aria-label={t('sync:a11y.close')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -150,7 +153,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
               onClick={() => setSyncFeedback(null)}
               className="text-emerald-700 hover:underline font-semibold text-[11px]"
             >
-              Dismiss
+              {t('sync:feedback.dismiss')}
             </button>
           </div>
         )}
@@ -162,29 +165,29 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
             <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 text-center">
               <div className="text-[11px] text-slate-500 font-medium flex items-center justify-center gap-1">
                 <Database className="w-3.5 h-3.5 text-blue-500" />
-                <span>IndexedDB</span>
+                <span>{t('sync:metric.indexeddb.label')}</span>
               </div>
               <div className="text-lg font-bold text-slate-900 mt-1">
-                {dbMetrics.dbSupported ? 'Active' : 'Fallback'}
+                {dbMetrics.dbSupported ? t('sync:metric.indexeddb.active') : t('sync:metric.indexeddb.fallback')}
               </div>
-              <div className="text-[10px] text-emerald-600 font-medium mt-0.5">Persistent</div>
+              <div className="text-[10px] text-emerald-600 font-medium mt-0.5">{t('sync:metric.indexeddb.persistent')}</div>
             </div>
 
             <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 text-center">
               <div className="text-[11px] text-slate-500 font-medium flex items-center justify-center gap-1">
                 <Layers className="w-3.5 h-3.5 text-amber-500" />
-                <span>Cached SKUs</span>
+                <span>{t('sync:metric.cached.label')}</span>
               </div>
               <div className="text-lg font-bold text-slate-900 mt-1 font-mono">
                 {dbMetrics.itemCount || '24+'}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">Ready Offline</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">{t('sync:metric.cached.ready')}</div>
             </div>
 
             <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 text-center">
               <div className="text-[11px] text-slate-500 font-medium flex items-center justify-center gap-1">
                 <Clock className="w-3.5 h-3.5 text-orange-500" />
-                <span>Queue Pending</span>
+                <span>{t('sync:metric.queue.label')}</span>
               </div>
               <div
                 className={`text-lg font-bold mt-1 font-mono ${
@@ -193,19 +196,19 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
               >
                 {pendingCount}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">Awaiting Sync</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">{t('sync:metric.queue.awaiting')}</div>
             </div>
 
             <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 text-center">
               <div className="text-[11px] text-slate-500 font-medium flex items-center justify-center gap-1">
                 <HardDrive className="w-3.5 h-3.5 text-purple-500" />
-                <span>Local Storage</span>
+                <span>{t('sync:metric.storage.label')}</span>
               </div>
               <div className="text-lg font-bold text-slate-900 mt-1 font-mono">
-                {dbMetrics.usageEstimatedMB ? `${dbMetrics.usageEstimatedMB} MB` : '< 1 MB'}
+                {dbMetrics.usageEstimatedMB ? t('sync:metric.storage.mb', { size: dbMetrics.usageEstimatedMB }) : t('sync:metric.storage.lessThanMb')}
               </div>
               <div className="text-[10px] text-slate-400 mt-0.5">
-                {dbMetrics.quotaEstimatedMB ? `of ${dbMetrics.quotaEstimatedMB} MB` : 'Browser quota'}
+                {dbMetrics.quotaEstimatedMB ? t('sync:metric.storage.ofMb', { quota: dbMetrics.quotaEstimatedMB }) : t('sync:metric.storage.quota')}
               </div>
             </div>
           </div>
@@ -216,19 +219,16 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
               <div className="flex items-center gap-2">
                 <Radio className={`w-4 h-4 ${syncStatus.isOnline ? 'text-emerald-400' : 'text-amber-400'}`} />
                 <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Auto-Reconciliation Daemon
+                  {t('sync:banner.title')}
                 </span>
               </div>
               <div className="text-sm font-medium text-slate-100">
                 {syncStatus.isOnline
-                  ? 'Connection healthy — changes synchronize to cloud in real time.'
-                  : 'Operating in Walk-in / Basement Mode. Actions are safely committed locally to IndexedDB.'}
+                  ? t('sync:banner.online')
+                  : t('sync:banner.offline')}
               </div>
-              <div className="text-[11px] text-slate-400">
-                Last synced:{' '}
-                {syncStatus.lastSyncedAt
-                  ? new Date(syncStatus.lastSyncedAt).toLocaleTimeString()
-                  : 'Just now'}
+                <div className="text-[11px] text-slate-400">
+                  {t('sync:banner.lastSynced', { time: syncStatus.lastSyncedAt ? formatTime(new Date(syncStatus.lastSyncedAt)) : t('sync:banner.lastSyncedJustNow') })}
               </div>
             </div>
 
@@ -239,15 +239,15 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                 className="px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 shadow-sm active:scale-95"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
+                <span>{isSyncing ? t('sync:button.syncing') : t('sync:button.syncNow')}</span>
               </button>
               {syncedCount > 0 && (
                 <button
                   onClick={handleClearSynced}
                   className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-xl font-medium"
-                  title="Clear synced records from view"
+                  title={t('sync:button.clearSynced')}
                 >
-                  Clear Synced
+                  {t('sync:button.clearSynced')}
                 </button>
               )}
             </div>
@@ -257,10 +257,10 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
           <div>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                Offline Action Queue ({queue.length})
+                {t('sync:queue.title', { count: queue.length })}
               </h3>
               <span className="text-[11px] text-slate-500">
-                Sorted by latest action
+                {t('sync:queue.sorted')}
               </span>
             </div>
 
@@ -268,10 +268,10 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
               <div className="text-center py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
                 <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
                 <div className="text-xs font-semibold text-slate-800">
-                  All local changes are fully synced!
+                  {t('sync:queue.empty.title')}
                 </div>
                 <p className="text-[11px] text-slate-400 max-w-xs mx-auto mt-1">
-                  When you make stock-outs, restocks, or audits offline, they will safely queue here and sync automatically when internet is available.
+                  {t('sync:queue.empty.desc')}
                 </p>
               </div>
             ) : (
@@ -300,15 +300,15 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                                 : 'bg-slate-200 text-slate-800'
                             }`}
                           >
-                            {item.actionType}
+                            {item.actionType === 'STOCK_OUT' ? t('sync:queue.action.stockOut') : item.actionType === 'STOCK_IN' ? t('sync:queue.action.stockIn') : item.actionType === 'STOCK_COUNT' ? t('sync:queue.action.stockCount') : item.actionType === 'WASTE' ? t('sync:queue.action.waste') : t('sync:queue.action.other')}
                           </span>
                           <span className="font-semibold text-slate-900">{item.summary}</span>
                         </div>
                         <div className="text-[11px] text-slate-400 flex items-center gap-2">
-                          <span>{new Date(item.timestamp).toLocaleTimeString()}</span>
+                          <span>{formatTime(new Date(item.timestamp))}</span>
                           <span>•</span>
-                          <span>Cafe: {item.cafeId}</span>
-                          {item.retryCount > 0 && <span>• Retries: {item.retryCount}</span>}
+                          <span>{t('sync:queue.meta.cafe')}: {item.cafeId}</span>
+                          {item.retryCount > 0 && <span>• {t('sync:queue.meta.retries', { count: item.retryCount })}</span>}
                         </div>
                       </div>
 
@@ -316,17 +316,17 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                         {item.status === 'synced' ? (
                           <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-semibold bg-emerald-50 px-2 py-1 rounded-lg">
                             <Check className="w-3.5 h-3.5" />
-                            <span>Synced</span>
+                            <span>{t('sync:queue.status.synced')}</span>
                           </span>
                         ) : item.status === 'syncing' ? (
                           <span className="flex items-center gap-1 text-[11px] text-blue-600 font-semibold bg-blue-50 px-2 py-1 rounded-lg">
                             <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                            <span>Pushing...</span>
+                            <span>{t('sync:queue.status.pushing')}</span>
                           </span>
                         ) : (
                           <span className="flex items-center gap-1 text-[11px] text-amber-700 font-semibold bg-amber-100 px-2 py-1 rounded-lg">
                             <Clock className="w-3.5 h-3.5" />
-                            <span>Queued</span>
+                            <span>{t('sync:queue.status.queued')}</span>
                           </span>
                         )}
                       </div>
@@ -342,13 +342,13 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
         <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-500" />
-            <span>Service Worker v3.0.0 Active</span>
+            <span>{t('sync:footer.serviceWorker')}</span>
           </div>
           <button
             onClick={onClose}
             className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl"
           >
-            Close
+            {t('sync:footer.close')}
           </button>
         </div>
       </div>

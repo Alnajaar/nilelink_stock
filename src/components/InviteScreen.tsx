@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { KeyRound, Loader2, ShieldCheck, UserPlus, ArrowLeft, AlertCircle } from 'lucide-react';
 import { ApiService, PublicInviteInfo, SessionUser } from '../services/apiService';
+import { useI18n } from '../i18n/I18nProvider';
+import { translateEnum } from '../i18n/lookup';
 
 interface InviteScreenProps {
   token: string;
@@ -16,6 +18,7 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ token, onAuthenticat
   const [confirmPin, setConfirmPin] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const { t } = useI18n();
 
   useEffect(() => {
     let active = true;
@@ -25,7 +28,7 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ token, onAuthenticat
         if (active) setInfo(result);
       })
       .catch(error => {
-        if (active) setLoadError(error instanceof Error ? error.message : 'This invite link could not be opened.');
+        if (active) setLoadError(error instanceof Error ? error.message : t('people:invite.error.openFailed'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -41,11 +44,11 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ token, onAuthenticat
     event.preventDefault();
     setSubmitError('');
     if (!/^\d{6,8}$/.test(pin)) {
-      setSubmitError('Enter a PIN that is 6 to 8 digits.');
+      setSubmitError(t('people:invite.error.pinFormat'));
       return;
     }
     if (requiresSetup && pin !== confirmPin) {
-      setSubmitError('The two PINs do not match.');
+      setSubmitError(t('people:invite.error.pinMismatch'));
       return;
     }
     setSubmitting(true);
@@ -55,7 +58,7 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ token, onAuthenticat
         : await ApiService.signInWithInvite(token, pin);
       onAuthenticated(user);
     } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : 'Sign-in failed. Try again.');
+      setSubmitError(error instanceof Error ? error.message : t('people:invite.error.signInFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -68,14 +71,14 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ token, onAuthenticat
           <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center">
             {requiresSetup ? <UserPlus className="w-7 h-7 text-amber-400" /> : <KeyRound className="w-7 h-7 text-amber-400" />}
           </div>
-          <h1 className="mt-4 text-xl font-bold text-white">NileLink Stock</h1>
-          <p className="mt-1 text-sm text-slate-400">Team access</p>
+          <h2 className="mt-4 text-xl font-bold text-white">{t('people:invite.appTitle')}</h2>
+          <p className="mt-1 text-sm text-slate-400">{t('people:invite.screen.tagline')}</p>
         </div>
 
         <div className="p-6 space-y-5">
           {loading && (
             <div className="flex items-center justify-center gap-2 py-10 text-slate-500 text-sm">
-              <Loader2 className="w-4 h-4 animate-spin" /> Checking your invite…
+              <Loader2 className="w-4 h-4 animate-spin" /> {t('people:invite.status.checking')}
             </div>
           )}
 
@@ -89,24 +92,24 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ token, onAuthenticat
           {!loading && info && (
             <>
               <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 text-center">
-                <p className="text-xs uppercase tracking-wide text-slate-400 font-semibold">You have been invited to</p>
+                <p className="text-xs uppercase tracking-wide text-slate-400 font-semibold">{t('people:invite.screen.invitedTo')}</p>
                 <p className="mt-1 text-lg font-bold text-slate-900">{info.tenantName}</p>
                 <p className="mt-1 text-sm text-slate-600">
-                  Welcome, <strong className="text-slate-800">{info.employeeName}</strong>
+                  {t('people:invite.screen.welcome')} <strong className="text-slate-800">{info.employeeName}</strong>
                 </p>
                 <span className="mt-2 inline-block rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold uppercase px-2.5 py-0.5">
-                  {info.role}
+                  {translateEnum(t, 'role', info.role)}
                 </span>
               </div>
 
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div className="text-center text-sm text-slate-600">
                   {requiresSetup
-                    ? 'Create your personal PIN to activate your account.'
-                    : 'Enter your PIN to sign in to your terminal.'}
+                    ? t('people:invite.hint.createPin')
+                    : t('people:invite.hint.enterPin')}
                 </div>
                 <label className="block text-xs font-semibold text-slate-700">
-                  {requiresSetup ? 'Choose a PIN (6–8 digits)' : 'Your PIN'}
+                    {requiresSetup ? t('people:invite.label.choosePin') : t('people:invite.label.yourPin')}
                   <input
                     type="password"
                     inputMode="numeric"
@@ -120,7 +123,7 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ token, onAuthenticat
                 </label>
                 {requiresSetup && (
                   <label className="block text-xs font-semibold text-slate-700">
-                    Confirm PIN
+                    {t('people:invite.label.confirmPin')}
                     <input
                       type="password"
                       inputMode="numeric"
@@ -145,7 +148,7 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ token, onAuthenticat
                   className="w-full h-11 rounded-xl bg-amber-500 hover:bg-amber-400 text-amber-950 font-bold flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
                 >
                   {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-                  {submitting ? 'Please wait…' : requiresSetup ? 'Activate & Enter' : 'Sign In'}
+                  {submitting ? t('people:invite.button.pleaseWait') : requiresSetup ? t('people:invite.button.activateEnter') : t('people:invite.button.signIn')}
                 </button>
               </form>
             </>
@@ -156,7 +159,7 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ token, onAuthenticat
             onClick={onExit}
             className="w-full flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800"
           >
-            <ArrowLeft className="w-3.5 h-3.5 rtl-flip" /> Back to site
+            <ArrowLeft className="w-3.5 h-3.5 rtl-flip" /> {t('people:invite.button.backToSite')}
           </button>
         </div>
       </div>

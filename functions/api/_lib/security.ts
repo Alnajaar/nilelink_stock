@@ -32,6 +32,9 @@ export interface AuthEnv {
   APP_BASE_URL?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  LICENSE_SIGNING_SECRET?: string;
+  POS_SESSION_SECRET?: string;
+  SUPPORT_EMAIL?: string;
 }
 
 export interface AuthenticatedUser {
@@ -44,10 +47,44 @@ export interface AuthenticatedUser {
   emailVerified?: boolean;
 }
 
+/** Interpolation values sent next to an error code. */
+export interface ErrorValues {
+  [key: string]: string | number | boolean | null | undefined;
+}
+
+/**
+ * A failure the API can describe with a stable code.
+ *
+ * The server never sends English prose: it sends a code such as
+ * `tenant_not_found` plus the values needed to render it, and the client
+ * translates that code into the reader's language.
+ */
 export class HttpError extends Error {
-  constructor(public readonly status: number, message: string) {
-    super(message);
+  readonly values?: ErrorValues;
+
+  constructor(public readonly status: number, public readonly code: string, values?: ErrorValues) {
+    super(code);
+    this.name = 'HttpError';
+    this.values = values;
   }
+}
+
+/** Error codes are lower snake_case tokens. */
+const ERROR_CODE_PATTERN = /^[a-z][a-z0-9_]*$/;
+
+/**
+ * Legacy prose that still reaches this module from files that have not been
+ * migrated yet. It is translated into a code so no English sentence ever
+ * reaches the client.
+ */
+const LEGACY_ERROR_CODES: Record<string, string> = {
+  'A valid email address is required.': 'invalid_email'
+};
+
+/** Normalises any failure into a code the client can translate. */
+export function normalizeErrorCode(code: string): string {
+  if (ERROR_CODE_PATTERN.test(code)) return code;
+  return LEGACY_ERROR_CODES[code] ?? 'request_failed';
 }
 
 const encoder = new TextEncoder();
@@ -60,47 +97,52 @@ export function json(data: unknown, status = 200, extraHeaders?: HeadersInit): R
   headers.set('Cache-Control', 'no-store');
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Referrer-Policy', 'same-origin');
+  headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+  headers.set(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+  );
   return new Response(JSON.stringify(data), { status, headers });
 }
 
 export function requireDatabase(env: AuthEnv): D1Database {
-  if (!env.DB) throw new HttpError(503, 'Database is not configured.');
+  if (!env.DB) throw new HttpError(503, 'database_not_configured');
   return env.DB;
 }
 
 export async function readJson<T>(request: Request, maxBytes = MAX_BODY_BYTES): Promise<T> {
   const contentLength = Number(request.headers.get('content-length') || 0);
-  if (contentLength > maxBytes) throw new HttpError(413, 'Request body is too large.');
+  if (contentLength > maxBytes) throw new HttpError(413, 'body_too_large');
   const text = await request.text();
-  if (encoder.encode(text).byteLength > maxBytes) throw new HttpError(413, 'Request body is too large.');
+  if (encoder.encode(text).byteLength > maxBytes) throw new HttpError(413, 'body_too_large');
   try {
     return JSON.parse(text) as T;
   } catch {
-    throw new HttpError(400, 'Invalid JSON body.');
+    throw new HttpError(400, 'invalid_json');
   }
 }
 
 export function requireSameOrigin(request: Request): void {
   const origin = request.headers.get('origin');
   if (!origin || new URL(origin).origin !== new URL(request.url).origin) {
-    throw new HttpError(403, 'Cross-origin requests are not allowed.');
+    throw new HttpError(403, 'cors_not_allowed');
   }
   const fetchSite = request.headers.get('sec-fetch-site');
   if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-    throw new HttpError(403, 'Cross-site requests are not allowed.');
+    throw new HttpError(403, 'cross_site_not_allowed');
   }
 }
 
 export function validateEmail(value: unknown): string {
-  if (typeof value !== 'string' || value.length > 254) throw new HttpError(400, 'A valid email is required.');
+  if (typeof value !== 'string' || value.length > 254) throw new HttpError(400, 'email_required');
   const email = value.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'A valid email is required.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'email_required');
   return email;
 }
 
 export function validatePassword(value: unknown): string {
   if (typeof value !== 'string' || value.length < 14 || value.length > 256) {
-    throw new HttpError(400, 'Password must be 14–256 characters.');
+    throw new HttpError(400, 'password_too_short');
   }
   return value;
 }
@@ -198,7 +240,7 @@ export async function getSession(request: Request, env: AuthEnv): Promise<Authen
 
 export function verifySuperAdminPin(env: AuthEnv, candidate: unknown): boolean {
   if (!env.SUPER_ADMIN_PIN || env.SUPER_ADMIN_PIN.length < 4) {
-    throw new HttpError(503, 'Super Admin access is not configured.');
+    throw new HttpError(503, 'super_admin_not_configured');
   }
   if (typeof candidate !== 'string' || !/^\d{6,8}$/.test(candidate)) return false;
   return constantTimeEqual(candidate, env.SUPER_ADMIN_PIN);
@@ -206,12 +248,12 @@ export function verifySuperAdminPin(env: AuthEnv, candidate: unknown): boolean {
 
 export async function requireSession(request: Request, env: AuthEnv): Promise<AuthenticatedUser> {
   const user = await getSession(request, env);
-  if (!user) throw new HttpError(401, 'Authentication required.');
+  if (!user) throw new HttpError(401, 'authentication_required');
   return user;
 }
 
 export function requireRole(user: AuthenticatedUser, roles: AuthenticatedUser['role'][]): void {
-  if (!roles.includes(user.role)) throw new HttpError(403, 'You are not allowed to perform this action.');
+  if (!roles.includes(user.role)) throw new HttpError(403, 'action_not_allowed');
 }
 
 export async function requireTenantRole(
@@ -223,7 +265,7 @@ export async function requireTenantRole(
   const user = await requireSession(request, env);
   if (user.role === 'platform_admin') return user;
   if (!user.tenantId || user.tenantId !== tenantId || !roles.includes(user.role)) {
-    throw new HttpError(403, 'You are not allowed to access this tenant.');
+    throw new HttpError(403, 'tenant_access_denied');
   }
   const tenant = await requireDatabase(env).prepare(
     'SELECT status, paid_until AS paidUntil FROM tenants WHERE id = ?'
@@ -231,12 +273,16 @@ export async function requireTenantRole(
   const today = new Date().toISOString().slice(0, 10);
   if (!tenant || !['ACTIVE', 'TRIAL'].includes(tenant.status) ||
       (tenant.paidUntil !== null && tenant.paidUntil < today)) {
-    throw new HttpError(403, 'This tenant is not active.');
+    throw new HttpError(403, 'tenant_not_active');
   }
   return user;
 }
 
-export async function enforceLoginRateLimit(db: D1Database, subject: string): Promise<void> {
+export async function enforceLoginRateLimit(
+  db: D1Database,
+  subject: string,
+  maxAttempts = 10
+): Promise<void> {
   const subjectHash = await sha256(subject);
   const nowSeconds = Math.floor(Date.now() / 1000);
   const attempt = await db.prepare(
@@ -252,7 +298,17 @@ export async function enforceLoginRateLimit(db: D1Database, subject: string): Pr
        END
      RETURNING attempts`
   ).bind(subjectHash, nowSeconds).first<{ attempts: number }>();
-  if (!attempt || attempt.attempts > 10) throw new HttpError(429, 'Too many attempts. Try again later.');
+  if (!attempt || attempt.attempts > maxAttempts) throw new HttpError(429, 'rate_limited');
+}
+
+/** Clears the failure counter after a successful credential check. */
+export async function clearLoginRateLimit(db: D1Database, subject: string): Promise<void> {
+  const subjectHash = await sha256(subject);
+  try {
+    await db.prepare('DELETE FROM auth_attempts WHERE subject_hash = ?').bind(subjectHash).run();
+  } catch {
+    // Never block a successful login because the limiter table is unavailable.
+  }
 }
 
 /**
@@ -283,7 +339,7 @@ export async function enforceSendRateLimit(
        RETURNING attempts`
     ).bind(subjectHash, nowSeconds, windowSeconds, windowSeconds).first<{ attempts: number }>();
     if (!attempt || attempt.attempts > maxAttempts) {
-      throw new HttpError(429, 'Too many verification emails were requested. Please wait before trying again.');
+      throw new HttpError(429, 'verification_email_rate_limited');
     }
   } catch (error) {
     if (error instanceof HttpError) throw error;
@@ -298,7 +354,7 @@ function decodeBase32(secret: string): Uint8Array {
   let bits = '';
   for (const char of secret.toUpperCase().replace(/=+$/, '').replace(/\s+/g, '')) {
     const value = alphabet.indexOf(char);
-    if (value < 0) throw new HttpError(503, 'Authenticator configuration is invalid.');
+    if (value < 0) throw new HttpError(503, 'authenticator_invalid');
     bits += value.toString(2).padStart(5, '0');
   }
   const bytes: number[] = [];

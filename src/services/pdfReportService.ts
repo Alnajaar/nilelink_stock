@@ -7,6 +7,52 @@ import {
   StockItem,
   PDFReportOptions
 } from '../types/stock';
+import { i18next } from '../i18n/i18n';
+import { getActivePreferences } from '../i18n/preferences';
+import { PrintReportService } from './printReportService';
+import { getBusinessTypeCopyKey } from '../businessTypes';
+
+function t(key: string, values?: Record<string, unknown>): string {
+  return i18next.t(`documents:${key}`, values as never) as unknown as string;
+}
+
+function isArabic(): boolean {
+  return getActivePreferences().language === 'ar';
+}
+
+function formatNumber(value: number, fractionDigits = 2): string {
+  const preferences = getActivePreferences();
+  return new Intl.NumberFormat(preferences.language === 'ar' ? 'ar' : 'en-US', {
+    numberingSystem: preferences.numerals === 'arab' ? 'arab' : 'latn',
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits
+  }).format(value);
+}
+
+function formatCurrency(value: number, fractionDigits = 2): string {
+  const preferences = getActivePreferences();
+  return new Intl.NumberFormat(preferences.language === 'ar' ? 'ar' : 'en-US', {
+    style: 'currency',
+    currency: 'USD',
+    numberingSystem: preferences.numerals === 'arab' ? 'arab' : 'latn',
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits
+  }).format(value);
+}
+
+function formatDateTime(value: string | number | Date): string {
+  const preferences = getActivePreferences();
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return new Intl.DateTimeFormat(preferences.language === 'ar' ? 'ar' : 'en-US', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    calendar: preferences.calendar
+  }).format(date);
+}
 
 export class PDFReportService {
   /**
@@ -17,15 +63,15 @@ export class PDFReportService {
     summary: InventoryAuditSummary,
     options: PDFReportOptions
   ): void {
+    // Arabic needs the browser's text shaping, so it is printed from HTML.
+    if (isArabic()) {
+      PrintReportService.printAuditReport(auditItems, summary, options);
+      return;
+    }
+
     const doc = new jsPDF('p', 'mm', 'a4');
     const pageWidth = doc.internal.pageSize.getWidth();
-    const generatedDate = new Date().toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
+    const generatedDate = formatDateTime(new Date());
 
     // 1. BRANDED HEADER BANNER
     doc.setFillColor(15, 23, 42); // slate-900
@@ -45,7 +91,7 @@ export class PDFReportService {
     doc.setFontSize(9);
     doc.setTextColor(203, 213, 225); // slate-300
     doc.text(
-      `SMART INVENTORY AUDIT & LOSS PREVENTION REPORT · ${options.branchName || 'Central Branch'}`,
+      t('pdf.audit.title', { branch: options.branchName || t('pdf.audit.centralBranch') }),
       14,
       23
     );
@@ -53,13 +99,13 @@ export class PDFReportService {
     doc.setFontSize(8);
     doc.setTextColor(148, 163, 184); // slate-400
     doc.text(
-      `Doc Ref: BSK-AUD-${Date.now().toString().slice(-6)} | Date: ${generatedDate}`,
+      t('pdf.audit.docRef', { ref: Date.now().toString().slice(-6), date: generatedDate }),
       14,
       30
     );
 
     if (options.taxRegistrationNumber) {
-      doc.text(`Tax / Commercial Reg No: ${options.taxRegistrationNumber}`, pageWidth - 14, 30, {
+      doc.text(t('pdf.audit.taxRegNo', { value: options.taxRegistrationNumber }), pageWidth - 14, 30, {
         align: 'right'
       });
     }
@@ -76,8 +122,8 @@ export class PDFReportService {
       yPos,
       cardWidth,
       cardHeight,
-      'ITEMS AUDITED',
-      `${summary.totalItemsAudited}`,
+      t('pdf.audit.metric.itemsAudited'),
+      formatNumber(summary.totalItemsAudited, 0),
       [15, 23, 42]
     );
 
@@ -89,8 +135,8 @@ export class PDFReportService {
       yPos,
       cardWidth,
       cardHeight,
-      'ACCURACY RATE',
-      `${summary.inventoryAccuracyRate.toFixed(1)}%`,
+      t('pdf.audit.metric.accuracyRate'),
+      `${formatNumber(summary.inventoryAccuracyRate, 1)}%`,
       accColor
     );
 
@@ -101,8 +147,8 @@ export class PDFReportService {
       yPos,
       cardWidth,
       cardHeight,
-      'SHRINKAGE LOSS',
-      `-$${summary.totalShrinkageLoss.toFixed(2)}`,
+      t('pdf.audit.metric.shrinkageLoss'),
+      `-${formatCurrency(summary.totalShrinkageLoss)}`,
       [220, 38, 38]
     );
 
@@ -113,8 +159,8 @@ export class PDFReportService {
       yPos,
       cardWidth,
       cardHeight,
-      'DISCREPANCIES',
-      `${summary.flaggedItemsCount} Items`,
+      t('pdf.audit.metric.discrepancies'),
+      t('pdf.audit.metric.itemsValue', { count: summary.flaggedItemsCount }),
       summary.flaggedItemsCount > 0 ? [217, 119, 6] : [16, 185, 129]
     );
 
@@ -124,32 +170,32 @@ export class PDFReportService {
     const tableBody = auditItems.map(item => [
       item.itemName,
       item.category,
-      `${item.expectedStock} ${item.unit}`,
-      `${item.currentStock} ${item.unit}`,
-      item.varianceUnits === 0 ? '0' : `${item.varianceUnits > 0 ? '+' : ''}${item.varianceUnits}`,
-      `$${item.unitCost.toFixed(2)}`,
+      `${formatNumber(item.expectedStock)} ${item.unit}`,
+      `${formatNumber(item.currentStock)} ${item.unit}`,
+      item.varianceUnits === 0 ? '0' : `${item.varianceUnits > 0 ? '+' : ''}${formatNumber(item.varianceUnits, 0)}`,
+      formatCurrency(item.unitCost),
       item.varianceUnits < 0
-        ? `-$${item.dollarImpact.toFixed(2)}`
+        ? `-${formatCurrency(item.dollarImpact)}`
         : item.varianceUnits > 0
-        ? `+$${item.dollarImpact.toFixed(2)}`
-        : '$0.00',
-      item.severity.toUpperCase(),
-      item.suspectedTheft ? 'YES (Flagged)' : 'No'
+          ? `+${formatCurrency(item.dollarImpact)}`
+          : formatCurrency(0),
+      t(`enums:severity.${item.severity}`).toUpperCase(),
+      item.suspectedTheft ? t('pdf.audit.flaggedYes') : t('excel.value.no')
     ]);
 
     autoTable(doc, {
       startY: yPos,
       head: [
         [
-          'Item Name',
-          'Category',
-          'Expected',
-          'Physical',
-          'Variance',
-          'Unit Cost',
-          'Dollar Impact',
-          'Severity',
-          'Theft Alert'
+          t('pdf.audit.column.itemName'),
+          t('pdf.audit.column.category'),
+          t('pdf.audit.column.expected'),
+          t('pdf.audit.column.physical'),
+          t('pdf.audit.column.variance'),
+          t('pdf.audit.column.unitCost'),
+          t('pdf.audit.column.dollarImpact'),
+          t('pdf.audit.column.severity'),
+          t('pdf.audit.column.theftAlert')
         ]
       ],
       body: tableBody,
@@ -185,7 +231,7 @@ export class PDFReportService {
           }
         }
         if (data.section === 'body' && data.column.index === 8) {
-          if (String(data.cell.raw).includes('YES')) {
+          if (String(data.cell.raw).includes(t('pdf.audit.flaggedYes'))) {
             data.cell.styles.textColor = [220, 38, 38];
             data.cell.styles.fontStyle = 'bold';
           }
@@ -214,7 +260,7 @@ export class PDFReportService {
       doc.setFontSize(7.5);
       doc.setTextColor(148, 163, 184);
       doc.text(
-        `NileLink BarStock Enterprise · Formal Audit Document · Page ${i} of ${pageCount}`,
+        t('pdf.audit.footer', { page: i, total: pageCount }),
         pageWidth / 2,
         290,
         { align: 'center' }
@@ -232,15 +278,15 @@ export class PDFReportService {
     items: StockItem[],
     options: PDFReportOptions
   ): void {
+    if (isArabic()) {
+      PrintReportService.printShiftReport(logs, items, options);
+      return;
+    }
+
     const doc = new jsPDF('p', 'mm', 'a4');
     const pageWidth = doc.internal.pageSize.getWidth();
-    const generatedDate = new Date().toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
+    const generatedDate = formatDateTime(new Date());
+    const businessText = (key: string) => i18next.t(getBusinessTypeCopyKey(options.businessType, key)) as string;
 
     // 1. BRANDED HEADER
     doc.setFillColor(15, 23, 42);
@@ -256,22 +302,18 @@ export class PDFReportService {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
     doc.setTextColor(203, 213, 225);
-    doc.text(
-      `SHIFT REPLENISHMENT & USAGE LOG · PAYROLL & TAX DOCUMENTATION`,
-      14,
-      23
-    );
+    doc.text(t('pdf.shift.title'), 14, 23);
 
     doc.setFontSize(8);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      `Auditor/Manager: ${options.auditorName} (${options.auditorRole}) · Generated: ${generatedDate}`,
+      t('pdf.shift.auditorLine', { name: options.auditorName, role: options.auditorRole, date: generatedDate }),
       14,
       30
     );
 
     if (options.taxRegistrationNumber) {
-      doc.text(`Tax ID: ${options.taxRegistrationNumber}`, pageWidth - 14, 30, { align: 'right' });
+      doc.text(t('pdf.shift.taxId', { value: options.taxRegistrationNumber }), pageWidth - 14, 30, { align: 'right' });
     }
 
     // 2. METRIC CARDS
@@ -289,8 +331,8 @@ export class PDFReportService {
       yPos,
       cardWidth,
       cardHeight,
-      'TOTAL REPLENISHMENTS',
-      `${totalTransactions} Events`,
+      t('pdf.shift.metric.totalReplenishments'),
+      t('pdf.shift.metric.totalEvents', { count: totalTransactions }),
       [15, 23, 42]
     );
 
@@ -300,8 +342,8 @@ export class PDFReportService {
       yPos,
       cardWidth,
       cardHeight,
-      'TOTAL UNITS TO BAR',
-      `${totalQty} Units`,
+      businessText('pdf.history.unitsRemoved'),
+      t('pdf.shift.metric.unitsValue', { count: totalQty }),
       [217, 119, 6]
     );
 
@@ -311,8 +353,8 @@ export class PDFReportService {
       yPos,
       cardWidth,
       cardHeight,
-      'ACTIVE STAFF',
-      `${uniqueStaff} Team Members`,
+      t('pdf.shift.metric.activeStaff'),
+      t('pdf.shift.metric.activeStaffValue', { count: uniqueStaff }),
       [16, 185, 129]
     );
 
@@ -321,19 +363,14 @@ export class PDFReportService {
     // 3. TABLE BODY
     const tableBody = logs.map(l => {
       const match = items.find(i => i.name === l.itemName);
-      const estCost = match?.unitCost ? `$${(match.unitCost * l.qtyTaken).toFixed(2)}` : 'N/A';
+      const estCost = match?.unitCost ? formatCurrency(match.unitCost * l.qtyTaken) : '—';
       return [
-        new Date(l.timestamp).toLocaleDateString([], {
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit'
-        }),
+        formatDateTime(l.timestamp),
         l.itemName,
         l.category,
         l.takenBy,
-        `-${l.qtyTaken}`,
-        `${l.remainingAfter}`,
+        `-${formatNumber(l.qtyTaken, 0)}`,
+        formatNumber(l.remainingAfter, 0),
         estCost
       ];
     });
@@ -342,13 +379,13 @@ export class PDFReportService {
       startY: yPos,
       head: [
         [
-          'Timestamp',
-          'Product Name',
-          'Category',
-          'Barista / Staff',
-          'Qty Taken',
-          'Shelf Balance',
-          'Est. Value'
+          t('pdf.shift.column.timestamp'),
+          t('pdf.shift.column.productName'),
+          t('pdf.shift.column.category'),
+          businessText('pdf.history.staffColumn'),
+          t('pdf.shift.column.qtyTaken'),
+          t('pdf.shift.column.shelfBalance'),
+          t('pdf.shift.column.estValue')
         ]
       ],
       body: tableBody,
@@ -393,7 +430,7 @@ export class PDFReportService {
       doc.setFontSize(7.5);
       doc.setTextColor(148, 163, 184);
       doc.text(
-        `NileLink BarStock Enterprise · Shift Usage Verification · Page ${i} of ${pageCount}`,
+        t('pdf.shift.footer', { page: i, total: pageCount }),
         pageWidth / 2,
         290,
         { align: 'center' }
@@ -439,26 +476,22 @@ export class PDFReportService {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
     doc.setTextColor(15, 23, 42);
-    doc.text('OFFICIAL VERIFICATION & MANAGEMENT CERTIFICATION', 18, y + 6);
+    doc.text(t('pdf.shift.signature.title'), 18, y + 6);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7);
     doc.setTextColor(100, 116, 139);
-    doc.text(
-      'I hereby certify under penalty of internal audit that this stock log is verified and true for company payroll and tax records.',
-      18,
-      y + 11
-    );
+    doc.text(t('pdf.shift.signature.statement'), 18, y + 11);
 
     // Signature 1
     doc.setDrawColor(148, 163, 184);
     doc.line(18, y + 24, 75, y + 24);
     doc.setFontSize(7);
-    doc.text(`Authorized Store Manager (${options.auditorName})`, 18, y + 28);
+    doc.text(t('pdf.shift.signature.manager', { name: options.auditorName }), 18, y + 28);
 
     // Signature 2
     doc.line(85, y + 24, 140, y + 24);
-    doc.text('Shift Supervisor / Auditor', 85, y + 28);
+    doc.text(t('pdf.shift.signature.supervisor'), 85, y + 28);
 
     // Official Stamp
     doc.setDrawColor(217, 119, 6);
@@ -466,9 +499,9 @@ export class PDFReportService {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.5);
     doc.setTextColor(217, 119, 6);
-    doc.text('VERIFIED & AUDITED', pageWidth - 53, y + 11);
+    doc.text(t('pdf.shift.stamp.audited'), pageWidth - 53, y + 11);
     doc.setFontSize(5.5);
-    doc.text('BARSTOCK CLOUD ENGINE', pageWidth - 53, y + 15);
-    doc.text(`DATE: ${new Date().toISOString().slice(0, 10)}`, pageWidth - 53, y + 20);
+    doc.text(t('pdf.shift.stamp.engine'), pageWidth - 53, y + 15);
+    doc.text(t('pdf.shift.stamp.date', { date: new Date().toISOString().slice(0, 10) }), pageWidth - 53, y + 20);
   }
 }

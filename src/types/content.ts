@@ -73,28 +73,27 @@ export interface PublicSiteContent {
 export const DEFAULT_PUBLIC_SITE_CONTENT: PublicSiteContent = {
   brandName: 'NileLink Stock',
   logoUrl: '',
-  tagline: 'Cafe & Restaurant Inventory SaaS',
-  heroEyebrow: 'Built Exclusively for Coffee Shops, Roasteries & Restaurant Chains',
-  headline: 'Smarter stock management for hospitality teams',
-  description: 'Control inventory, reduce waste, and give your team clearer day-to-day operations.',
+  tagline: 'Retail and hospitality inventory',
+  heroEyebrow: 'Inventory and checkout tools for retail and hospitality teams',
+  headline: 'Stock control for every kind of store',
+  description: 'Track products, receive deliveries, run checkout, and coordinate your team from one workspace.',
   features: ['Stock tracking', 'Team time tracking', 'Waste insights', 'Offline workflows'],
   primaryCta: 'Start 14-Day Free Trial',
   pricingEyebrow: 'Transparent, Scalable SaaS Pricing',
   pricingHeadline: 'Choose the Plan Sized for Your Stock',
-  pricingDescription: 'Compare plans for single-location cafes and growing hospitality teams, with limits that fit your current operation.',
+  pricingDescription: 'Compare flexible plans for one location or growing retail and hospitality operations.',
   multiBranchEyebrow: 'Hospitality Operations',
   multiBranchHeadline: 'Inventory and workforce tools for hospitality teams.',
   multiBranchDescription: 'Manage stock, record team hours, and review day-to-day operations from one workspace.',
   featuresEyebrow: 'Engineered for Real Hospitality',
-  featuresHeadline: 'The Next-Gen Bar Operating System',
-  featuresDescription: 'Every detail is tuned for speed, accountability, and reliability in busy service shifts.',
+  featuresHeadline: 'Retail and hospitality operations in one workspace',
+  featuresDescription: 'Tools for accurate stock, fast checkout, and clear team operations.',
   featureCards: [
     { title: 'ML Predictive Stock Restock', description: 'Machine learning analyzes historical usage and suggests reorder quantities before items run out.' },
     { title: 'Smart Shrinkage & Theft Audit', description: 'Compare physical counts with stock movement records to identify unexplained variances.' },
     { title: 'Web Push Notification Service', description: 'Send background push notifications to administrators when important stock events occur.' },
     { title: 'Branded Tax & Payroll PDFs', description: 'Export formatted reports for business records. Statutory tax and payroll compliance depend on local configuration.' },
-    { title: 'Offline Inventory Queue', description: 'Continue recording inventory changes offline and synchronize them when the connection returns.' },
-    { title: 'Cloudflare Edge Deployment', description: 'Run the application on Cloudflare Pages and Workers with globally distributed delivery.' }
+    { title: 'Offline Inventory Queue', description: 'Continue recording inventory changes offline and synchronize them when the connection returns.' }
   ],
   marketingMetrics: [
     { value: 'Inventory', label: 'Track stock and adjustments' },
@@ -115,7 +114,7 @@ export const DEFAULT_PUBLIC_SITE_CONTENT: PublicSiteContent = {
     secondBranchName: 'Sample Second Location',
     secondBranchDetails: 'Example inventory · Example team · Sample data',
     singleBranchNotice: 'Example single-location business (illustrative data):',
-    singleBranchName: 'Sample Cafe',
+    singleBranchName: 'Sample Store',
     singleBranchDetails: 'Example plan · 1 location'
   },
   pageLabels: {
@@ -125,7 +124,7 @@ export const DEFAULT_PUBLIC_SITE_CONTENT: PublicSiteContent = {
     navHowItWorks: 'How it works',
     ownerSignIn: 'Owner Sign In',
     heroSecondaryCta: 'Explore features',
-    popularPlanBadge: 'MOST POPULAR FOR BUSY CAFES',
+    popularPlanBadge: 'POPULAR FOR GROWING TEAMS',
     branchCalculatorHeadline: 'How many branches do you operate?',
     branchCalculatorDescription: 'Adjust slider to see your recommended plan and multi-branch configuration.',
     branchUnitSingular: 'Store',
@@ -135,6 +134,6 @@ export const DEFAULT_PUBLIC_SITE_CONTENT: PublicSiteContent = {
     multiBranchRecommendation: 'Multi-branch plan',
     provisionCta: 'Provision'
   },
-  footerTagline: 'Multi-Tenant Cafe & Restaurant SaaS',
+  footerTagline: 'Multi-Tenant Inventory SaaS',
   trustBadge: 'Cloudflare Edge'
 };

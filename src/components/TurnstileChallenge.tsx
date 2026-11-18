@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ApiService } from '../services/apiService';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface TurnstileWidgetApi {
   render: (
@@ -28,6 +29,7 @@ interface TurnstileChallengeProps {
 }
 
 export const TurnstileChallenge: React.FC<TurnstileChallengeProps> = ({ token, onTokenChange, onStatus }) => {
+  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const callbackRef = useRef(onTokenChange);
   const statusRef = useRef(onStatus);
@@ -55,7 +57,7 @@ export const TurnstileChallenge: React.FC<TurnstileChallengeProps> = ({ token, o
     }).catch(reason => {
       if (!active) return;
       statusRef.current?.(false);
-      setError(reason instanceof Error ? reason.message : 'Could not load verification.');
+      setError(reason instanceof Error ? reason.message : t('sync:turnstile.error.load'));
     });
     return () => { active = false; };
   }, []);
@@ -76,7 +78,7 @@ export const TurnstileChallenge: React.FC<TurnstileChallengeProps> = ({ token, o
         },
         'error-callback': () => {
           callbackRef.current('');
-          setError('Verification failed. Please try again.');
+          setError(t('sync:turnstile.error.failed'));
         },
         'expired-callback': () => callbackRef.current('')
       });
@@ -102,9 +104,9 @@ export const TurnstileChallenge: React.FC<TurnstileChallengeProps> = ({ token, o
 
   return (
     <div className="space-y-2">
-      <div ref={containerRef} aria-label="Account verification challenge" />
+      <div ref={containerRef} aria-label={t('sync:turnstile.label')} />
       {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
-      {token && <p className="text-xs text-emerald-300">Verification complete.</p>}
+      {token && <p className="text-xs text-emerald-300">{t('sync:turnstile.success')}</p>}
     </div>
   );
 };

@@ -6,10 +6,18 @@ import {
   StockItem,
   SubscriptionPlan,
   TenantEntitlements,
-  UserRole
+  UserRole,
+  TenantBilling,
+  LicenseCodeRecord,
+  RenewalRequestRecord,
+  SupportTicket
 } from '../types/stock';
+import type { BusinessType } from '../businessTypes';
 import { StorageService } from './storageService';
 import { PublicSiteContent } from '../types/content';
+import type { ReceiptPaper, ZReport } from '../types/pos';
+import { LocalizedError, errorCodeFromBody } from '../i18n/errors';
+import { TranslationValues } from '../i18n/types';
 
 export interface CreatedInvite {
   id: string;
@@ -48,6 +56,9 @@ export interface WorkforceTimeEntry {
   overtimeReviewedBy?: string | null;
   overtimeReviewedAt?: string | null;
   grossPayMinor?: number | null;
+  clockInLat?: number | null;
+  clockInLng?: number | null;
+  clockInDistanceMeters?: number | null;
   currency?: string;
   clockInLat?: number | null;
   clockInLng?: number | null;
@@ -74,8 +85,426 @@ export interface EmployeeVerification {
   lastError: string | null;
 }
 
+export interface PosCashierSession {
+  token: string;
+  expiresAt: string;
+  user: { id: string; name: string; role: string; branchId: string };
+}
+
+export interface PosRegisterSummary {
+  id: string;
+  name: string;
+  open: boolean;
+  registerSessionId: string | null;
+  openingFloatMinor?: number;
+  openedAt?: string | null;
+}
+
+/** Live cash position of the open register session. */
+export interface PosRegisterCashSummary {
+  registerSessionId: string;
+  registerId: string;
+  openingFloatMinor: number;
+  cashSalesMinor: number;
+  cashRefundsMinor: number;
+  payInTotalMinor: number;
+  payOutTotalMinor: number;
+  expectedCashMinor: number;
+}
+
+export interface PosCashMovement {
+  id: string;
+  type: 'pay_in' | 'pay_out';
+  amountMinor: number;
+  reason: string;
+  createdAt: string;
+}
+
+export interface PosCatalogItem {
+  id: string;
+  name: string;
+  category: string;
+  unit: string;
+  currentStock: number;
+  sku?: string;
+  barcode?: string;
+  barcodes?: string[];
+  sellPriceMinor: number | null;
+  taxRateBps: number;
+  taxInclusive: boolean;
+}
+
+export interface PosSaleDiscountInput {
+  kind: 'percent' | 'amount';
+  /** Percent discounts in basis points (12.5% -> 1_250). */
+  rateBps?: number;
+  /** Fixed discounts in integer minor units. */
+  amountMinor?: number;
+  reason: string;
+}
+
+export interface PosVoidedLineInput {
+  itemId: string;
+  itemName: string;
+  quantityMilli: number;
+  reason: string;
+}
+
+export interface PosSalePostInput {
+  tenantId: string;
+  branchId: string;
+  registerSessionId: string;
+  saleId: string;
+  deviceId: string;
+  deviceSequence: number;
+  expectedTotalMinor: number;
+  lines: Array<{ itemId: string; quantityMilli: number }>;
+  payments: Array<{
+    method: 'cash' | 'card' | 'other' | 'store_credit';
+    amountMinor: number;
+    tenderedMinor?: number;
+    reference?: string;
+  }>;
+  discount?: PosSaleDiscountInput;
+  voidedLines?: PosVoidedLineInput[];
+}
+
+export interface PosSaleResult {
+  id: string;
+  totalMinor: number;
+  subtotalMinor?: number;
+  taxMinor?: number;
+  discountMinor?: number;
+  currency: string;
+  createdAt: string;
+  itemCount?: number;
+}
+
+export interface PosSettings {
+  maxDiscountBps: number;
+  refundManagerLimitMinor: number;
+  /** When true (default) tax is recomputed on the discounted line base. */
+  taxOnDiscountedBase: boolean;
+  /** false blocks a sale that would take stock below zero; true allows it. */
+  allowNegativeStock: boolean;
+  /** Paper the store's receipt is printed on; the till may override per device. */
+  receiptPaper: ReceiptPaper;
+  receiptFooter: string;
+  /** Shown on the receipt as the tax invoice number; empty hides the heading. */
+  taxNumber: string;
+  /** Who last changed the settings and when, from the audit log. */
+  lastChange?: { at: string; by: string; byId: string } | null;
+}
+
+export interface PosSettingsUpdate {
+  tenantId: string;
+  branchId: string;
+  maxDiscountBps?: number;
+  refundManagerLimitMinor?: number;
+  taxOnDiscountedBase?: boolean;
+  allowNegativeStock?: boolean;
+  receiptPaper?: ReceiptPaper;
+  receiptFooter?: string;
+  taxNumber?: string;
+}
+
+export interface PosSaleDetail {
+  id: string;
+  cashierId: string;
+  currency: string;
+  subtotalMinor: number;
+  taxMinor: number;
+  discountMinor: number;
+  totalMinor: number;
+  createdAt: string;
+  lines: Array<{
+    id: string;
+    itemId: string;
+    itemName: string;
+    sku: string | null;
+    quantityMilli: number;
+    unitPriceMinor: number;
+    taxRateBps: number;
+    taxInclusive: boolean;
+    subtotalMinor: number;
+    taxMinor: number;
+    totalMinor: number;
+  }>;
+  payments: Array<{
+    method: string;
+    amountMinor: number;
+    changeMinor: number;
+    reference: string | null;
+  }>;
+  refundedMinor: number;
+}
+
+export interface PosRefundInput {
+  tenantId: string;
+  branchId: string;
+  registerSessionId: string;
+  saleId: string;
+  reason: string;
+  paymentMethod?: 'cash' | 'card' | 'other' | 'store_credit';
+  lines: Array<{
+    saleItemId: string;
+    quantityMilli: number;
+    restock: boolean;
+  }>;
+}
+
+export interface PosRefundResult {
+  id: string;
+  saleId: string;
+  amountMinor: number;
+  /** Tax contained in the refunded amount, recomputed for discounted sales. */
+  taxMinor?: number;
+  approvedBy: string | null;
+}
+
+export interface PosCashMovementInput {
+  tenantId: string;
+  branchId: string;
+  registerSessionId: string;
+  movementId: string;
+  type: 'pay_in' | 'pay_out';
+  amountMinor: number;
+  reason: string;
+}
+
+export interface PosCashMovementResult {
+  success: boolean;
+  replayed: boolean;
+}
+
+export interface PosManagerOverrideInput {
+  tenantId: string;
+  branchId: string;
+  registerSessionId: string;
+  pin: string;
+  permission: 'pos.refund' | 'pos.price.override' | 'pos.discount' | 'pos.cash.manage' | 'pos.register.manage';
+  reason: string;
+}
+
+export interface PosManagerOverrideResult {
+  success: true;
+  overrideToken: string;
+  expiresInSeconds: number;
+  approver: { id: string; name: string };
+}
+
+export interface PosCloseRegisterInput {
+  tenantId: string;
+  branchId: string;
+  countedCashMinor: number;
+  blindCount?: boolean;
+}
+
+export interface PosCloseRegisterResult {
+  success: true;
+  zReport: ZReport;
+}
+
 export class ApiService {
   private static baseUrl = '/api';
+
+  public static async createPosSession(input: {
+    tenantId: string; branchId: string; pin: string;
+  }): Promise<PosCashierSession> {
+    const response = await fetch(`${this.baseUrl}/pos/pin-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    return this.readResponse<PosCashierSession>(response);
+  }
+
+  public static async listPosRegisters(
+    token: string,
+    tenantId: string,
+    branchId: string
+  ): Promise<PosRegisterSummary[]> {
+    const query = new URLSearchParams({ tenantId, branchId });
+    const response = await fetch(`${this.baseUrl}/pos/registers?${query}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'same-origin'
+    });
+    const data = await this.readResponse<{ registers: PosRegisterSummary[] }>(response);
+    return data.registers;
+  }
+
+  public static async createPosRegister(
+    token: string,
+    input: { tenantId: string; branchId: string; name: string }
+  ): Promise<{ id: string; name: string }> {
+    const response = await fetch(`${this.baseUrl}/pos/registers`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    const data = await this.readResponse<{ register: { id: string; name: string } }>(response);
+    return data.register;
+  }
+
+  public static async openPosRegister(
+    token: string,
+    registerId: string,
+    input: { tenantId: string; branchId: string; openingFloatMinor: number }
+  ): Promise<{ id: string; registerId: string; branchId: string; openingFloatMinor: number }> {
+    const response = await fetch(`${this.baseUrl}/pos/registers/${encodeURIComponent(registerId)}/open`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    const data = await this.readResponse<{ registerSession: {
+      id: string; registerId: string; branchId: string; openingFloatMinor: number;
+    } }>(response);
+    return data.registerSession;
+  }
+
+  public static async getPosCatalog(
+    token: string,
+    tenantId: string,
+    branchId: string,
+    registerSessionId: string
+  ): Promise<PosCatalogItem[]> {
+    const query = new URLSearchParams({ tenantId, branchId, registerSessionId });
+    const response = await fetch(`${this.baseUrl}/pos/catalog?${query}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'same-origin'
+    });
+    const data = await this.readResponse<{ items: PosCatalogItem[] }>(response);
+    return data.items;
+  }
+
+  public static async getPosSettings(
+    token: string,
+    tenantId: string,
+    branchId: string
+  ): Promise<PosSettings> {
+    const query = new URLSearchParams({ tenantId, branchId });
+    const response = await fetch(`${this.baseUrl}/pos/settings?${query}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'same-origin'
+    });
+    const data = await this.readResponse<{ settings: PosSettings }>(response);
+    return data.settings;
+  }
+
+  /** Owner/admin only; the server re-checks the PIN session role. */
+  public static async updatePosSettings(
+    token: string,
+    input: PosSettingsUpdate
+  ): Promise<PosSettings> {
+    const response = await fetch(`${this.baseUrl}/pos/settings`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    const data = await this.readResponse<{ settings: PosSettings }>(response);
+    return data.settings;
+  }
+
+  public static async getPosRegisterCashSummary(
+    token: string,
+    registerSessionId: string,
+    tenantId: string,
+    branchId: string
+  ): Promise<{ summary: PosRegisterCashSummary; movements: PosCashMovement[] }> {
+    const query = new URLSearchParams({ tenantId, branchId });
+    const response = await fetch(
+      `${this.baseUrl}/pos/register-sessions/${encodeURIComponent(registerSessionId)}/summary?${query}`,
+      { headers: { Authorization: `Bearer ${token}` }, credentials: 'same-origin' }
+    );
+    return this.readResponse<{ summary: PosRegisterCashSummary; movements: PosCashMovement[] }>(response);
+  }
+
+  public static async postPosSale(
+    token: string,
+    input: PosSalePostInput,
+    overrideToken?: string
+  ): Promise<{ replayed: boolean; sale: PosSaleResult }> {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    };
+    if (overrideToken) headers['x-pos-manager-override'] = overrideToken;
+    const response = await fetch(`${this.baseUrl}/pos/sales`, {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    return this.readResponse<{ replayed: boolean; sale: PosSaleResult }>(response);
+  }
+
+  public static async getPosSale(
+    token: string,
+    saleId: string,
+    tenantId: string,
+    branchId: string,
+    registerSessionId: string
+  ): Promise<PosSaleDetail> {
+    const query = new URLSearchParams({ tenantId, branchId, registerSessionId });
+    const response = await fetch(`${this.baseUrl}/pos/sales/${encodeURIComponent(saleId)}?${query}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'same-origin'
+    });
+    return this.readResponse<{ sale: PosSaleDetail }>(response).then(data => data.sale);
+  }
+
+  public static async postPosRefund(
+    token: string,
+    input: PosRefundInput,
+    overrideToken?: string
+  ): Promise<PosRefundResult> {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    };
+    if (overrideToken) headers['x-pos-manager-override'] = overrideToken;
+    const response = await fetch(`${this.baseUrl}/pos/refunds`, {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    return this.readResponse<{ refund: PosRefundResult }>(response).then(data => data.refund);
+  }
+
+  public static async postPosCashMovement(token: string, input: PosCashMovementInput): Promise<PosCashMovementResult> {
+    const response = await fetch(`${this.baseUrl}/pos/cash-movements`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    return this.readResponse<PosCashMovementResult>(response);
+  }
+
+  public static async createPosManagerOverride(token: string, input: PosManagerOverrideInput): Promise<PosManagerOverrideResult> {
+    const response = await fetch(`${this.baseUrl}/pos/manager-override`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    return this.readResponse<PosManagerOverrideResult>(response);
+  }
+
+  public static async closePosRegister(token: string, sessionId: string, input: PosCloseRegisterInput): Promise<PosCloseRegisterResult> {
+    const response = await fetch(`${this.baseUrl}/pos/register-sessions/${encodeURIComponent(sessionId)}/close`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    return this.readResponse<PosCloseRegisterResult>(response);
+  }
 
   public static async getEmployees(tenantId: string): Promise<Employee[]> {
     const response = await fetch(`${this.baseUrl}/workforce/employees?tenantId=${encodeURIComponent(tenantId)}`, {
@@ -113,7 +542,7 @@ export class ApiService {
 
   /**
    * Requests (or re-requests) the work-email verification link for a team
-   * member. Owner and Manager only — the API answers 403 for employees.
+   * member. Owner and Manager only â€” the API answers 403 for employees.
    */
   public static async sendEmployeeVerification(
     tenantId: string,
@@ -252,8 +681,13 @@ export class ApiService {
       credentials: 'same-origin'
     });
     if (!response.ok) {
-      const data = await response.json().catch(() => ({})) as { error?: string };
-      throw new Error(data.error || `Request failed (${response.status}).`);
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch {
+        body = null;
+      }
+      throw this.toError(body, response.status);
     }
     return response.text();
   }
@@ -263,6 +697,143 @@ export class ApiService {
     const response = await fetch(`${this.baseUrl}/tenant/entitlements?${query}`, { credentials: 'same-origin' });
     const data = await this.readResponse<{ entitlements: TenantEntitlements }>(response);
     return data.entitlements;
+  }
+
+  public static async getTenantBilling(tenantId: string): Promise<TenantBilling> {
+    const query = new URLSearchParams({ tenantId });
+    const response = await fetch(`${this.baseUrl}/tenant/billing?${query}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ billing: TenantBilling }>(response);
+    return data.billing;
+  }
+
+  public static async activateLicenseCode(code: string): Promise<{ planId: string; paidUntil: string }> {
+    const response = await fetch(`${this.baseUrl}/tenant/activate-code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ code })
+    });
+    return this.readResponse<{ planId: string; paidUntil: string }>(response);
+  }
+
+  public static async requestRenewal(planId: string, termMonths: number, note?: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/tenant/renewal-request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ planId, termMonths, note })
+    });
+    await this.readResponse<{ success: boolean }>(response);
+  }
+
+  public static async submitSupportTicket(input: {
+    category: string;
+    subject: string;
+    message: string;
+    locale: string;
+    appVersion?: string;
+    branch?: string;
+  }): Promise<{ ticketNumber: string; emailSent: boolean }> {
+    const response = await fetch(`${this.baseUrl}/support/tickets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    const data = await this.readResponse<{ ticket: { ticketNumber: string }; emailSent: boolean }>(response);
+    return { ticketNumber: data.ticket.ticketNumber, emailSent: data.emailSent };
+  }
+
+  public static async getSupportTickets(): Promise<{ tickets: SupportTicket[]; supportEmail: string }> {
+    const response = await fetch(`${this.baseUrl}/support/tickets`, { credentials: 'same-origin' });
+    return this.readResponse<{ tickets: SupportTicket[]; supportEmail: string }>(response);
+  }
+
+  public static async replyToSupportTicket(ticketId: string, body: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/support/tickets/${encodeURIComponent(ticketId)}/replies`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ body })
+    });
+    await this.readResponse<{ success: boolean }>(response);
+  }
+
+  public static async getLicenseCodes(): Promise<LicenseCodeRecord[]> {
+    const response = await fetch(`${this.baseUrl}/superadmin/license-codes`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ codes: LicenseCodeRecord[] }>(response);
+    return data.codes;
+  }
+
+  public static async createLicenseCode(input: {
+    tenantId: string;
+    planId: string;
+    termMonths: number;
+    expiresInDays: number;
+    sendEmail: boolean;
+    note?: string;
+  }): Promise<{ code: string; hint: string; expiresAt: string; amountMinor: number; currency: string; emailSent: boolean }> {
+    const response = await fetch(`${this.baseUrl}/superadmin/license-codes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    const data = await this.readResponse<{ code: { code: string; hint: string; expiresAt: string; amountMinor: number; currency: string; emailSent: boolean } }>(response);
+    return data.code;
+  }
+
+  public static async revokeLicenseCode(codeId: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/superadmin/license-codes/${encodeURIComponent(codeId)}/revoke`, {
+      method: 'POST',
+      credentials: 'same-origin'
+    });
+    await this.readResponse<{ success: boolean }>(response);
+  }
+
+  public static async getRenewalRequests(): Promise<RenewalRequestRecord[]> {
+    const response = await fetch(`${this.baseUrl}/superadmin/renewal-requests`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ requests: RenewalRequestRecord[] }>(response);
+    return data.requests;
+  }
+
+  public static async resolveRenewalRequest(
+    requestId: string,
+    status: 'approved' | 'rejected'
+  ): Promise<{ code?: string; emailSent?: boolean }> {
+    const response = await fetch(`${this.baseUrl}/superadmin/renewal-requests/${encodeURIComponent(requestId)}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ status })
+    });
+    return this.readResponse<{ code?: string; emailSent?: boolean }>(response);
+  }
+
+  public static async getSupportInbox(): Promise<SupportTicket[]> {
+    const response = await fetch(`${this.baseUrl}/superadmin/support-tickets`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ tickets: SupportTicket[] }>(response);
+    return data.tickets;
+  }
+
+  public static async replySupportTicket(ticketId: string, body: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/superadmin/support-tickets/${encodeURIComponent(ticketId)}/reply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ body })
+    });
+    await this.readResponse<{ success: boolean }>(response);
+  }
+
+  public static async setSupportTicketStatus(ticketId: string, status: 'open' | 'replied' | 'closed'): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/superadmin/support-tickets/${encodeURIComponent(ticketId)}/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ status })
+    });
+    await this.readResponse<{ success: boolean }>(response);
   }
 
   public static async getInvites(tenantId: string): Promise<EmployeeInvite[]> {
@@ -504,7 +1075,7 @@ export class ApiService {
   public static async getPlans(): Promise<SubscriptionPlan[]> {
     const response = await fetch(`${this.baseUrl}/plans`);
     const data = await this.readResponse<{ plans: SubscriptionPlan[] }>(response);
-    if (!Array.isArray(data.plans)) throw new Error('The server returned an invalid subscription plan list.');
+    if (!Array.isArray(data.plans)) throw new LocalizedError('invalid_plan_list');
     return data.plans;
   }
 
@@ -541,7 +1112,7 @@ export class ApiService {
         !content.pageLabels || typeof content.pageLabels !== 'object' ||
         !Object.values(content.pageLabels).every(value => typeof value === 'string') ||
         typeof content.footerTagline !== 'string' || typeof content.trustBadge !== 'string') {
-      throw new Error('The server returned invalid public website content.');
+      throw new LocalizedError('invalid_public_content');
     }
     return content;
   }
@@ -550,7 +1121,7 @@ export class ApiService {
     const query = new URLSearchParams({ tenantId });
     const response = await fetch(`${this.baseUrl}/inventory?${query}`, { credentials: 'same-origin' });
     const data = await this.readResponse<{ items: StockItem[] }>(response);
-    if (!Array.isArray(data.items)) throw new Error('The server returned an invalid inventory list.');
+    if (!Array.isArray(data.items)) throw new LocalizedError('invalid_inventory_list');
     return data.items;
   }
 
@@ -601,20 +1172,34 @@ export class ApiService {
   }
 
   private static async readResponse<T = unknown>(response: Response): Promise<T> {
-    let data: { error?: string } & T;
+    let body: unknown;
     try {
-      data = await response.json() as { error?: string } & T;
+      body = await response.json();
     } catch {
-      throw new Error(`The server returned an invalid response (${response.status}).`);
+      throw new LocalizedError('invalid_response');
     }
-    if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
-    return data;
+    if (!response.ok) throw this.toError(body, response.status);
+    return body as T;
+  }
+
+  /**
+   * Turns an API failure into a translatable error. The server sends a stable
+   * code plus the values needed to render it, so the message follows the
+   * reader's language.
+   */
+  private static toError(body: unknown, status: number): LocalizedError {
+    const code = errorCodeFromBody(body);
+    if (code) {
+      const values = (body as { values?: TranslationValues } | null)?.values;
+      return new LocalizedError(code, values);
+    }
+    return new LocalizedError('request_failed_status', { status });
   }
 
   public static async getTenants(): Promise<CafeTenant[]> {
     const response = await fetch(`${this.baseUrl}/tenants`, { credentials: 'same-origin' });
     const data = await this.readResponse<{ tenants: CafeTenant[] }>(response);
-    if (!Array.isArray(data.tenants)) throw new Error('The server returned an invalid tenant list.');
+    if (!Array.isArray(data.tenants)) throw new LocalizedError('invalid_tenant_list');
     StorageService.saveTenants(data.tenants);
     return data.tenants;
   }
@@ -635,6 +1220,7 @@ export class ApiService {
     turnstileToken: string;
     adminPhone?: string;
     city?: string;
+    businessType?: BusinessType;
     planId: string;
     currency?: string;
     googleId?: string;
@@ -655,11 +1241,11 @@ export class ApiService {
       user?: { id: string; email: string; name: string; role: string; tenantId: string };
       requiresVerification?: boolean;
     }>(response);
-    if (!data.tenant) throw new Error('The server returned an incomplete registration response.');
+    if (!data.tenant) throw new LocalizedError('incomplete_registration');
     StorageService.saveTenants([data.tenant]);
     const requiresVerification = Boolean(data.requiresVerification);
     if (!requiresVerification && !data.user) {
-      throw new Error('The server returned an incomplete registration response.');
+      throw new LocalizedError('incomplete_registration');
     }
     return { success: true, requiresVerification, tenant: data.tenant, user: data.user };
   }
@@ -688,7 +1274,7 @@ export class ApiService {
       if (!import.meta.env.DEV) throw error;
     }
 
-    if (!import.meta.env.DEV) throw new Error('Local tenant updates are disabled outside development.');
+    if (!import.meta.env.DEV) throw new LocalizedError('tenant_updates_disabled');
 
     // Development-only preview update.
     const tenants = StorageService.getTenants().map(t => {
@@ -701,3 +1287,4 @@ export class ApiService {
     return tenants.find(t => t.id === id) || null;
   }
 }
+

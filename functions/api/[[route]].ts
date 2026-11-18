@@ -1,4 +1,5 @@
 import { handleAuthRequest } from './_lib/auth';
+import { handlePosRequest } from './_lib/pos';
 import {
   AuthEnv,
   AuthenticatedUser,
@@ -17,7 +18,8 @@ import {
   hmacSha256,
   createSession,
   sha256,
-  enforceLoginRateLimit
+  enforceLoginRateLimit,
+  normalizeErrorCode
 } from './_lib/security';
 import {
   AccessContext,
@@ -30,7 +32,19 @@ import {
   requireTenantAccess
 } from './_lib/entitlements';
 import { can, matchApiRouteRule } from '../../shared/permissions';
-import { calculateDistanceMeters } from '../../shared/geoMath';
+import { checkPin, pinErrorCode } from '../../shared/pinPolicy';
+import {
+  createLicenseCode,
+  extendPaidUntil,
+  hashCode,
+  licenseSecret,
+  monthlyMinor,
+  supportEmail,
+  termTotalMinor,
+  ticketNumber,
+  verifyLicenseCode
+} from './_lib/billing';
+import { sendLicenseCodeEmail, sendSupportAckEmail } from './_lib/email';
 import {
   consumeEmployeeVerificationToken,
   deliverEmployeeVerification,
@@ -43,6 +57,7 @@ import {
   readEmployeeVerification,
   startEmployeeVerification
 } from './_lib/employeeVerification';
+import { calculateDistanceMeters, isValidCoordinate } from '../../shared/geoMath';
 
 interface Env extends AuthEnv {}
 
@@ -59,6 +74,7 @@ interface PlanRow {
   description: string;
   featuresJson: string;
   entitlementsJson: string;
+  termDiscountsJson: string;
   popular: number;
   badge: string | null;
   idealFor: string | null;
@@ -84,8 +100,8 @@ interface TenantRow {
   trialEnd?: string | null;
   locationLat?: number | null;
   locationLng?: number | null;
-  geofenceRadiusMeters?: number;
-  requireLocationForShift?: number;
+  geofenceRadiusMeters?: number | null;
+  requireLocationForShift?: number | null;
 }
 
 const PLAN_SELECT = `SELECT p.id, p.name, p.price_minor AS priceMinor, p.currency,
@@ -93,7 +109,7 @@ const PLAN_SELECT = `SELECT p.id, p.name, p.price_minor AS priceMinor, p.currenc
   p.max_items AS maxItems, p.max_branches AS maxBranches, p.max_employees AS maxEmployees,
   p.description, p.features_json AS featuresJson, p.entitlements_json AS entitlementsJson,
   p.popular AS popular, p.badge AS badge,
-  p.ideal_for AS idealFor, p.published FROM plans p`;
+  p.ideal_for AS idealFor, p.term_discounts_json AS termDiscountsJson, p.published FROM plans p`;
 
 const TENANT_SELECT = `SELECT t.id, t.name, t.admin_email AS adminEmail,
   t.admin_phone AS adminPhone, t.city, t.plan_id AS planId, p.name AS plan,
@@ -115,11 +131,14 @@ export async function onRequest(context: {
 
   try {
     if (request.method === 'OPTIONS') {
-      return json({ error: 'Cross-origin requests are not supported.' }, 405);
+      return json({ error: 'cors_not_supported' }, 405);
     }
 
     const authResponse = await handleAuthRequest(request, env);
     if (authResponse) return authResponse;
+
+    const posResponse = await handlePosRequest(request, env, url);
+    if (posResponse) return posResponse;
 
     // Central role gate. Every route listed in the shared permission matrix is
     // checked here, before the handler runs, so a route can never be reached by
@@ -128,7 +147,7 @@ export async function onRequest(context: {
     if (routeRule && !routeRule.public) {
       const actor = await requireSession(request, env);
       if (!can(actor.role, routeRule.permission)) {
-        throw new HttpError(403, 'You are not allowed to perform this action.');
+        throw new HttpError(403, 'action_not_allowed');
       }
     }
 
@@ -137,18 +156,23 @@ export async function onRequest(context: {
       try {
         const probe = await requireDatabase(env).prepare(
           `SELECT COUNT(*) AS count FROM sqlite_master
-           WHERE type = 'table' AND name IN ('users', 'tenants', 'plans', 'time_entries', 'inventory_items')`
+           WHERE type = 'table' AND name IN (
+             'users', 'tenants', 'plans', 'time_entries', 'inventory_items',
+             'pos_sales', 'pos_registers', 'pos_register_sessions'
+           )`
         ).first<{ count: number }>();
-        databaseReady = Number(probe?.count) === 5;
+        databaseReady = Number(probe?.count) === 8;
       } catch (error) {
         console.error('Health check could not verify D1 readiness.', {
           error: error instanceof Error ? error.message : 'Unknown error'
         });
       }
+      const posSessionConfigured = Boolean(env.POS_SESSION_SECRET && env.POS_SESSION_SECRET.length >= 32);
       const authConfigured = Boolean(
         env.BOOTSTRAP_ADMIN_EMAIL && env.BOOTSTRAP_ADMIN_TOKEN && env.BOOTSTRAP_ADMIN_TOKEN.length >= 32 &&
         env.SUPER_ADMIN_PIN && env.SUPER_ADMIN_PIN.length >= 4 &&
-        env.EMPLOYEE_PIN_PEPPER && env.EMPLOYEE_PIN_PEPPER.length >= 32
+        env.EMPLOYEE_PIN_PEPPER && env.EMPLOYEE_PIN_PEPPER.length >= 32 &&
+        posSessionConfigured
       );
       const ready = Boolean(env.DB) && databaseReady && authConfigured;
       return json({
@@ -156,6 +180,7 @@ export async function onRequest(context: {
         databaseConfigured: Boolean(env.DB),
         databaseReady,
         authConfigured,
+        posSessionConfigured,
         timestamp: new Date().toISOString()
       }, ready ? 200 : 503);
     }
@@ -172,7 +197,7 @@ export async function onRequest(context: {
       const content = await db.prepare(
         'SELECT published_json AS content, version FROM site_content WHERE id = ?'
       ).bind('landing').first<{ content: string; version: number }>();
-      if (!content) throw new HttpError(404, 'Published content was not found.');
+      if (!content) throw new HttpError(404, 'published_content_not_found');
       return json({ success: true, content: JSON.parse(content.content), version: content.version });
     }
 
@@ -182,13 +207,13 @@ export async function onRequest(context: {
       const content = await requireDatabase(env).prepare(
         'SELECT draft_json AS content, version FROM site_content WHERE id = ?'
       ).bind('landing').first<{ content: string; version: number }>();
-      if (!content) throw new HttpError(404, 'Site content was not found.');
+      if (!content) throw new HttpError(404, 'site_content_not_found');
       return json({ success: true, content: JSON.parse(content.content), version: content.version });
     }
 
     if (url.pathname === '/api/tenant/lookup' && request.method === 'GET') {
       const tenantId = url.searchParams.get('tenantId') || '';
-      if (!/^[0-9a-f-]{36}$/i.test(tenantId)) throw new HttpError(404, 'Workspace was not found.');
+      if (!/^[0-9a-f-]{36}$/i.test(tenantId)) throw new HttpError(404, 'workspace_not_found');
       const tenant = await requireDatabase(env).prepare(
         `SELECT t.id, t.name, t.city, t.status, t.currency,
           t.organization_id AS organizationId, t.is_multi_branch AS isMultiBranch
@@ -200,7 +225,7 @@ export async function onRequest(context: {
           id: string; name: string; city: string | null; status: string; currency: string;
           organizationId: string; isMultiBranch: number;
         }>();
-      if (!tenant) throw new HttpError(404, 'Workspace was not found or is inactive.');
+      if (!tenant) throw new HttpError(404, 'workspace_inactive');
       // This endpoint is reachable without a session (it powers shared workspace
       // links), so it must never expose plan, billing or owner contact details.
       return json({ success: true, tenant: {
@@ -221,14 +246,14 @@ export async function onRequest(context: {
     if (url.pathname === '/api/tenant/entitlements' && request.method === 'GET') {
       const user = await requireSession(request, env);
       const tenantId = url.searchParams.get('tenantId') || user.tenantId || '';
-      if (!tenantId) throw new HttpError(400, 'Workspace ID is required.');
+      if (!tenantId) throw new HttpError(400, 'workspace_id_required');
       if (user.role !== 'platform_admin' && user.tenantId !== tenantId) {
-        throw new HttpError(403, 'You are not allowed to view this workspace.');
+        throw new HttpError(403, 'workspace_forbidden');
       }
       // Plan, billing and usage details are Owner-only. The shared permission
       // matrix already rejects non-Owner sessions with 403 before this point.
       if (!can(user.role, 'plan.view')) {
-        throw new HttpError(403, 'Only the business owner can view subscription and billing details.');
+        throw new HttpError(403, 'owner_only_billing');
       }
       const access = await loadTenantAccess(requireDatabase(env), tenantId);
       return json({ success: true, entitlements: publicEntitlements(access) });
@@ -238,6 +263,241 @@ export async function onRequest(context: {
       return await inviteRequest(request, env, url);
     }
 
+    if (url.pathname === '/api/tenant/billing' && request.method === 'GET') {
+      const user = await requireSession(request, env);
+      const tenantId = url.searchParams.get('tenantId') || user.tenantId || '';
+      if (!tenantId) throw new HttpError(400, 'workspace_id_required');
+      if (user.role !== 'platform_admin' && user.tenantId !== tenantId) {
+        throw new HttpError(403, 'workspace_forbidden');
+      }
+      if (!can(user.role, 'plan.view')) throw new HttpError(403, 'owner_only_billing');
+      const db = requireDatabase(env);
+      const [invoices, codes, renewals] = await Promise.all([
+        db.prepare(
+          `SELECT id, amount_minor AS amountMinor, currency, plan_id AS planId, term_months AS termMonths,
+             status, issued_at AS issuedAt, paid_at AS paidAt, note
+           FROM tenant_invoices WHERE tenant_id = ? ORDER BY issued_at DESC LIMIT 50`
+        ).bind(tenantId).all<Record<string, unknown>>(),
+        db.prepare(
+          `SELECT id, plan_id AS planId, term_months AS termMonths, amount_minor AS amountMinor,
+             currency, code_hint AS codeHint, issued_at AS issuedAt, expires_at AS expiresAt,
+             used_at AS usedAt, revoked_at AS revokedAt
+           FROM license_codes WHERE tenant_id = ? ORDER BY issued_at DESC LIMIT 50`
+        ).bind(tenantId).all<Record<string, unknown>>(),
+        db.prepare(
+          `SELECT id, plan_id AS planId, term_months AS termMonths, status, note,
+             created_at AS createdAt, resolved_at AS resolvedAt
+           FROM renewal_requests WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 20`
+        ).bind(tenantId).all<Record<string, unknown>>()
+      ]);
+      return json({
+        success: true,
+        billing: {
+          invoices: invoices.results,
+          codes: codes.results,
+          renewalRequests: renewals.results
+        }
+      });
+    }
+
+    if (url.pathname === '/api/tenant/activate-code' && request.method === 'POST') {
+      requireSameOrigin(request);
+      const user = await requireSession(request, env);
+      const tenantId = user.tenantId || '';
+      if (!tenantId) throw new HttpError(400, 'workspace_id_required');
+      if (!can(user.role, 'plan.view')) throw new HttpError(403, 'owner_only_billing');
+      const body = await readJson<{ code?: unknown }>(request, 8_192);
+      if (typeof body.code !== 'string' || body.code.trim().length < 20 || body.code.trim().length > 512) {
+        throw new HttpError(400, 'invalid_activation_code');
+      }
+      let secret: string;
+      try {
+        secret = licenseSecret(env);
+      } catch {
+        throw new HttpError(503, 'activation_unavailable');
+      }
+      const code = body.code.trim();
+      const payload = await verifyLicenseCode(secret, code);
+      if (!payload || payload.t !== tenantId) throw new HttpError(400, 'invalid_activation_code');
+      const db = requireDatabase(env);
+      const record = await db.prepare(
+        `SELECT id, tenant_id AS tenantId, plan_id AS planId, term_months AS termMonths,
+           used_at AS usedAt, revoked_at AS revokedAt, expires_at AS expiresAt,
+           amount_minor AS amountMinor, currency
+         FROM license_codes WHERE code_hash = ?`
+      ).bind(await hashCode(code)).first<{
+        id: string; tenantId: string; planId: string; termMonths: number;
+        usedAt: string | null; revokedAt: string | null; expiresAt: string;
+        amountMinor: number; currency: string;
+      }>();
+      if (!record) throw new HttpError(400, 'invalid_activation_code');
+      if (record.tenantId !== tenantId) throw new HttpError(403, 'activation_code_other_workspace');
+      if (record.usedAt) throw new HttpError(409, 'activation_code_used');
+      if (record.revokedAt) throw new HttpError(409, 'activation_code_revoked');
+      if (new Date(record.expiresAt).getTime() < Date.now()) throw new HttpError(410, 'activation_code_expired');
+      const plan = await db.prepare(`${PLAN_SELECT} WHERE p.id = ?`).bind(record.planId).first<PlanRow>();
+      if (!plan) throw new HttpError(409, 'activation_plan_missing');
+      const tenant = await db.prepare(
+        'SELECT paid_until AS paidUntil, status FROM tenants WHERE id = ?'
+      ).bind(tenantId).first<{ paidUntil: string | null; status: string }>();
+      if (!tenant) throw new HttpError(404, 'tenant_not_found');
+      const now = new Date();
+      const paidUntil = record.termMonths >= 1200
+        ? '9999-12-31T00:00:00.000Z'
+        : extendPaidUntil(tenant.status === 'ACTIVE' ? tenant.paidUntil : null, record.termMonths, now);
+      const nowIso = now.toISOString();
+      const invoiceId = id();
+      await db.batch([
+        db.prepare(
+          `UPDATE tenants SET plan_id = ?, status = 'ACTIVE', paid_until = ? WHERE id = ?`
+        ).bind(record.planId, paidUntil, tenantId),
+        db.prepare('UPDATE license_codes SET used_at = ?, used_by = ? WHERE id = ?')
+          .bind(nowIso, user.id, record.id),
+        db.prepare(
+          `INSERT INTO tenant_invoices
+             (id, tenant_id, amount_minor, currency, plan_id, term_months, status, issued_at, paid_at, note, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, 'paid', ?, ?, ?, ?)`
+        ).bind(
+          invoiceId, tenantId, record.amountMinor, record.currency, record.planId,
+          record.termMonths, nowIso, nowIso, `Activation code ${payload.n}`, user.id
+        )
+      ]);
+      await audit(db, user.id, tenantId, 'billing.code_redeemed', 'license_code', record.id, {
+        planId: record.planId,
+        termMonths: record.termMonths,
+        paidUntil
+      });
+      await adminAudit(db, user.id, 'billing.code_redeemed', 'tenant', tenantId, {
+        planId: record.planId,
+        termMonths: record.termMonths,
+        paidUntil
+      });
+      return json({ success: true, planId: record.planId, paidUntil, invoiceId });
+    }
+
+    if (url.pathname === '/api/tenant/renewal-request' && request.method === 'POST') {
+      requireSameOrigin(request);
+      const user = await requireSession(request, env);
+      const tenantId = user.tenantId || '';
+      if (!tenantId) throw new HttpError(400, 'workspace_id_required');
+      if (!can(user.role, 'plan.view')) throw new HttpError(403, 'owner_only_billing');
+      const body = await readJson<{ planId?: unknown; termMonths?: unknown; note?: unknown }>(request, 4_096);
+      const planId = typeof body.planId === 'string' ? body.planId : '';
+      const termMonths = Number(body.termMonths);
+      if (!planId || !Number.isInteger(termMonths) || termMonths < 1 || termMonths > 1200) {
+        throw new HttpError(400, 'invalid_renewal_request');
+      }
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : null;
+      const db = requireDatabase(env);
+      const plan = await db.prepare(`${PLAN_SELECT} WHERE p.id = ?`).bind(planId).first<PlanRow>();
+      if (!plan) throw new HttpError(404, 'plan_not_found');
+      const requestId = id();
+      await db.prepare(
+        `INSERT INTO renewal_requests (id, tenant_id, requested_by, plan_id, term_months, status, note, created_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`
+      ).bind(requestId, tenantId, user.id, planId, termMonths, note, new Date().toISOString()).run();
+      await audit(db, user.id, tenantId, 'billing.renewal_requested', 'renewal_request', requestId, {
+        planId,
+        termMonths
+      });
+      await adminAudit(db, user.id, 'billing.renewal_requested', 'tenant', tenantId, { planId, termMonths });
+      return json({ success: true, requestId }, 201);
+    }
+
+    if (url.pathname === '/api/support/tickets' && request.method === 'POST') {
+      requireSameOrigin(request);
+      const user = await requireSession(request, env);
+      const body = await readJson<{
+        category?: unknown; subject?: unknown; message?: unknown;
+        locale?: unknown; appVersion?: unknown; branch?: unknown;
+      }>(request, 16_384);
+      const categories = ['technical', 'billing', 'account', 'feature', 'other'];
+      const category = typeof body.category === 'string' && categories.includes(body.category)
+        ? body.category : 'other';
+      const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
+      if (subject.length < 3 || subject.length > 160 || message.length < 10 || message.length > 5_000) {
+        throw new HttpError(400, 'invalid_support_ticket');
+      }
+      const locale = typeof body.locale === 'string' && body.locale.startsWith('ar') ? 'ar' : 'en';
+      const number = ticketNumber();
+      const ticketId = id();
+      const now = new Date().toISOString();
+      const db = requireDatabase(env);
+      await db.prepare(
+        `INSERT INTO support_tickets
+           (id, ticket_number, tenant_id, user_id, name, email, category, subject, message,
+            status, locale, app_version, role, branch, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        ticketId, number, user.tenantId, user.id, user.name || user.email, user.email, category,
+        subject, message, locale,
+        typeof body.appVersion === 'string' ? body.appVersion.slice(0, 40) : null,
+        user.role,
+        typeof body.branch === 'string' ? body.branch.slice(0, 120) : null,
+        now, now
+      ).run();
+      const delivery = await sendSupportAckEmail(env, {
+        to: user.email,
+        name: user.name || user.email,
+        ticketNumber: number,
+        subject,
+        language: locale
+      });
+      await audit(db, user.id, user.tenantId, 'support.ticket_created', 'support_ticket', ticketId, {
+        ticketNumber: number,
+        category
+      });
+      return json({ success: true, ticket: { id: ticketId, ticketNumber: number }, emailSent: delivery.sent }, 201);
+    }
+
+    if (url.pathname === '/api/support/tickets' && request.method === 'GET') {
+      const user = await requireSession(request, env);
+      const db = requireDatabase(env);
+      const { results } = await db.prepare(
+        `SELECT id, ticket_number AS ticketNumber, category, subject, message, status,
+           created_at AS createdAt, updated_at AS updatedAt
+         FROM support_tickets WHERE user_id = ? ORDER BY created_at DESC LIMIT 50`
+      ).bind(user.id).all<Record<string, unknown>>();
+      const tickets = await Promise.all(results.map(async ticket => {
+        const replies = await db.prepare(
+          `SELECT id, author_role AS authorRole, body, created_at AS createdAt
+           FROM support_ticket_replies WHERE ticket_id = ? ORDER BY created_at ASC`
+        ).bind(String(ticket.id)).all<Record<string, unknown>>();
+        return { ...ticket, replies: replies.results };
+      }));
+      return json({ success: true, tickets, supportEmail: supportEmail(env) });
+    }
+
+    if (url.pathname.startsWith('/api/support/tickets/') && request.method === 'POST') {
+      requireSameOrigin(request);
+      const user = await requireSession(request, env);
+      const rest = url.pathname.slice('/api/support/tickets/'.length);
+      const [ticketId, action] = rest.split('/');
+      if (!ticketId || action !== 'replies') throw new HttpError(404, 'not_found');
+      const body = await readJson<{ body?: unknown }>(request, 8_192);
+      const replyBody = typeof body.body === 'string' ? body.body.trim() : '';
+      if (replyBody.length < 2 || replyBody.length > 4_000) throw new HttpError(400, 'invalid_reply');
+      const db = requireDatabase(env);
+      const ticket = await db.prepare(
+        'SELECT id, user_id AS userId, status FROM support_tickets WHERE id = ?'
+      ).bind(ticketId).first<{ id: string; userId: string; status: string }>();
+      if (!ticket) throw new HttpError(404, 'support_ticket_not_found');
+      const isPlatform = user.role === 'platform_admin';
+      if (!isPlatform && ticket.userId !== user.id) throw new HttpError(403, 'support_ticket_forbidden');
+      if (ticket.status === 'closed') throw new HttpError(409, 'support_ticket_closed');
+      const now = new Date().toISOString();
+      await db.batch([
+        db.prepare(
+          `INSERT INTO support_ticket_replies (id, ticket_id, author_id, author_role, body, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        ).bind(id(), ticketId, user.id, isPlatform ? 'platform' : 'user', replyBody, now),
+        db.prepare('UPDATE support_tickets SET status = ?, updated_at = ? WHERE id = ?')
+          .bind(isPlatform ? 'replied' : 'open', now, ticketId)
+      ]);
+      return json({ success: true }, 201);
+    }
+
     if (url.pathname === '/api/tenants' && request.method === 'GET') {
       const user = await requireSession(request, env);
       const db = requireDatabase(env);
@@ -245,7 +505,7 @@ export async function onRequest(context: {
         const { results } = await db.prepare(`${TENANT_SELECT} ORDER BY t.created_at DESC`).all<TenantRow>();
         return json({ success: true, tenants: results.map(publicTenant) });
       }
-      if (!user.tenantId) throw new HttpError(403, 'This account is not assigned to a tenant.');
+      if (!user.tenantId) throw new HttpError(403, 'tenant_not_assigned');
       const tenant = await db.prepare(`${TENANT_SELECT} WHERE t.id = ?`).bind(user.tenantId).first<TenantRow>();
       if (!tenant) return json({ success: true, tenants: [] });
       // Billing, plan and owner contact details are Owner-only.
@@ -254,15 +514,15 @@ export async function onRequest(context: {
     }
 
     if (url.pathname === '/api/tenants/register' && request.method === 'POST') {
-      throw new HttpError(410, 'Use /api/auth/register to create a tenant account.');
+      throw new HttpError(410, 'use_register_endpoint');
     }
 
     if (url.pathname.startsWith('/api/tenants/')) {
       requireSameOrigin(request);
       const tenantId = decodeURIComponent(url.pathname.slice('/api/tenants/'.length));
-      if (!tenantId || tenantId.includes('/')) throw new HttpError(404, 'Tenant was not found.');
+      if (!tenantId || tenantId.includes('/')) throw new HttpError(404, 'tenant_not_found');
       const actor = await requireTenantRole(request, env, tenantId, ['owner', 'admin']);
-      if (request.method !== 'PUT') throw new HttpError(405, 'Method not allowed.');
+      if (request.method !== 'PUT') throw new HttpError(405, 'method_not_allowed');
       return await updateTenant(requireDatabase(env), tenantId, request, actor);
     }
 
@@ -313,11 +573,310 @@ export async function onRequest(context: {
       });
     }
 
+    if (url.pathname === '/api/superadmin/license-codes' && request.method === 'GET') {
+      const user = await requireSession(request, env);
+      requireRole(user, ['platform_admin']);
+      const { results } = await requireDatabase(env).prepare(
+        `SELECT c.id, c.tenant_id AS tenantId, t.name AS tenantName, c.plan_id AS planId,
+           p.name AS planName, c.term_months AS termMonths, c.amount_minor AS amountMinor,
+           c.currency, c.code_hint AS codeHint, c.issued_at AS issuedAt, c.expires_at AS expiresAt,
+           c.used_at AS usedAt, c.revoked_at AS revokedAt, c.emailed_to AS emailedTo
+         FROM license_codes c
+         JOIN tenants t ON t.id = c.tenant_id
+         LEFT JOIN plans p ON p.id = c.plan_id
+         ORDER BY c.issued_at DESC LIMIT 200`
+      ).all<Record<string, unknown>>();
+      return json({ success: true, codes: results });
+    }
+
+    if (url.pathname === '/api/superadmin/license-codes' && request.method === 'POST') {
+      requireSameOrigin(request);
+      const user = await requireSession(request, env);
+      requireRole(user, ['platform_admin']);
+      const body = await readJson<{
+        tenantId?: unknown; planId?: unknown; termMonths?: unknown;
+        expiresInDays?: unknown; sendEmail?: unknown; note?: unknown;
+      }>(request, 4_096);
+      const tenantId = typeof body.tenantId === 'string' ? body.tenantId : '';
+      const planId = typeof body.planId === 'string' ? body.planId : '';
+      const termMonths = Number(body.termMonths);
+      const expiresInDays = Number(body.expiresInDays ?? 30);
+      if (!tenantId || !planId || !Number.isInteger(termMonths) || termMonths < 1 || termMonths > 1200) {
+        throw new HttpError(400, 'invalid_license_code_request');
+      }
+      if (!Number.isFinite(expiresInDays) || expiresInDays < 1 || expiresInDays > 365) {
+        throw new HttpError(400, 'invalid_code_expiry');
+      }
+      let secret: string;
+      try {
+        secret = licenseSecret(env);
+      } catch {
+        throw new HttpError(503, 'activation_unavailable');
+      }
+      const db = requireDatabase(env);
+      const tenant = await db.prepare(
+        'SELECT id, name, admin_email AS adminEmail FROM tenants WHERE id = ?'
+      ).bind(tenantId).first<{ id: string; name: string; adminEmail: string }>();
+      if (!tenant) throw new HttpError(404, 'tenant_not_found');
+      const plan = await db.prepare(`${PLAN_SELECT} WHERE p.id = ?`).bind(planId).first<PlanRow>();
+      if (!plan) throw new HttpError(404, 'plan_not_found');
+      const expiresAt = new Date(Date.now() + expiresInDays * 86_400_000).toISOString();
+      const generated = await createLicenseCode(secret, { tenantId, planId, months: termMonths, expiresAt });
+      const discounts = parseTermDiscounts(plan.termDiscountsJson);
+      const amountMinor = termTotalMinor(
+        { priceMinor: plan.priceMinor, billingPeriod: plan.billingPeriod },
+        termMonths,
+        discounts[String(termMonths)] || 0
+      );
+      const codeId = id();
+      const now = new Date().toISOString();
+      await db.prepare(
+        `INSERT INTO license_codes
+           (id, tenant_id, plan_id, term_months, amount_minor, currency, code_hash, code_hint,
+            issued_by, issued_at, expires_at, emailed_to, note)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        codeId, tenantId, planId, termMonths, amountMinor, plan.currency,
+        generated.hash, generated.hint, user.id, now, expiresAt,
+        body.sendEmail === false ? null : tenant.adminEmail,
+        typeof body.note === 'string' ? body.note.slice(0, 500) : null
+      ).run();
+      let emailSent = false;
+      if (body.sendEmail !== false) {
+        const tenantLanguage = await db.prepare(
+          'SELECT default_language AS language FROM tenants WHERE id = ?'
+        ).bind(tenantId).first<{ language: string }>();
+        const delivery = await sendLicenseCodeEmail(env, {
+          to: tenant.adminEmail,
+          businessName: tenant.name,
+          planName: plan.name,
+          months: termMonths,
+          code: generated.code,
+          expiresAt: expiresAt.slice(0, 10),
+          language: tenantLanguage?.language || 'en'
+        });
+        emailSent = delivery.sent;
+      }
+      await adminAudit(db, user.id, 'billing.code_issued', 'tenant', tenantId, {
+        planId,
+        termMonths,
+        codeId
+      });
+      return json({
+        success: true,
+        code: {
+          id: codeId,
+          code: generated.code,
+          hint: generated.hint,
+          expiresAt,
+          amountMinor,
+          currency: plan.currency,
+          emailSent
+        }
+      }, 201);
+    }
+
+    if (url.pathname.startsWith('/api/superadmin/license-codes/') && request.method === 'POST') {
+      requireSameOrigin(request);
+      const user = await requireSession(request, env);
+      requireRole(user, ['platform_admin']);
+      const rest = url.pathname.slice('/api/superadmin/license-codes/'.length);
+      const [codeId, action] = rest.split('/');
+      if (!codeId || action !== 'revoke') throw new HttpError(404, 'not_found');
+      const db = requireDatabase(env);
+      const row = await db.prepare(
+        'SELECT id, used_at AS usedAt FROM license_codes WHERE id = ?'
+      ).bind(codeId).first<{ id: string; usedAt: string | null }>();
+      if (!row) throw new HttpError(404, 'license_code_not_found');
+      if (row.usedAt) throw new HttpError(409, 'license_code_already_used');
+      await db.prepare('UPDATE license_codes SET revoked_at = ? WHERE id = ?')
+        .bind(new Date().toISOString(), codeId).run();
+      await adminAudit(db, user.id, 'billing.code_revoked', 'license_code', codeId, {});
+      return json({ success: true });
+    }
+
+    if (url.pathname === '/api/superadmin/renewal-requests' && request.method === 'GET') {
+      const user = await requireSession(request, env);
+      requireRole(user, ['platform_admin']);
+      const { results } = await requireDatabase(env).prepare(
+        `SELECT r.id, r.tenant_id AS tenantId, t.name AS tenantName, t.admin_email AS adminEmail,
+           r.plan_id AS planId, p.name AS planName, r.term_months AS termMonths, r.status,
+           r.note, r.created_at AS createdAt, r.resolved_at AS resolvedAt
+         FROM renewal_requests r
+         JOIN tenants t ON t.id = r.tenant_id
+         LEFT JOIN plans p ON p.id = r.plan_id
+         ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END, r.created_at DESC
+         LIMIT 200`
+      ).all<Record<string, unknown>>();
+      return json({ success: true, requests: results });
+    }
+
+    if (url.pathname.startsWith('/api/superadmin/renewal-requests/') && request.method === 'POST') {
+      requireSameOrigin(request);
+      const user = await requireSession(request, env);
+      requireRole(user, ['platform_admin']);
+      const rest = url.pathname.slice('/api/superadmin/renewal-requests/'.length);
+      const [requestId, action] = rest.split('/');
+      if (!requestId || action !== 'resolve') throw new HttpError(404, 'not_found');
+      const body = await readJson<{ status?: unknown }>(request, 2_048);
+      const status = body.status;
+      if (status !== 'approved' && status !== 'rejected') throw new HttpError(400, 'invalid_resolution');
+      const db = requireDatabase(env);
+      const requestRow = await db.prepare(
+        `SELECT r.id, r.tenant_id AS tenantId, r.plan_id AS planId, r.term_months AS termMonths,
+           r.status, t.name AS tenantName, t.admin_email AS adminEmail
+         FROM renewal_requests r JOIN tenants t ON t.id = r.tenant_id WHERE r.id = ?`
+      ).bind(requestId).first<{
+        id: string; tenantId: string; planId: string; termMonths: number;
+        status: string; tenantName: string; adminEmail: string;
+      }>();
+      if (!requestRow) throw new HttpError(404, 'renewal_request_not_found');
+      if (requestRow.status !== 'pending') throw new HttpError(409, 'renewal_request_already_resolved');
+      const now = new Date().toISOString();
+      if (status === 'rejected') {
+        await db.prepare(
+          `UPDATE renewal_requests SET status = 'rejected', resolved_at = ?, resolved_by = ? WHERE id = ?`
+        ).bind(now, user.id, requestId).run();
+        await adminAudit(db, user.id, 'billing.renewal_rejected', 'renewal_request', requestId, {});
+        return json({ success: true });
+      }
+      let secret: string;
+      try {
+        secret = licenseSecret(env);
+      } catch {
+        throw new HttpError(503, 'activation_unavailable');
+      }
+      const plan = await db.prepare(`${PLAN_SELECT} WHERE p.id = ?`).bind(requestRow.planId).first<PlanRow>();
+      if (!plan) throw new HttpError(409, 'activation_plan_missing');
+      const expiresAt = new Date(Date.now() + 30 * 86_400_000).toISOString();
+      const generated = await createLicenseCode(secret, {
+        tenantId: requestRow.tenantId,
+        planId: requestRow.planId,
+        months: requestRow.termMonths,
+        expiresAt
+      });
+      const discounts = parseTermDiscounts(plan.termDiscountsJson);
+      const amountMinor = termTotalMinor(
+        { priceMinor: plan.priceMinor, billingPeriod: plan.billingPeriod },
+        requestRow.termMonths,
+        discounts[String(requestRow.termMonths)] || 0
+      );
+      const codeId = id();
+      await db.batch([
+        db.prepare(
+          `INSERT INTO license_codes
+             (id, tenant_id, plan_id, term_months, amount_minor, currency, code_hash, code_hint,
+              issued_by, issued_at, expires_at, emailed_to, note)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          codeId, requestRow.tenantId, requestRow.planId, requestRow.termMonths,
+          amountMinor, plan.currency, generated.hash, generated.hint, user.id, now, expiresAt,
+          requestRow.adminEmail, 'Issued from renewal request'
+        ),
+        db.prepare(
+          `INSERT INTO tenant_invoices
+             (id, tenant_id, amount_minor, currency, plan_id, term_months, status, issued_at, note, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
+        ).bind(
+          id(), requestRow.tenantId, amountMinor, plan.currency, requestRow.planId,
+          requestRow.termMonths, now, 'Renewal request approved', user.id
+        ),
+        db.prepare(
+          `UPDATE renewal_requests SET status = 'approved', resolved_at = ?, resolved_by = ? WHERE id = ?`
+        ).bind(now, user.id, requestId)
+      ]);
+      const language = await db.prepare(
+        'SELECT default_language AS language FROM tenants WHERE id = ?'
+      ).bind(requestRow.tenantId).first<{ language: string }>();
+      const delivery = await sendLicenseCodeEmail(env, {
+        to: requestRow.adminEmail,
+        businessName: requestRow.tenantName,
+        planName: plan.name,
+        months: requestRow.termMonths,
+        code: generated.code,
+        expiresAt: expiresAt.slice(0, 10),
+        language: language?.language || 'en'
+      });
+      await adminAudit(db, user.id, 'billing.renewal_approved', 'renewal_request', requestId, {
+        planId: requestRow.planId,
+        termMonths: requestRow.termMonths,
+        codeId
+      });
+      return json({
+        success: true,
+        code: generated.code,
+        expiresAt,
+        amountMinor,
+        emailSent: delivery.sent
+      });
+    }
+
+    if (url.pathname === '/api/superadmin/support-tickets' && request.method === 'GET') {
+      const user = await requireSession(request, env);
+      requireRole(user, ['platform_admin']);
+      const db = requireDatabase(env);
+      const { results } = await db.prepare(
+        `SELECT s.id, s.ticket_number AS ticketNumber, s.tenant_id AS tenantId, t.name AS tenantName,
+           s.name, s.email, s.category, s.subject, s.message, s.status, s.locale,
+           s.app_version AS appVersion, s.role, s.branch, s.created_at AS createdAt, s.updated_at AS updatedAt
+         FROM support_tickets s LEFT JOIN tenants t ON t.id = s.tenant_id
+         ORDER BY CASE s.status WHEN 'open' THEN 0 WHEN 'replied' THEN 1 ELSE 2 END,
+           s.created_at DESC LIMIT 200`
+      ).all<Record<string, unknown>>();
+      const tickets = await Promise.all(results.map(async ticket => {
+        const replies = await db.prepare(
+          `SELECT id, author_role AS authorRole, body, created_at AS createdAt
+           FROM support_ticket_replies WHERE ticket_id = ? ORDER BY created_at ASC`
+        ).bind(String(ticket.id)).all<Record<string, unknown>>();
+        return { ...ticket, replies: replies.results };
+      }));
+      return json({ success: true, tickets });
+    }
+
+    if (url.pathname.startsWith('/api/superadmin/support-tickets/') && request.method === 'POST') {
+      requireSameOrigin(request);
+      const user = await requireSession(request, env);
+      requireRole(user, ['platform_admin']);
+      const rest = url.pathname.slice('/api/superadmin/support-tickets/'.length);
+      const [ticketId, action] = rest.split('/');
+      if (!ticketId) throw new HttpError(404, 'not_found');
+      const db = requireDatabase(env);
+      const ticket = await db.prepare('SELECT id, status FROM support_tickets WHERE id = ?')
+        .bind(ticketId).first<{ id: string; status: string }>();
+      if (!ticket) throw new HttpError(404, 'support_ticket_not_found');
+      if (action === 'reply') {
+        const body = await readJson<{ body?: unknown }>(request, 8_192);
+        const replyBody = typeof body.body === 'string' ? body.body.trim() : '';
+        if (replyBody.length < 2 || replyBody.length > 4_000) throw new HttpError(400, 'invalid_reply');
+        const now = new Date().toISOString();
+        await db.batch([
+          db.prepare(
+            `INSERT INTO support_ticket_replies (id, ticket_id, author_id, author_role, body, created_at)
+             VALUES (?, ?, ?, 'platform', ?, ?)`
+          ).bind(id(), ticketId, user.id, replyBody, now),
+          db.prepare(`UPDATE support_tickets SET status = 'replied', updated_at = ? WHERE id = ?`)
+            .bind(now, ticketId)
+        ]);
+        return json({ success: true }, 201);
+      }
+      if (action === 'status') {
+        const body = await readJson<{ status?: unknown }>(request, 1_024);
+        if (body.status !== 'open' && body.status !== 'replied' && body.status !== 'closed') {
+          throw new HttpError(400, 'invalid_support_status');
+        }
+        await db.prepare('UPDATE support_tickets SET status = ?, updated_at = ? WHERE id = ?')
+          .bind(body.status, new Date().toISOString(), ticketId).run();
+        return json({ success: true });
+      }
+      throw new HttpError(404, 'not_found');
+    }
+
+
     if (url.pathname.startsWith('/api/plans/')) {
       requireSameOrigin(request);
       const user = await requireSession(request, env);
       requireRole(user, ['platform_admin']);
-      if (request.method !== 'PUT') throw new HttpError(405, 'Method not allowed.');
+      if (request.method !== 'PUT') throw new HttpError(405, 'method_not_allowed');
       const planId = decodeURIComponent(url.pathname.slice('/api/plans/'.length));
       return await updatePlan(requireDatabase(env), planId, request, user);
     }
@@ -338,11 +897,28 @@ export async function onRequest(context: {
 
     if (url.pathname === '/api/inventory' && request.method === 'GET') {
       const tenantId = url.searchParams.get('tenantId') || '';
-      await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff'], { allowReadOnly: true });
+      const { user } = await requireTenantAccess(
+        request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff'], { allowReadOnly: true }
+      );
       const { results } = await requireDatabase(env).prepare(
         'SELECT data_json AS dataJson FROM inventory_items WHERE tenant_id = ? ORDER BY name COLLATE NOCASE'
       ).bind(tenantId).all<{ dataJson: string }>();
-      return json({ success: true, items: results.map(row => JSON.parse(row.dataJson)) });
+      const items = results.map(row => {
+        const item = JSON.parse(row.dataJson) as Record<string, unknown>;
+        if (!can(user.role, 'pos.cost.view')) {
+          delete item.unitCost;
+          delete item.costMinor;
+          delete item.cost;
+          delete item.profitMinor;
+          delete item.profit;
+          delete item.marginBps;
+          delete item.margin;
+          delete item.grossProfit;
+          delete item.grossMargin;
+        }
+        return item;
+      });
+      return json({ success: true, items });
     }
 
     if (url.pathname === '/api/inventory' && request.method === 'PUT') {
@@ -351,16 +927,16 @@ export async function onRequest(context: {
       if (typeof body.tenantId !== 'string' || !Array.isArray(body.items) ||
           body.items.length < 1 || body.items.length > 5_000 ||
           (body.operationIds !== undefined && (!Array.isArray(body.operationIds) || body.operationIds.length > 1_000))) {
-        throw new HttpError(400, 'A tenant and 1–5,000 inventory items are required.');
+        throw new HttpError(400, 'tenant_and_items_required');
       }
       const operationIds = (body.operationIds || []).map(value => {
         if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(value)) {
-          throw new HttpError(400, 'Invalid inventory snapshot operation ID.');
+          throw new HttpError(400, 'invalid_operation_id');
         }
         return value;
       });
       if (new Set(operationIds).size !== operationIds.length) {
-        throw new HttpError(400, 'Inventory snapshot operation IDs must be unique.');
+        throw new HttpError(400, 'duplicate_operation_id');
       }
       const { user } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin', 'manager']);
       return await saveInventory(requireDatabase(env), user.tenantId || body.tenantId, user, body.items, operationIds);
@@ -371,25 +947,54 @@ export async function onRequest(context: {
       const body = await readJson<{ cafeId?: unknown; actions?: unknown }>(request, 256_000);
       if (typeof body.cafeId !== 'string' || !Array.isArray(body.actions) ||
           body.actions.length < 1 || body.actions.length > 20) {
-        throw new HttpError(400, 'A tenant and 1–20 sync operations are required.');
+        throw new HttpError(400, 'tenant_and_operations_required');
       }
       const { user } = await requireTenantAccess(request, env, body.cafeId, ['owner', 'admin', 'manager', 'teamlead', 'staff']);
       return await persistSyncOperations(requireDatabase(env), body.cafeId, user, body.actions);
+    }
+
+    // Public work-email confirmation. The single-use token is the only
+    // authenticator, so this must run before the session gate in
+    // workforceRequest(). GET never consumes the token (mail scanners cannot
+    // burn it); the confirmation form POST does.
+    if (url.pathname === '/api/workforce/verify-email' &&
+        (request.method === 'GET' || request.method === 'POST')) {
+      const db = requireDatabase(env);
+      if (request.method === 'GET') {
+        const token = url.searchParams.get('token') || '';
+        const outcome = await peekEmployeeVerificationToken(db, token);
+        if (outcome !== 'ok') return employeeVerificationPage(outcome);
+        return employeeVerificationConfirmPage(token);
+      }
+      const contentType = request.headers.get('content-type') || '';
+      const token = contentType.includes('application/json')
+        ? (await readJson<{ token?: unknown }>(request)).token
+        : new URL(request.url).searchParams.get('token') || (await request.formData()).get('token');
+      const outcome = await consumeEmployeeVerificationToken(db, token);
+      return employeeVerificationPage(outcome);
     }
 
     if (url.pathname.startsWith('/api/workforce/')) {
       return await workforceRequest(request, env, url);
     }
 
-    throw new HttpError(404, 'API route was not found.');
+    throw new HttpError(404, 'route_not_found');
   } catch (error) {
-    if (error instanceof HttpError) return json({ error: error.message }, error.status);
+    if (error instanceof HttpError) {
+      const code = normalizeErrorCode(error.code);
+      return json(
+        error.values && Object.keys(error.values).length
+          ? { error: code, values: error.values }
+          : { error: code },
+        error.status
+      );
+    }
     console.error('API request failed', {
       path: url.pathname,
       method: request.method,
       error: error instanceof Error ? error.message : 'Unknown error'
     });
-    return json({ error: 'The request could not be completed.' }, 500);
+    return json({ error: 'request_failed' }, 500);
   }
 }
 
@@ -414,6 +1019,7 @@ function publicPlan(row: PlanRow) {
     description: row.description,
     features,
     entitlements: parseEntitlementsField(row.entitlementsJson),
+    termDiscounts: parseTermDiscounts(row.termDiscountsJson),
     popular: Boolean(row.popular),
     badge: row.badge || undefined,
     idealFor: row.idealFor || undefined
@@ -430,6 +1036,24 @@ function parseEntitlementsField(raw: string): Record<string, unknown> {
     /* ignore malformed entitlement payloads */
   }
   return {};
+}
+
+function parseTermDiscounts(raw?: string | null): Record<string, number> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const discounts: Record<string, number> = {};
+    for (const [months, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const term = Number(months);
+      if (!Number.isInteger(term) || term < 1 || term > 1200) continue;
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) continue;
+      discounts[String(term)] = value;
+    }
+    return discounts;
+  } catch {
+    return {};
+  }
 }
 
 function parseWelcome(raw: string | null | undefined): Record<string, unknown> | undefined {
@@ -463,9 +1087,9 @@ function publicTenant(row: TenantRow) {
     welcome: parseWelcome(row.welcomeJson),
     trialStart: row.trialStart || undefined,
     trialEnd: row.trialEnd || undefined,
-    locationLat: typeof row.locationLat === 'number' ? row.locationLat : null,
-    locationLng: typeof row.locationLng === 'number' ? row.locationLng : null,
-    geofenceRadiusMeters: typeof row.geofenceRadiusMeters === 'number' ? row.geofenceRadiusMeters : 100,
+    locationLat: row.locationLat ?? undefined,
+    locationLng: row.locationLng ?? undefined,
+    geofenceRadiusMeters: row.geofenceRadiusMeters ?? 100,
     requireLocationForShift: Boolean(row.requireLocationForShift)
   };
 }
@@ -493,9 +1117,9 @@ function redactedTenant(row: TenantRow) {
     welcome: parseWelcome(row.welcomeJson),
     trialStart: undefined,
     trialEnd: undefined,
-    locationLat: null,
-    locationLng: null,
-    geofenceRadiusMeters: 100,
+    locationLat: undefined,
+    locationLng: undefined,
+    geofenceRadiusMeters: row.geofenceRadiusMeters ?? 100,
     requireLocationForShift: Boolean(row.requireLocationForShift)
   };
 }
@@ -512,7 +1136,7 @@ async function updateTenant(
     : ['name', 'adminPhone', 'city', 'currency', 'welcome', 'locationLat', 'locationLng', 'geofenceRadiusMeters', 'requireLocationForShift'];
   const keys = Object.keys(body);
   if (keys.length === 0 || keys.some(key => !allowed.includes(key))) {
-    throw new HttpError(400, 'Tenant update contains unsupported fields.');
+    throw new HttpError(400, 'unsupported_tenant_fields');
   }
   const fields: string[] = [];
   const values: unknown[] = [];
@@ -525,35 +1149,9 @@ async function updateTenant(
   };
   for (const key of keys) {
     const value = body[key];
-    if (key === 'locationLat' || key === 'locationLng') {
-      if (value !== null && (typeof value !== 'number' || !Number.isFinite(value))) {
-        throw new HttpError(400, `Invalid ${key}.`);
-      }
-      if (typeof value === 'number') {
-        if (key === 'locationLat' && (value < -90 || value > 90)) throw new HttpError(400, 'Invalid latitude.');
-        if (key === 'locationLng' && (value < -180 || value > 180)) throw new HttpError(400, 'Invalid longitude.');
-      }
-      fields.push(`${columnMap[key]} = ?`);
-      values.push(value);
-      continue;
-    }
-    if (key === 'geofenceRadiusMeters') {
-      if (typeof value !== 'number' || !Number.isInteger(value) || value < 10 || value > 50000) {
-        throw new HttpError(400, 'Invalid geofence radius.');
-      }
-      fields.push(`${columnMap[key]} = ?`);
-      values.push(value);
-      continue;
-    }
-    if (key === 'requireLocationForShift') {
-      const boolVal = value === true || value === 1;
-      fields.push(`${columnMap[key]} = ?`);
-      values.push(boolVal ? 1 : 0);
-      continue;
-    }
     if (key === 'welcome') {
       if (value !== null && (typeof value !== 'object' || Array.isArray(value))) {
-        throw new HttpError(400, 'Invalid welcome content.');
+        throw new HttpError(400, 'invalid_welcome_content');
       }
       const normalized = value === null ? {} : value as Record<string, unknown>;
       const title = typeof normalized.title === 'string' ? normalized.title.slice(0, 160) : '';
@@ -567,19 +1165,48 @@ async function updateTenant(
       values.push(serialized);
       continue;
     }
-    if (typeof value !== 'string' || value.length > 254) throw new HttpError(400, `Invalid ${key}.`);
-    if (key === 'name' && value.trim().length < 2) throw new HttpError(400, 'Invalid business name.');
+    if (key === 'locationLat' || key === 'locationLng') {
+      if (value !== null && (typeof value !== 'number' || !Number.isFinite(value))) {
+        throw new HttpError(400, 'invalid_coordinate', { field: key });
+      }
+      if (key === 'locationLat' && value !== null && (value < -90 || value > 90)) {
+        throw new HttpError(400, 'latitude_out_of_range');
+      }
+      if (key === 'locationLng' && value !== null && (value < -180 || value > 180)) {
+        throw new HttpError(400, 'longitude_out_of_range');
+      }
+      fields.push(`${columnMap[key]} = ?`);
+      values.push(value);
+      continue;
+    }
+    if (key === 'geofenceRadiusMeters') {
+      const radius = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : null;
+      if (radius === null || radius < 10 || radius > 50_000) {
+        throw new HttpError(400, 'invalid_geofence_radius');
+      }
+      fields.push('geofence_radius_meters = ?');
+      values.push(radius);
+      continue;
+    }
+    if (key === 'requireLocationForShift') {
+      const boolVal = value === true || value === 1 ? 1 : 0;
+      fields.push('require_location_for_shift = ?');
+      values.push(boolVal);
+      continue;
+    }
+    if (typeof value !== 'string' || value.length > 254) throw new HttpError(400, 'invalid_field', { field: key });
+    if (key === 'name' && value.trim().length < 2) throw new HttpError(400, 'invalid_business_name');
     if (key === 'status' && !['ACTIVE', 'EXPIRED', 'TRIAL', 'SUSPENDED'].includes(value)) {
-      throw new HttpError(400, 'Invalid tenant status.');
+      throw new HttpError(400, 'invalid_tenant_status');
     }
     if (key === 'adminEmail' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
-      throw new HttpError(400, 'Invalid email address.');
+      throw new HttpError(400, 'invalid_email');
     }
-    if (key === 'currency' && !/^[A-Z]{3}$/.test(value)) throw new HttpError(400, 'Invalid currency code.');
-    if (key === 'paidUntil' && value !== '' && !isDate(value)) throw new HttpError(400, 'Invalid subscription date.');
+    if (key === 'currency' && !/^[A-Z]{3}$/.test(value)) throw new HttpError(400, 'invalid_currency');
+    if (key === 'paidUntil' && value !== '' && !isDate(value)) throw new HttpError(400, 'invalid_subscription_date');
     if (key === 'planId') {
       const plan = await db.prepare('SELECT id FROM plans WHERE id = ?').bind(value).first<{ id: string }>();
-      if (!plan) throw new HttpError(400, 'The selected subscription plan was not found.');
+      if (!plan) throw new HttpError(400, 'plan_not_found');
     }
     fields.push(`${columnMap[key]} = ?`);
     values.push(value);
@@ -597,7 +1224,7 @@ async function updateTenant(
   const result = await db.prepare(`UPDATE tenants SET ${fields.join(', ')} WHERE id = ?`)
     .bind(...values, tenantId).run();
   const tenant = await db.prepare(`${TENANT_SELECT} WHERE t.id = ?`).bind(tenantId).first<TenantRow>();
-  if (!tenant || !result) throw new HttpError(404, 'Tenant was not found.');
+  if (!tenant || !result) throw new HttpError(404, 'tenant_not_found');
   await audit(db, actor.id, tenantId, 'tenant.updated', 'tenant', tenantId, { fields: keys });
   if (actor.role === 'platform_admin') {
     await adminAudit(db, actor.id, 'tenant.updated', 'tenant', tenantId, { fields: keys, planId: body.planId, status: body.status, paidUntil: body.paidUntil });
@@ -618,6 +1245,7 @@ async function updatePlan(db: D1Database, planId: string, request: Request, acto
     name: 'name', price: 'price_minor', currency: 'currency', billingPeriod: 'billing_period',
     maxTerminals: 'max_terminals', maxItems: 'max_items', maxBranches: 'max_branches',
     maxEmployees: 'max_employees', entitlements: 'entitlements_json',
+    termDiscounts: 'term_discounts_json',
     description: 'description', published: 'published', features: 'features_json',
     popular: 'popular', badge: 'badge', idealFor: 'ideal_for'
   };
@@ -630,46 +1258,55 @@ async function updatePlan(db: D1Database, planId: string, request: Request, acto
     let value = body[key];
     if (key === 'price') {
       if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1_000_000) {
-        throw new HttpError(400, 'Invalid plan price.');
+        throw new HttpError(400, 'invalid_plan_price');
       }
       value = Math.round(value * 100);
     } else if (['maxTerminals', 'maxItems', 'maxBranches', 'maxEmployees'].includes(key)) {
       if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > 1_000_000) {
-        throw new HttpError(400, `Invalid ${key}.`);
+        throw new HttpError(400, 'invalid_field', { field: key });
       }
     } else if (key === 'entitlements') {
       value = JSON.stringify(validateEntitlements(value));
+    } else if (key === 'termDiscounts') {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new HttpError(400, 'invalid_term_discounts');
+      }
+      const discounts = parseTermDiscounts(JSON.stringify(value));
+      if (Object.keys(discounts).length !== Object.keys(value as Record<string, unknown>).length) {
+        throw new HttpError(400, 'invalid_term_discounts');
+      }
+      value = JSON.stringify(discounts);
     } else if (key === 'billingPeriod') {
       if (!['monthly', 'quarterly', 'annual', 'lifetime'].includes(String(value))) {
-        throw new HttpError(400, 'Invalid billing period.');
+        throw new HttpError(400, 'invalid_billing_period');
       }
     } else if (key === 'currency') {
-      if (typeof value !== 'string' || !/^[A-Z]{3}$/.test(value)) throw new HttpError(400, 'Invalid currency code.');
+      if (typeof value !== 'string' || !/^[A-Z]{3}$/.test(value)) throw new HttpError(400, 'invalid_currency');
     } else if (key === 'published') {
       value = value === true ? 1 : value === false ? 0 : value;
-      if (value !== 0 && value !== 1) throw new HttpError(400, 'Invalid published flag.');
+      if (value !== 0 && value !== 1) throw new HttpError(400, 'invalid_published_flag');
     } else if (key === 'features') {
       if (!Array.isArray(value) || value.length > 30 ||
           value.some(item => typeof item !== 'string' || item.length > 120)) {
-        throw new HttpError(400, 'Invalid plan features.');
+        throw new HttpError(400, 'invalid_plan_features');
       }
       value = JSON.stringify(value);
     } else if (key === 'popular') {
       value = value === true ? 1 : value === false ? 0 : value;
-      if (value !== 0 && value !== 1) throw new HttpError(400, 'Invalid popular flag.');
+      if (value !== 0 && value !== 1) throw new HttpError(400, 'invalid_popular_flag');
     } else if (key === 'badge' || key === 'idealFor') {
       if (value === null || value === '') {
         value = null;
       } else if (typeof value !== 'string' || value.length > 120) {
-        throw new HttpError(400, `Invalid ${key}.`);
+        throw new HttpError(400, 'invalid_field', { field: key });
       }
     } else if (typeof value !== 'string' || value.length > 2000) {
-      throw new HttpError(400, `Invalid ${key}.`);
+      throw new HttpError(400, 'invalid_field', { field: key });
     }
     fields.push(`${column} = ?`);
     values.push(value);
   }
-  if (!fields.length) throw new HttpError(400, 'No supported plan fields were supplied.');
+  if (!fields.length) throw new HttpError(400, 'no_plan_fields');
   fields.push('updated_at = ?');
   values.push(new Date().toISOString(), planId);
   await db.prepare(`UPDATE plans SET ${fields.join(', ')} WHERE id = ?`).bind(...values).run();
@@ -695,7 +1332,7 @@ async function updatePlan(db: D1Database, planId: string, request: Request, acto
   }
 
   const plan = await db.prepare(`${PLAN_SELECT} WHERE p.id = ?`).bind(planId).first<PlanRow>();
-  if (!plan) throw new HttpError(404, 'Plan was not found.');
+  if (!plan) throw new HttpError(404, 'plan_not_found');
   await audit(db, actor.id, null, 'plan.updated', 'plan', planId, body);
   await adminAudit(db, actor.id, 'plan.updated', 'plan', planId, { grandfatherExisting, fields: Object.keys(body) });
   return json({ success: true, plan: publicPlan(plan) });
@@ -703,29 +1340,29 @@ async function updatePlan(db: D1Database, planId: string, request: Request, acto
 
 function validateEntitlements(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new HttpError(400, 'Entitlements must be an object.');
+    throw new HttpError(400, 'invalid_entitlements');
   }
   const record = value as Record<string, unknown>;
   const result: Record<string, unknown> = {};
   if (record.features !== undefined) {
     if (!record.features || typeof record.features !== 'object' || Array.isArray(record.features)) {
-      throw new HttpError(400, 'Entitlement features must be an object.');
+      throw new HttpError(400, 'invalid_entitlements_features');
     }
     const features: Record<string, boolean> = {};
     for (const [key, flag] of Object.entries(record.features as Record<string, unknown>)) {
-      if (typeof flag !== 'boolean') throw new HttpError(400, `Invalid feature flag "${key}".`);
+      if (typeof flag !== 'boolean') throw new HttpError(400, 'invalid_feature_flag', { key });
       features[key] = flag;
     }
     result.features = features;
   }
   if (record.limits !== undefined) {
     if (!record.limits || typeof record.limits !== 'object' || Array.isArray(record.limits)) {
-      throw new HttpError(400, 'Entitlement limits must be an object.');
+      throw new HttpError(400, 'invalid_entitlements_limits');
     }
     const limits: Record<string, number> = {};
     for (const [key, limit] of Object.entries(record.limits as Record<string, unknown>)) {
       if (!Number.isSafeInteger(limit) || (limit as number) < 0 || (limit as number) > 1_000_000) {
-        throw new HttpError(400, `Invalid limit "${key}".`);
+        throw new HttpError(400, 'invalid_limit', { key });
       }
       limits[key] = limit as number;
     }
@@ -747,10 +1384,10 @@ async function createPlan(db: D1Database, request: Request, actor: Authenticated
   const entitlements = JSON.stringify(validateEntitlements(body.entitlements ?? {}));
   const currency = body.currency === undefined ? 'USD' : body.currency;
   if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) {
-    throw new HttpError(400, 'Invalid currency code.');
+    throw new HttpError(400, 'invalid_currency');
   }
-  if (typeof price !== 'number' || price < 0 || price > 1_000_000 || !Number.isFinite(price)) throw new HttpError(400, 'Invalid plan price.');
-  if (!['monthly', 'quarterly', 'annual', 'lifetime'].includes(String(billingPeriod))) throw new HttpError(400, 'Invalid billing period.');
+  if (typeof price !== 'number' || price < 0 || price > 1_000_000 || !Number.isFinite(price)) throw new HttpError(400, 'invalid_plan_price');
+  if (!['monthly', 'quarterly', 'annual', 'lifetime'].includes(String(billingPeriod))) throw new HttpError(400, 'invalid_billing_period');
   const description = typeof body.description === 'string' ? body.description.slice(0, 2000) : '';
   const features = Array.isArray(body.features)
     ? body.features.filter((item): item is string => typeof item === 'string').slice(0, 30).map(item => item.slice(0, 120))
@@ -777,7 +1414,7 @@ async function createPlan(db: D1Database, request: Request, actor: Authenticated
 async function updateContent(db: D1Database, request: Request, actor: AuthenticatedUser): Promise<Response> {
   const body = await readJson<{ content?: unknown; publish?: unknown }>(request, 1_500_000);
   if (!body.content || typeof body.content !== 'object' || Array.isArray(body.content)) {
-    throw new HttpError(400, 'Content must be an object.');
+    throw new HttpError(400, 'invalid_content');
   }
   const content = body.content as Record<string, unknown>;
   const logoUrl = content.logoUrl === undefined ? '' : content.logoUrl;
@@ -786,12 +1423,12 @@ async function updateContent(db: D1Database, request: Request, actor: Authentica
   if (typeof logoUrl !== 'string' ||
       (isDataImage ? logoUrl.length > 400_000 : logoUrl.length > 2_048) ||
       (logoUrl !== '' && !isDataImage && !logoUrl.startsWith('/') && !/^https:\/\/[^\\\s]+$/i.test(logoUrl)) ||
-      logoUrl.startsWith('//') || logoUrl.includes('\\') || /[\u0000-\u001f]/.test(logoUrl)) {
-    throw new HttpError(400, 'Logo must be an uploaded image, a same-origin path, or an HTTPS URL.');
+      logoUrl.startsWith('//') || logoUrl.includes('\\') || hasControlCharacters(logoUrl)) {
+    throw new HttpError(400, 'invalid_logo');
   }
   const features = Array.isArray(content.features) ? content.features : [];
   if (features.length > 20 || features.some(item => typeof item !== 'string' || item.trim().length > 120)) {
-    throw new HttpError(400, 'Invalid public feature list.');
+    throw new HttpError(400, 'invalid_public_features');
   }
   const featureCards = Array.isArray(content.featureCards) ? content.featureCards : [];
   if (featureCards.length > 12 || featureCards.some(card =>
@@ -803,7 +1440,7 @@ async function updateContent(db: D1Database, request: Request, actor: Authentica
     ((card as Record<string, string>).description).trim().length < 2 ||
     ((card as Record<string, string>).description).trim().length > 500
   )) {
-    throw new HttpError(400, 'Invalid public feature cards.');
+    throw new HttpError(400, 'invalid_public_feature_cards');
   }
   const marketingMetrics = content.marketingMetrics;
   if (!Array.isArray(marketingMetrics) || marketingMetrics.length > 6 || marketingMetrics.some(metric =>
@@ -815,7 +1452,7 @@ async function updateContent(db: D1Database, request: Request, actor: Authentica
     ((metric as Record<string, string>).label).trim().length < 2 ||
     ((metric as Record<string, string>).label).trim().length > 120
   )) {
-    throw new HttpError(400, 'Invalid public marketing metrics.');
+    throw new HttpError(400, 'invalid_marketing_metrics');
   }
   const multiBranchBenefits = content.multiBranchBenefits;
   if (!Array.isArray(multiBranchBenefits) || multiBranchBenefits.length > 8 || multiBranchBenefits.some(benefit =>
@@ -827,78 +1464,78 @@ async function updateContent(db: D1Database, request: Request, actor: Authentica
     ((benefit as Record<string, string>).description).trim().length < 2 ||
     ((benefit as Record<string, string>).description).trim().length > 500
   )) {
-    throw new HttpError(400, 'Invalid multi-branch benefits.');
+    throw new HttpError(400, 'invalid_multi_branch_benefits');
   }
   const branchPreview = content.branchPreview;
   if (!branchPreview || typeof branchPreview !== 'object' || Array.isArray(branchPreview)) {
-    throw new HttpError(400, 'Invalid multi-branch preview content.');
+    throw new HttpError(400, 'invalid_multi_branch_preview');
   }
   const preview = branchPreview as Record<string, unknown>;
   const pageLabels = content.pageLabels;
   if (!pageLabels || typeof pageLabels !== 'object' || Array.isArray(pageLabels)) {
-    throw new HttpError(400, 'Invalid public page labels.');
+    throw new HttpError(400, 'invalid_page_labels');
   }
   const labels = pageLabels as Record<string, unknown>;
   const clean = {
-    brandName: boundedString(content.brandName, 'brand name', 2, 80),
+    brandName: boundedString(content.brandName, 'brandName', 2, 80),
     logoUrl: logoUrl.trim(),
     tagline: boundedString(content.tagline, 'tagline', 2, 160),
-    heroEyebrow: boundedString(content.heroEyebrow, 'hero eyebrow', 2, 180),
+    heroEyebrow: boundedString(content.heroEyebrow, 'heroEyebrow', 2, 180),
     headline: boundedString(content.headline, 'headline', 2, 180),
     description: boundedString(content.description, 'description', 2, 1000),
     features: features.map(item => (item as string).trim()).filter(Boolean),
-    primaryCta: boundedString(content.primaryCta, 'primary call to action', 2, 80),
-    pricingEyebrow: boundedString(content.pricingEyebrow, 'pricing eyebrow', 2, 120),
-    pricingHeadline: boundedString(content.pricingHeadline, 'pricing headline', 2, 180),
-    pricingDescription: boundedString(content.pricingDescription, 'pricing description', 2, 1000),
-    multiBranchEyebrow: boundedString(content.multiBranchEyebrow, 'branch section eyebrow', 2, 120),
-    multiBranchHeadline: boundedString(content.multiBranchHeadline, 'branch section headline', 2, 180),
-    multiBranchDescription: boundedString(content.multiBranchDescription, 'branch section description', 2, 1000),
-    featuresEyebrow: boundedString(content.featuresEyebrow, 'features eyebrow', 2, 120),
-    featuresHeadline: boundedString(content.featuresHeadline, 'features headline', 2, 180),
-    featuresDescription: boundedString(content.featuresDescription, 'features description', 2, 1000),
+    primaryCta: boundedString(content.primaryCta, 'primaryCta', 2, 80),
+    pricingEyebrow: boundedString(content.pricingEyebrow, 'pricingEyebrow', 2, 120),
+    pricingHeadline: boundedString(content.pricingHeadline, 'pricingHeadline', 2, 180),
+    pricingDescription: boundedString(content.pricingDescription, 'pricingDescription', 2, 1000),
+    multiBranchEyebrow: boundedString(content.multiBranchEyebrow, 'multiBranchEyebrow', 2, 120),
+    multiBranchHeadline: boundedString(content.multiBranchHeadline, 'multiBranchHeadline', 2, 180),
+    multiBranchDescription: boundedString(content.multiBranchDescription, 'multiBranchDescription', 2, 1000),
+    featuresEyebrow: boundedString(content.featuresEyebrow, 'featuresEyebrow', 2, 120),
+    featuresHeadline: boundedString(content.featuresHeadline, 'featuresHeadline', 2, 180),
+    featuresDescription: boundedString(content.featuresDescription, 'featuresDescription', 2, 1000),
     featureCards: featureCards.map(card => ({
       title: (card as Record<string, string>).title.trim(),
       description: (card as Record<string, string>).description.trim()
     })),
     marketingMetrics: marketingMetrics.map(metric => ({
-      value: boundedString((metric as Record<string, unknown>).value, 'metric value', 1, 40),
-      label: boundedString((metric as Record<string, unknown>).label, 'metric label', 2, 120)
+      value: boundedString((metric as Record<string, unknown>).value, 'metricValue', 1, 40),
+      label: boundedString((metric as Record<string, unknown>).label, 'metricLabel', 2, 120)
     })),
     multiBranchBenefits: multiBranchBenefits.map(benefit => ({
-      title: boundedString((benefit as Record<string, unknown>).title, 'benefit title', 2, 120),
-      description: boundedString((benefit as Record<string, unknown>).description, 'benefit description', 2, 500)
+      title: boundedString((benefit as Record<string, unknown>).title, 'benefitTitle', 2, 120),
+      description: boundedString((benefit as Record<string, unknown>).description, 'benefitDescription', 2, 500)
     })),
     branchPreview: {
-      organizationName: boundedString(preview.organizationName, 'organization name', 2, 180),
-      activeBranchesLabel: boundedString(preview.activeBranchesLabel, 'active branches label', 2, 180),
-      flagshipName: boundedString(preview.flagshipName, 'flagship branch name', 2, 180),
-      flagshipDetails: boundedString(preview.flagshipDetails, 'flagship branch details', 2, 180),
-      secondBranchName: boundedString(preview.secondBranchName, 'second branch name', 2, 180),
-      secondBranchDetails: boundedString(preview.secondBranchDetails, 'second branch details', 2, 180),
-      singleBranchNotice: boundedString(preview.singleBranchNotice, 'single-branch notice', 2, 180),
-      singleBranchName: boundedString(preview.singleBranchName, 'single business name', 2, 180),
-      singleBranchDetails: boundedString(preview.singleBranchDetails, 'single business details', 2, 180)
+      organizationName: boundedString(preview.organizationName, 'organizationName', 2, 180),
+      activeBranchesLabel: boundedString(preview.activeBranchesLabel, 'activeBranchesLabel', 2, 180),
+      flagshipName: boundedString(preview.flagshipName, 'flagshipName', 2, 180),
+      flagshipDetails: boundedString(preview.flagshipDetails, 'flagshipDetails', 2, 180),
+      secondBranchName: boundedString(preview.secondBranchName, 'secondBranchName', 2, 180),
+      secondBranchDetails: boundedString(preview.secondBranchDetails, 'secondBranchDetails', 2, 180),
+      singleBranchNotice: boundedString(preview.singleBranchNotice, 'singleBranchNotice', 2, 180),
+      singleBranchName: boundedString(preview.singleBranchName, 'singleBranchName', 2, 180),
+      singleBranchDetails: boundedString(preview.singleBranchDetails, 'singleBranchDetails', 2, 180)
     },
     pageLabels: {
-      navFeatures: boundedString(labels.navFeatures, 'features navigation label', 2, 80),
-      navPricing: boundedString(labels.navPricing, 'pricing navigation label', 2, 80),
-      navBranches: boundedString(labels.navBranches, 'branches navigation label', 2, 80),
-      navHowItWorks: boundedString(labels.navHowItWorks, 'how it works navigation label', 2, 80),
-      ownerSignIn: boundedString(labels.ownerSignIn, 'owner sign-in label', 2, 80),
-      heroSecondaryCta: boundedString(labels.heroSecondaryCta, 'secondary hero button label', 2, 80),
-      popularPlanBadge: boundedString(labels.popularPlanBadge, 'popular plan badge', 2, 120),
-      branchCalculatorHeadline: boundedString(labels.branchCalculatorHeadline, 'branch calculator headline', 2, 120),
-      branchCalculatorDescription: boundedString(labels.branchCalculatorDescription, 'branch calculator description', 2, 240),
-      branchUnitSingular: boundedString(labels.branchUnitSingular, 'singular branch unit', 2, 40),
-      branchUnitPlural: boundedString(labels.branchUnitPlural, 'plural branch unit', 2, 40),
-      recommendedPlanLabel: boundedString(labels.recommendedPlanLabel, 'recommended plan label', 2, 80),
-      singleBranchRecommendation: boundedString(labels.singleBranchRecommendation, 'single branch recommendation', 2, 180),
-      multiBranchRecommendation: boundedString(labels.multiBranchRecommendation, 'multi-branch recommendation', 2, 180),
-      provisionCta: boundedString(labels.provisionCta, 'provision button label', 2, 80)
+      navFeatures: boundedString(labels.navFeatures, 'navFeatures', 2, 80),
+      navPricing: boundedString(labels.navPricing, 'navPricing', 2, 80),
+      navBranches: boundedString(labels.navBranches, 'navBranches', 2, 80),
+      navHowItWorks: boundedString(labels.navHowItWorks, 'navHowItWorks', 2, 80),
+      ownerSignIn: boundedString(labels.ownerSignIn, 'ownerSignIn', 2, 80),
+      heroSecondaryCta: boundedString(labels.heroSecondaryCta, 'heroSecondaryCta', 2, 80),
+      popularPlanBadge: boundedString(labels.popularPlanBadge, 'popularPlanBadge', 2, 120),
+      branchCalculatorHeadline: boundedString(labels.branchCalculatorHeadline, 'branchCalculatorHeadline', 2, 120),
+      branchCalculatorDescription: boundedString(labels.branchCalculatorDescription, 'branchCalculatorDescription', 2, 240),
+      branchUnitSingular: boundedString(labels.branchUnitSingular, 'branchUnitSingular', 2, 40),
+      branchUnitPlural: boundedString(labels.branchUnitPlural, 'branchUnitPlural', 2, 40),
+      recommendedPlanLabel: boundedString(labels.recommendedPlanLabel, 'recommendedPlanLabel', 2, 80),
+      singleBranchRecommendation: boundedString(labels.singleBranchRecommendation, 'singleBranchRecommendation', 2, 180),
+      multiBranchRecommendation: boundedString(labels.multiBranchRecommendation, 'multiBranchRecommendation', 2, 180),
+      provisionCta: boundedString(labels.provisionCta, 'provisionCta', 2, 80)
     },
-    footerTagline: boundedString(content.footerTagline, 'footer tagline', 2, 160),
-    trustBadge: boundedString(content.trustBadge, 'trust badge', 2, 80)
+    footerTagline: boundedString(content.footerTagline, 'footerTagline', 2, 160),
+    trustBadge: boundedString(content.trustBadge, 'trustBadge', 2, 80)
   };
   const now = new Date().toISOString();
   const existing = await db.prepare('SELECT version FROM site_content WHERE id = ?')
@@ -924,14 +1561,14 @@ async function saveInventory(
     `SELECT p.max_items AS maxItems FROM tenants t JOIN plans p ON p.id = t.plan_id
      WHERE t.id = ?`
   ).bind(tenantId).first<{ maxItems: number }>();
-  if (!plan) throw new HttpError(404, 'Tenant was not found.');
+  if (!plan) throw new HttpError(404, 'tenant_not_found');
 
   const items = rawItems.map(validateInventoryItem);
   const ids = new Set<string>();
   const names = new Set<string>();
   for (const item of items) {
     if (ids.has(item.id) || names.has(item.name.toLocaleLowerCase())) {
-      throw new HttpError(400, 'Inventory items must have unique IDs and names.');
+      throw new HttpError(400, 'duplicate_item_names');
     }
     ids.add(item.id);
     names.add(item.name.toLocaleLowerCase());
@@ -951,7 +1588,7 @@ async function saveInventory(
   }
   const newItemCount = items.length - existingIds.size;
   if (Number(existing?.count || 0) + newItemCount > plan.maxItems) {
-    throw new HttpError(409, 'This inventory exceeds the item limit for the current plan.');
+    throw new HttpError(409, 'item_limit_exceeded');
   }
 
   const now = new Date().toISOString();
@@ -993,7 +1630,7 @@ async function saveInventory(
     result.results.forEach(row => storedIds.add(row.id));
   }
   if (storedIds.size !== items.length) {
-    throw new HttpError(409, 'This inventory exceeds the item limit for the current plan.');
+    throw new HttpError(409, 'item_limit_exceeded');
   }
   const operationStatements = operationIds.map(operationId => db.prepare(
     `INSERT OR IGNORE INTO sync_operations (tenant_id, operation_id, result_json, created_at)
@@ -1015,8 +1652,12 @@ async function saveInventory(
 interface InventoryItemRecord {
   id: string;
   name: string;
+  nameEn?: string;
+  nameAr?: string;
   category: string;
+  brand?: string;
   unit: string;
+  unitConversions?: Array<{ unit: string; baseQuantityMilli: number }>;
   openingStock: number;
   currentStock: number;
   minLevel: number;
@@ -1027,32 +1668,102 @@ interface InventoryItemRecord {
   unitCost?: number;
   supplierId?: string;
   barcode?: string;
+  barcodes?: string[];
   sku?: string;
+  sellPriceMinor?: number;
+  costMinor?: number;
+  taxRateBps?: number;
+  taxInclusive?: boolean;
+  expiryTracked?: boolean;
+  imageUrl?: string;
+  archived?: boolean;
   lastUpdated: string;
 }
 
 function validateInventoryItem(value: unknown): InventoryItemRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new HttpError(400, 'Invalid inventory item.');
+    throw new HttpError(400, 'invalid_inventory_item');
   }
   const item = value as Record<string, unknown>;
-  if (typeof item.id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(item.id)) {
-    throw new HttpError(400, 'Invalid inventory item ID.');
+    if (typeof item.id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(item.id)) {
+    throw new HttpError(400, 'invalid_inventory_item_id');
   }
   const bounded = (field: string, max: number) => boundedString(item[field], field, 1, max);
   const amount = (field: string, optional = false): number | undefined => {
     const input = item[field];
     if (optional && input === undefined) return undefined;
     if (typeof input !== 'number' || !Number.isFinite(input) || input < 0 || input > 1_000_000_000) {
-      throw new HttpError(400, `Invalid inventory ${field}.`);
+      throw new HttpError(400, 'invalid_inventory_field', { field });
     }
     return input;
   };
+  const minorAmount = (field: string): number | undefined => {
+    const input = item[field];
+    if (input === undefined) return undefined;
+    if (!Number.isSafeInteger(input) || Number(input) < 0 || Number(input) > 1_000_000_000) {
+      throw new HttpError(400, 'invalid_inventory_field', { field });
+    }
+    return Number(input);
+  };
+  const optionalText = (field: string, max: number): string | undefined => {
+    if (item[field] === undefined || item[field] === null || item[field] === '') return undefined;
+    return boundedString(item[field], field, 1, max);
+  };
+  const barcodes = item.barcodes === undefined ? undefined : (() => {
+    if (!Array.isArray(item.barcodes) || item.barcodes.length > 20 ||
+        item.barcodes.some(value => typeof value !== 'string' || value.trim().length < 1 || value.trim().length > 160)) {
+      throw new HttpError(400, 'invalid_inventory_field', { field: 'barcodes' });
+    }
+    const values = item.barcodes.map(value => String(value).trim());
+    if (new Set(values.map(value => value.toLocaleLowerCase())).size !== values.length) {
+      throw new HttpError(400, 'invalid_inventory_field', { field: 'barcodes' });
+    }
+    return values;
+  })();
+  const unitConversions = item.unitConversions === undefined ? undefined : (() => {
+    if (!Array.isArray(item.unitConversions) || item.unitConversions.length > 10) {
+      throw new HttpError(400, 'invalid_inventory_field', { field: 'unitConversions' });
+    }
+    const units = new Set<string>();
+    return item.unitConversions.map((value, index) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new HttpError(400, 'invalid_inventory_field', { field: `unitConversions.${index}` });
+      }
+      const conversion = value as Record<string, unknown>;
+      const unitName = boundedString(conversion.unit, 'unit conversion', 1, 40);
+      if (!Number.isSafeInteger(conversion.baseQuantityMilli) || Number(conversion.baseQuantityMilli) <= 0 ||
+          Number(conversion.baseQuantityMilli) > 1_000_000_000 || units.has(unitName.toLocaleLowerCase())) {
+        throw new HttpError(400, 'invalid_inventory_field', { field: `unitConversions.${index}` });
+      }
+      units.add(unitName.toLocaleLowerCase());
+      return { unit: unitName, baseQuantityMilli: Number(conversion.baseQuantityMilli) };
+    });
+  })();
+  for (const field of ['taxInclusive', 'expiryTracked', 'archived'] as const) {
+    if (item[field] !== undefined && typeof item[field] !== 'boolean') {
+      throw new HttpError(400, 'invalid_inventory_field', { field });
+    }
+  }
+  const imageUrl = optionalText('imageUrl', 2_048);
+  if (imageUrl && !imageUrl.startsWith('/') && !/^https:\/\//i.test(imageUrl)) {
+    throw new HttpError(400, 'invalid_inventory_field', { field: 'imageUrl' });
+  }
+  const taxRateBps = minorAmount('taxRateBps');
+  if (taxRateBps !== undefined && taxRateBps > 10_000) {
+    throw new HttpError(400, 'invalid_inventory_field', { field: 'taxRateBps' });
+  }
+  if (item.taxInclusive !== undefined && typeof item.taxInclusive !== 'boolean') {
+    throw new HttpError(400, 'invalid_inventory_field', { field: 'taxInclusive' });
+  }
   return {
     id: item.id,
     name: bounded('name', 160),
+    nameEn: optionalText('nameEn', 160),
+    nameAr: optionalText('nameAr', 160),
     category: bounded('category', 80),
+    brand: optionalText('brand', 120),
     unit: bounded('unit', 40),
+    unitConversions,
     openingStock: amount('openingStock')!,
     currentStock: amount('currentStock')!,
     minLevel: amount('minLevel')!,
@@ -1063,7 +1774,15 @@ function validateInventoryItem(value: unknown): InventoryItemRecord {
     unitCost: amount('unitCost', true),
     supplierId: item.supplierId === undefined ? undefined : bounded('supplierId', 100),
     barcode: item.barcode === undefined ? undefined : bounded('barcode', 160),
+    barcodes,
     sku: item.sku === undefined ? undefined : bounded('sku', 100),
+    sellPriceMinor: minorAmount('sellPriceMinor'),
+    costMinor: minorAmount('costMinor'),
+    taxRateBps,
+    taxInclusive: item.taxInclusive as boolean | undefined,
+    expiryTracked: item.expiryTracked as boolean | undefined,
+    imageUrl,
+    archived: item.archived as boolean | undefined,
     lastUpdated: typeof item.lastUpdated === 'string' && !Number.isNaN(Date.parse(item.lastUpdated))
       ? new Date(item.lastUpdated).toISOString()
       : new Date().toISOString()
@@ -1091,23 +1810,23 @@ async function persistSyncOperations(
   const statements = [];
   const prepared = [];
   for (const value of actions) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'Invalid sync operation.');
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'invalid_sync_operation');
     const action = value as Record<string, unknown>;
     if (typeof action.id !== 'string' || action.id.length < 1 || action.id.length > 100 ||
         typeof action.actionType !== 'string' ||
       !['STOCK_OUT', 'STOCK_IN', 'WASTE', 'STOCK_COUNT', 'UPDATE_ITEM', 'ADD_ITEM'].includes(action.actionType) ||
         !action.payload || typeof action.payload !== 'object' || Array.isArray(action.payload)) {
-      throw new HttpError(400, 'Invalid sync operation.');
+      throw new HttpError(400, 'invalid_sync_operation');
     }
     const operationId = action.id;
     if (!allowedRoles[action.actionType].includes(user.role)) {
-      throw new HttpError(403, 'Your role is not allowed to perform this inventory operation.');
+      throw new HttpError(403, 'role_not_allowed');
     }
     if (seen.has(operationId)) continue;
     seen.add(operationId);
     const payloadJson = JSON.stringify(action.payload);
     if (new TextEncoder().encode(payloadJson).byteLength > 8_192) {
-      throw new HttpError(400, 'Sync operation payload is too large.');
+      throw new HttpError(400, 'payload_too_large');
     }
     const occurredAt = typeof action.timestamp === 'string' && !Number.isNaN(Date.parse(action.timestamp))
       ? new Date(action.timestamp).toISOString()
@@ -1135,7 +1854,7 @@ async function persistSyncOperations(
       const names = new Set<string>();
       for (const item of inventoryItems) {
         if (ids.has(item.id) || names.has(item.name.toLocaleLowerCase())) {
-          throw new HttpError(400, 'Inventory import items must have unique IDs and names.');
+          throw new HttpError(400, 'duplicate_item_names');
         }
         ids.add(item.id);
         names.add(item.name.toLocaleLowerCase());
@@ -1148,7 +1867,7 @@ async function persistSyncOperations(
          WHERE t.id = ?`
       ).bind(tenantId).first<{ maxItems: number }>();
       if (plan && Number(itemCount?.count || 0) + stagedInventoryIds.size > plan.maxItems) {
-        throw new HttpError(409, 'This inventory has reached the item limit for the current plan.');
+        throw new HttpError(409, 'item_limit_exceeded');
       }
     }
 
@@ -1240,14 +1959,14 @@ async function persistSyncOperations(
     ));
   }
   if (statements.length > 1_000) {
-    throw new HttpError(413, 'Too many inventory changes in one sync request.');
+    throw new HttpError(413, 'too_many_sync_changes');
   }
   await db.batch(statements);
   const count = await db.prepare(
     `SELECT COUNT(*) AS count FROM sync_operations WHERE tenant_id = ? AND operation_id IN (${accepted.map(() => '?').join(',')})`
   ).bind(tenantId, ...accepted).first<{ count: number }>();
   if (count?.count !== accepted.length) {
-    throw new HttpError(409, 'This inventory exceeds the item limit for the current plan or could not be synchronized.');
+    throw new HttpError(409, 'inventory_sync_failed');
   }
   return json({ success: true, durable: true, syncedCount: actions.length, processedAt: now });
 }
@@ -1267,23 +1986,28 @@ async function resolveInventoryMovements(
   if (actionType === 'STOCK_COUNT') {
     const physical = typeof payload.physicalQty === 'number' ? payload.physicalQty : NaN;
     if (!Number.isFinite(physical) || physical < 0 || physical > 1_000_000_000) {
-      throw new HttpError(400, 'Physical count must be a non-negative number.');
+      throw new HttpError(400, 'invalid_physical_count');
     }
     const itemIdValue = typeof payload.itemId === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(payload.itemId)
       ? payload.itemId
       : '';
-    let counted: { id: string; name: string; current_stock: number } | null = null;
+    let counted: { id: string; name: string; current_stock: number } | null;
+    let countedName: string;
     if (itemIdValue) {
-      counted = await db.prepare(
+      const found = await db.prepare(
         'SELECT id, name, current_stock FROM inventory_items WHERE tenant_id = ? AND id = ?'
       ).bind(tenantId, itemIdValue).first<{ id: string; name: string; current_stock: number }>();
+      counted = found;
+      countedName = found?.name || itemIdValue;
     } else {
-      const itemName = boundedString(payload.itemName ?? payload.name, 'item name', 1, 160);
-      counted = await db.prepare(
+      const itemName = boundedString(payload.itemName ?? payload.name, 'itemName', 1, 160);
+      const found = await db.prepare(
         'SELECT id, name, current_stock FROM inventory_items WHERE tenant_id = ? AND name = ? COLLATE NOCASE'
       ).bind(tenantId, itemName).first<{ id: string; name: string; current_stock: number }>();
+      counted = found;
+      countedName = itemName;
     }
-    if (!counted) throw new HttpError(409, 'The inventory item for this count is not synchronized.');
+    if (!counted) throw new HttpError(409, 'item_not_synchronized', { item: countedName });
     const delta = physical - counted.current_stock;
     if (delta > 0) return [{ itemId: counted.id, quantity: delta, type: 'STOCK_IN' }];
     if (delta < 0) return [{ itemId: counted.id, quantity: -delta, type: 'WASTE' }];
@@ -1292,10 +2016,10 @@ async function resolveInventoryMovements(
 
   const inputs: Array<{ itemId?: unknown; itemName?: unknown; name?: unknown; qty?: unknown }> = [];
   if (actionType === 'STOCK_OUT') {
-    if (!Array.isArray(payload.cartItems)) throw new HttpError(400, 'Invalid stock-out operation.');
+    if (!Array.isArray(payload.cartItems)) throw new HttpError(400, 'invalid_stock_out_operation');
     for (const value of payload.cartItems) {
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        throw new HttpError(400, 'Invalid stock-out item.');
+        throw new HttpError(400, 'invalid_stock_out_item');
       }
       const item = value as Record<string, unknown>;
       inputs.push({ itemId: item.itemId, itemName: item.itemName, name: item.name, qty: item.qty });
@@ -1314,35 +2038,36 @@ async function resolveInventoryMovements(
   const movements: InventoryMovement[] = [];
   for (const input of inputs) {
     if (typeof input.qty !== 'number' || !Number.isFinite(input.qty) || input.qty <= 0 || input.qty > 1_000_000_000) {
-      throw new HttpError(400, 'Inventory movement quantity must be greater than zero.');
+      throw new HttpError(400, 'invalid_movement_quantity');
     }
     let itemId = typeof input.itemId === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(input.itemId)
       ? input.itemId
       : '';
-    let currentStock = 0;
-    let resolvedName = '';
+    let currentStock: number;
+    let resolvedName: string;
     if (itemId) {
       const item = await db.prepare(
         'SELECT id, name, current_stock FROM inventory_items WHERE tenant_id = ? AND id = ?'
       ).bind(tenantId, itemId).first<{ id: string; name: string; current_stock: number }>();
-      if (!item) throw new HttpError(409, 'The inventory item no longer exists on the server.');
+      if (!item) throw new HttpError(409, 'item_not_found');
       currentStock = item.current_stock;
       resolvedName = item.name;
     } else {
-      const itemName = boundedString(input.itemName ?? input.name, 'item name', 1, 160);
+      const itemName = boundedString(input.itemName ?? input.name, 'itemName', 1, 160);
       const item = await db.prepare(
         'SELECT id, name, current_stock FROM inventory_items WHERE tenant_id = ? AND name = ? COLLATE NOCASE'
       ).bind(tenantId, itemName).first<{ id: string; name: string; current_stock: number }>();
-      if (!item) throw new HttpError(409, `Inventory item "${itemName}" is not synchronized.`);
+      if (!item) throw new HttpError(409, 'item_not_synchronized', { item: itemName });
       itemId = item.id;
       currentStock = item.current_stock;
       resolvedName = item.name;
     }
     if (actionType !== 'STOCK_IN' && input.qty > currentStock) {
-      throw new HttpError(
-        409,
-        `Not enough stock for "${resolvedName}". Available: ${currentStock}, requested: ${input.qty}.`
-      );
+      throw new HttpError(409, 'insufficient_stock', {
+        item: resolvedName,
+        available: currentStock,
+        requested: input.qty
+      });
     }
     movements.push({ itemId, quantity: input.qty, type: actionType as InventoryMovement['type'] });
   }
@@ -1355,7 +2080,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   const employeePath = url.pathname.match(/^\/api\/workforce\/employees\/([^/]+)$/);
   if (url.pathname === '/api/workforce/my-time' && request.method === 'GET') {
     if (!user.tenantId || !user.employeeId || user.role === 'platform_admin') {
-      throw new HttpError(403, 'An employee account is required to view personal time.');
+      throw new HttpError(403, 'employee_account_required');
     }
     await requireTenantAccess(request, env, user.tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff'], { allowReadOnly: true });
     const entry = await db.prepare(
@@ -1369,7 +2094,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   }
   if (url.pathname === '/api/workforce/employees' && request.method === 'GET') {
     const tenantId = url.searchParams.get('tenantId') || '';
-    if (!tenantId) throw new HttpError(400, 'Tenant ID is required.');
+    if (!tenantId)       throw new HttpError(400, 'tenant_id_required');
     await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager'], { allowReadOnly: true });
     const { results } = await db.prepare(
       `SELECT e.id, e.branch_id AS branchId, e.name, e.role, e.pay_type AS payType,
@@ -1416,25 +2141,26 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       branchId?: unknown; payType?: unknown; payRateMinor?: unknown; payPeriod?: unknown; currency?: unknown;
       email?: unknown;
     }>(request);
-    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    if (typeof body.tenantId !== 'string')       throw new HttpError(400, 'tenant_id_required');
     await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
     await checkLimit(db, body.tenantId, 'employees');
-    if (!/^\d{6,8}$/.test(String(body.pin))) throw new HttpError(400, 'Employee PIN must contain 6–8 digits.');
-    const name = boundedString(body.name, 'employee name', 2, 120);
+    const newEmployeePin = checkPin(body.pin);
+    if (!newEmployeePin.valid) throw new HttpError(400, pinErrorCode(newEmployeePin.problem));
+    const name = boundedString(body.name, 'employeeName', 2, 120);
     const role = body.role;
-    if (!['manager', 'teamlead', 'staff'].includes(String(role))) throw new HttpError(400, 'Invalid employee role.');
-    if (!['hourly', 'salary'].includes(String(body.payType))) throw new HttpError(400, 'Invalid pay type.');
-    const payRateMinor = positiveIntegerOrZero(body.payRateMinor, 'pay rate');
+    if (!['manager', 'teamlead', 'staff'].includes(String(role))) throw new HttpError(400, 'invalid_employee_role');
+    if (!['hourly', 'salary'].includes(String(body.payType))) throw new HttpError(400, 'invalid_pay_type');
+    const payRateMinor = positiveIntegerOrZero(body.payRateMinor, 'payRateMinor');
     const payPeriod = body.payPeriod || 'monthly';
     if (!['weekly', 'biweekly', 'semimonthly', 'monthly', 'annual'].includes(String(payPeriod))) {
-      throw new HttpError(400, 'Invalid pay period.');
+      throw new HttpError(400, 'invalid_pay_period');
     }
     const currency = typeof body.currency === 'string' && /^[A-Z]{3}$/.test(body.currency) ? body.currency : 'USD';
     const workEmail = body.email === undefined || body.email === null || body.email === ''
       ? null
       : normalizeVerificationEmail(body.email);
     const pinPepper = env.EMPLOYEE_PIN_PEPPER;
-    if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'Employee sign-in is not configured.');
+    if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'employee_login_unavailable');
     const employeeId = id();
     const now = new Date().toISOString();
     const pinCredentials = await hashPassword(String(body.pin));
@@ -1468,7 +2194,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       const duplicatePin = await db.prepare(
         'SELECT id FROM employees WHERE tenant_id = ? AND pin_lookup_hash = ?'
       ).bind(body.tenantId, pinLookupHash).first<{ id: string }>();
-      if (duplicatePin) throw new HttpError(409, 'This PIN is already assigned to an active or inactive employee.');
+      if (duplicatePin) throw new HttpError(409, 'pin_already_assigned');
       throw error;
     }
     let verification: { sent: boolean; error?: string } = { sent: false };
@@ -1494,7 +2220,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   if (employeePath && request.method === 'PATCH') {
     requireSameOrigin(request);
     const body = await readJson<Record<string, unknown>>(request);
-    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    if (typeof body.tenantId !== 'string')       throw new HttpError(400, 'tenant_id_required');
     const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
     const fields: string[] = [];
     const values: unknown[] = [];
@@ -1509,32 +2235,32 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       if (!(key in body)) continue;
       let value = body[key];
       if (key === 'active') {
-        if (typeof value !== 'boolean') throw new HttpError(400, 'Invalid active status.');
+        if (typeof value !== 'boolean') throw new HttpError(400, 'invalid_field', { field: 'active' });
         value = value ? 1 : 0;
       } else if (key === 'payRateMinor') {
-        value = positiveIntegerOrZero(value, 'pay rate');
+        value = positiveIntegerOrZero(value, 'payRateMinor');
       } else if (key === 'payType') {
-        if (!['hourly', 'salary'].includes(String(value))) throw new HttpError(400, 'Invalid pay type.');
+        if (!['hourly', 'salary'].includes(String(value))) throw new HttpError(400, 'invalid_pay_type');
       } else if (key === 'payPeriod') {
-        if (!['weekly', 'biweekly', 'semimonthly', 'monthly', 'annual'].includes(String(value))) throw new HttpError(400, 'Invalid pay period.');
+        if (!['weekly', 'biweekly', 'semimonthly', 'monthly', 'annual'].includes(String(value))) throw new HttpError(400, 'invalid_pay_period');
       } else if (key === 'currency') {
-        if (typeof value !== 'string' || !/^[A-Z]{3}$/.test(value)) throw new HttpError(400, 'Invalid currency.');
+        if (typeof value !== 'string' || !/^[A-Z]{3}$/.test(value)) throw new HttpError(400, 'invalid_currency');
       } else if (key === 'branchId') {
         value = optionalId(value);
       } else {
-        value = boundedString(value, 'employee name', 2, 120);
+        value = boundedString(value, 'employeeName', 2, 120);
       }
       fields.push(`${column} = ?`);
       values.push(value);
     }
-    if (!fields.length) throw new HttpError(400, 'No supported employee fields were supplied.');
+    if (!fields.length) throw new HttpError(400, 'no_employee_fields');
     const now = new Date().toISOString();
     fields.push('updated_at = ?');
     values.push(now, employeePath[1], body.tenantId);
     const employeeUpdate = await db.prepare(
       `UPDATE employees SET ${fields.join(', ')} WHERE id = ? AND tenant_id = ?`
     ).bind(...values).run();
-    if (changedRows(employeeUpdate) === 0) throw new HttpError(404, 'Employee was not found.');
+    if (changedRows(employeeUpdate) === 0) throw new HttpError(404, 'employee_not_found');
     if ('active' in body) {
       await db.prepare('UPDATE users SET active = ? WHERE id = ? AND tenant_id = ?')
         .bind(body.active ? 1 : 0, employeePath[1], body.tenantId).run();
@@ -1569,12 +2295,12 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   }
   if (url.pathname === '/api/workforce/time-entries' && request.method === 'GET') {
     const tenantId = url.searchParams.get('tenantId') || '';
-    if (!tenantId) throw new HttpError(400, 'Tenant ID is required.');
+    if (!tenantId)       throw new HttpError(400, 'tenant_id_required');
     await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager'], { allowReadOnly: true });
     const from = url.searchParams.get('from');
     const to = url.searchParams.get('to');
     if (!isDate(from) || !isDate(to) || from! > to! || daysBetween(from!, to!) > 366) {
-      throw new HttpError(400, 'A valid date range of at most 366 days is required.');
+      throw new HttpError(400, 'invalid_date_range');
     }
     const { results } = await db.prepare(
       `SELECT te.id, te.employee_id AS employeeId, e.name AS employeeName, te.branch_id AS branchId, te.clock_in AS clockIn,
@@ -1586,7 +2312,9 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
         COALESCE(te.pay_type, e.pay_type) AS payType,
         COALESCE(te.pay_rate_minor, e.pay_rate_minor) AS payRateMinor,
         COALESCE(te.pay_period, e.pay_period) AS payPeriod,
-        COALESCE(te.currency, e.currency) AS currency
+        COALESCE(te.currency, e.currency) AS currency,
+        te.clock_in_lat AS clockInLat, te.clock_in_lng AS clockInLng,
+        te.clock_in_distance_meters AS clockInDistanceMeters
        FROM time_entries te JOIN employees e ON e.id = te.employee_id AND e.tenant_id = te.tenant_id
        WHERE te.tenant_id = ? AND te.clock_in >= ? AND te.clock_in < ?
        ORDER BY te.clock_in DESC LIMIT 1000`
@@ -1623,13 +2351,13 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   }
   if (url.pathname === '/api/workforce/clock' && request.method === 'POST') {
     requireSameOrigin(request);
-    const body = await readJson<{ tenantId?: unknown; action?: unknown; branchId?: unknown; breakMinutes?: unknown; notes?: unknown; lat?: unknown; lng?: unknown }>(request);
+    const body = await readJson<{ tenantId?: unknown; action?: unknown; branchId?: unknown; breakMinutes?: unknown; notes?: unknown }>(request);
     if (user.role === 'platform_admin' || !user.tenantId || !user.employeeId || body.tenantId !== user.tenantId) {
-      throw new HttpError(403, 'You are not allowed to clock time for this tenant.');
+      throw new HttpError(403, 'tenant_scope_mismatch');
     }
     await assertTenantWritable(db, user.tenantId);
     if (!['clock_in', 'clock_out', 'start_break', 'end_break'].includes(String(body.action))) {
-      throw new HttpError(400, 'Invalid clock action.');
+      throw new HttpError(400, 'invalid_clock_action');
     }
     const active = await db.prepare(
       `SELECT id, clock_in AS clockIn, clock_out AS clockOut, break_started_at AS breakStartedAt,
@@ -1639,34 +2367,36 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     const now = new Date();
     const stamp = now.toISOString();
     if (body.action === 'clock_in') {
-      if (active) throw new HttpError(409, 'You already have an open shift.');
-      const tenantGeo = await db.prepare(
-        'SELECT location_lat AS locationLat, location_lng AS locationLng, geofence_radius_meters AS geofenceRadiusMeters, require_location_for_shift AS requireLocationForShift FROM tenants WHERE id = ?'
-      ).bind(user.tenantId).first<{ locationLat: number | null; locationLng: number | null; geofenceRadiusMeters: number; requireLocationForShift: number }>();
-      const requireLocation = Boolean(tenantGeo && tenantGeo.requireLocationForShift === 1);
-      const hasEmployeeCoords = typeof body.lat === 'number' && typeof body.lng === 'number' &&
-        Number.isFinite(body.lat) && Number.isFinite(body.lng);
-      let clockInDistanceMeters: number | null = null;
-      if (requireLocation && tenantGeo) {
-        if (!hasEmployeeCoords) {
+      if (active) throw new HttpError(409, 'shift_already_open');
+      const tenantRow = await db.prepare(
+        `SELECT location_lat AS locationLat, location_lng AS locationLng,
+                geofence_radius_meters AS geofenceRadiusMeters,
+                require_location_for_shift AS requireLocationForShift
+         FROM tenants WHERE id = ?`
+      ).bind(user.tenantId).first<{
+        locationLat: number | null;
+        locationLng: number | null;
+        geofenceRadiusMeters: number | null;
+        requireLocationForShift: number;
+      }>();
+
+      let distanceMeters: number | null = null;
+      const clientLat = typeof (body as Record<string, unknown>).lat === 'number' && Number.isFinite((body as Record<string, unknown>).lat)
+        ? (body as Record<string, unknown>).lat as number
+        : null;
+      const clientLng = typeof (body as Record<string, unknown>).lng === 'number' && Number.isFinite((body as Record<string, unknown>).lng)
+        ? (body as Record<string, unknown>).lng as number
+        : null;
+
+      if (tenantRow && Number(tenantRow.requireLocationForShift) === 1 && tenantRow.locationLat != null && tenantRow.locationLng != null) {
+        if (clientLat === null || clientLng === null || !isValidCoordinate(clientLat, clientLng)) {
           throw new HttpError(400, 'location_required_for_clock_in');
         }
-        if (tenantGeo.locationLat == null || tenantGeo.locationLng == null) {
-          throw new HttpError(400, 'business_location_not_set');
+        distanceMeters = calculateDistanceMeters(clientLat, clientLng, tenantRow.locationLat, tenantRow.locationLng);
+        const maxAllowed = tenantRow.geofenceRadiusMeters ?? 100;
+        if (distanceMeters > maxAllowed) {
+          throw new HttpError(403, 'outside_geofence', { distanceMeters, maxAllowed });
         }
-        clockInDistanceMeters = Math.round(calculateDistanceMeters(
-          tenantGeo.locationLat, tenantGeo.locationLng,
-          body.lat as number, body.lng as number
-        ));
-        const maxRadius = (tenantGeo.geofenceRadiusMeters && tenantGeo.geofenceRadiusMeters > 0) ? tenantGeo.geofenceRadiusMeters : 100;
-        if (clockInDistanceMeters > maxRadius) {
-          throw new HttpError(403, 'outside_geofence');
-        }
-      } else if (hasEmployeeCoords && tenantGeo && tenantGeo.locationLat != null && tenantGeo.locationLng != null) {
-        clockInDistanceMeters = Math.round(calculateDistanceMeters(
-          tenantGeo.locationLat, tenantGeo.locationLng,
-          body.lat as number, body.lng as number
-        ));
       }
 
       const entryId = id();
@@ -1676,40 +2406,27 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
           pay_type, pay_rate_minor, pay_period, currency,
           clock_in_lat, clock_in_lng, clock_in_distance_meters)
          SELECT ?, e.tenant_id, e.id, ?, ?, 'open', ?, ?, e.pay_type, e.pay_rate_minor, e.pay_period, e.currency,
-          ?, ?, ?
+                ?, ?, ?
          FROM employees e
          WHERE e.tenant_id = ? AND e.id = ? AND e.active = 1`
-      ).bind(entryId, optionalId(body.branchId), stamp, stamp, stamp,
-        hasEmployeeCoords ? (body.lat as number) : null,
-        hasEmployeeCoords ? (body.lng as number) : null,
-        clockInDistanceMeters,
-        user.tenantId, user.employeeId).run();
+      ).bind(entryId, optionalId(body.branchId), stamp, stamp, stamp, clientLat, clientLng, distanceMeters, user.tenantId, user.employeeId).run();
       const createdEntry = await db.prepare(
         'SELECT id FROM time_entries WHERE id = ? AND tenant_id = ?'
       ).bind(entryId, user.tenantId).first<{ id: string }>();
-      if (!createdEntry) throw new HttpError(403, 'Active employee record was not found for this account.');
-      await audit(db, user.id, user.tenantId, 'time.clock_in', 'time_entry', entryId, {
-        at: stamp,
-        ...(clockInDistanceMeters != null ? { lat: body.lat, lng: body.lng, distanceMeters: clockInDistanceMeters } : {})
-      });
-      return json({
-        success: true,
-        action: body.action,
-        entryId,
-        timestamp: stamp,
-        ...(clockInDistanceMeters != null ? { lat: body.lat, lng: body.lng, distanceMeters: clockInDistanceMeters } : {})
-      }, 201);
+      if (!createdEntry) throw new HttpError(403, 'employee_account_required');
+      await audit(db, user.id, user.tenantId, 'time.clock_in', 'time_entry', entryId, { at: stamp, lat: clientLat, lng: clientLng, distanceMeters });
+      return json({ success: true, action: body.action, entryId, timestamp: stamp, distanceMeters }, 201);
     }
-    if (!active) throw new HttpError(409, 'No open shift was found.');
+    if (!active) throw new HttpError(409, 'no_open_shift');
     if (body.action === 'start_break') {
-      if (active.breakStartedAt) throw new HttpError(409, 'A break is already in progress.');
+      if (active.breakStartedAt) throw new HttpError(409, 'break_in_progress');
       await db.prepare('UPDATE time_entries SET break_started_at = ?, updated_at = ? WHERE id = ? AND tenant_id = ?')
         .bind(stamp, stamp, active.id, user.tenantId).run();
       await audit(db, user.id, user.tenantId, 'time.break_started', 'time_entry', String(active.id), { at: stamp });
       return json({ success: true, action: body.action, timestamp: stamp });
     }
     if (body.action === 'end_break') {
-      if (typeof active.breakStartedAt !== 'string') throw new HttpError(409, 'No break is in progress.');
+      if (typeof active.breakStartedAt !== 'string') throw new HttpError(409, 'no_break_in_progress');
       const minutes = Math.max(1, Math.ceil((now.getTime() - Date.parse(active.breakStartedAt)) / 60_000));
       await db.prepare(
         `UPDATE time_entries SET break_minutes = break_minutes + ?, break_started_at = NULL, updated_at = ?
@@ -1718,7 +2435,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       await audit(db, user.id, user.tenantId, 'time.break_ended', 'time_entry', String(active.id), { at: stamp, minutes });
       return json({ success: true, action: body.action, breakMinutesAdded: minutes, timestamp: stamp });
     }
-    if (active.breakStartedAt) throw new HttpError(409, 'End your break before clocking out.');
+    if (active.breakStartedAt) throw new HttpError(409, 'break_must_end_first');
     const notes = typeof body.notes === 'string' ? body.notes.slice(0, 500) : '';
     await db.prepare(
       `UPDATE time_entries SET clock_out = ?, notes = ?, status = 'submitted', updated_at = ?
@@ -1731,18 +2448,18 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     requireSameOrigin(request);
     const body = await readJson<{ tenantId?: unknown; minutes?: unknown }>(request);
     if (user.role === 'platform_admin' || !user.tenantId || !user.employeeId || body.tenantId !== user.tenantId) {
-      throw new HttpError(403, 'You are not allowed to log overtime for this tenant.');
+      throw new HttpError(403, 'tenant_scope_mismatch');
     }
     await assertTenantWritable(db, user.tenantId);
-    const minutes = positiveIntegerOrZero(body.minutes, 'overtime minutes');
+    const minutes = positiveIntegerOrZero(body.minutes, 'overtimeMinutes');
     if (minutes < 15 || minutes > 12 * 60) {
-      throw new HttpError(400, 'Overtime must be between 15 minutes and 12 hours.');
+      throw new HttpError(400, 'invalid_overtime_duration');
     }
     const active = await db.prepare(
       `SELECT id, overtime_minutes AS overtimeMinutes, overtime_status AS overtimeStatus
        FROM time_entries WHERE tenant_id = ? AND employee_id = ? AND clock_out IS NULL`
     ).bind(user.tenantId, user.employeeId).first<Record<string, unknown>>();
-    if (!active) throw new HttpError(409, 'Start a shift before logging overtime.');
+    if (!active) throw new HttpError(409, 'shift_required');
     const stamp = new Date().toISOString();
     await db.prepare(
       `UPDATE time_entries SET overtime_minutes = MAX(overtime_minutes, ?), overtime_status = 'requested',
@@ -1754,13 +2471,13 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   }
   if (url.pathname === '/api/workforce/overtime/review' && request.method === 'POST') {
     requireSameOrigin(request);
-    if (!user.tenantId) throw new HttpError(403, 'Tenant membership is required.');
+    if (!user.tenantId) throw new HttpError(403, 'tenant_required');
     requireRole(user, ['owner', 'admin', 'manager']);
     const body = await readJson<{ tenantId?: unknown; entryId?: unknown; decision?: unknown }>(request);
-    if (body.tenantId !== user.tenantId) throw new HttpError(403, 'Tenant scope does not match this account.');
+    if (body.tenantId !== user.tenantId) throw new HttpError(403, 'tenant_scope_mismatch');
     await assertTenantWritable(db, user.tenantId);
     if (typeof body.entryId !== 'string' || !['approved', 'rejected'].includes(String(body.decision))) {
-      throw new HttpError(400, 'Entry ID and overtime decision are required.');
+      throw new HttpError(400, 'invalid_overtime_decision');
     }
     const stamp = new Date().toISOString();
     const result = await db.prepare(
@@ -1768,25 +2485,25 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
          overtime_minutes = CASE WHEN ? = 'rejected' THEN 0 ELSE overtime_minutes END, updated_at = ?
        WHERE id = ? AND tenant_id = ? AND overtime_status = 'requested'`
     ).bind(body.decision, user.id, stamp, body.decision, stamp, body.entryId, user.tenantId).run();
-    if (changedRows(result) === 0) throw new HttpError(404, 'A pending overtime request was not found.');
+    if (changedRows(result) === 0) throw new HttpError(404, 'overtime_request_not_found');
     await audit(db, user.id, user.tenantId, `time.overtime_${body.decision}`, 'time_entry', body.entryId, {});
     return json({ success: true });
   }
   if (url.pathname === '/api/workforce/timesheets/approve' && request.method === 'POST') {
     requireSameOrigin(request);
-    if (!user.tenantId) throw new HttpError(403, 'Tenant membership is required.');
+    if (!user.tenantId) throw new HttpError(403, 'tenant_required');
     requireRole(user, ['owner', 'admin', 'manager']);
     const body = await readJson<{ tenantId?: unknown; entryId?: unknown; decision?: unknown }>(request);
-    if (body.tenantId !== user.tenantId) throw new HttpError(403, 'Tenant scope does not match this account.');
+    if (body.tenantId !== user.tenantId) throw new HttpError(403, 'tenant_scope_mismatch');
     await assertTenantWritable(db, user.tenantId);
     if (typeof body.entryId !== 'string' || !['approved', 'rejected'].includes(String(body.decision))) {
-      throw new HttpError(400, 'Entry ID and approval decision are required.');
+      throw new HttpError(400, 'invalid_approval_decision');
     }
     const result = await db.prepare(
       `UPDATE time_entries SET status = ?, approved_by = ?, approved_at = ?, updated_at = ?
        WHERE id = ? AND tenant_id = ? AND status = 'submitted'`
     ).bind(body.decision, user.id, new Date().toISOString(), new Date().toISOString(), body.entryId, user.tenantId).run();
-    if (changedRows(result) === 0) throw new HttpError(404, 'Submitted time entry was not found.');
+    if (changedRows(result) === 0) throw new HttpError(404, 'time_entry_not_found');
     await audit(db, user.id, user.tenantId, `time.${body.decision}`, 'time_entry', body.entryId, {});
     return json({ success: true });
   }
@@ -1794,25 +2511,25 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   if (entryMatch && request.method === 'PATCH') {
     requireSameOrigin(request);
     const body = await readJson<{ tenantId?: unknown; clockIn?: unknown; clockOut?: unknown; breakMinutes?: unknown; reason?: unknown }>(request);
-    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    if (typeof body.tenantId !== 'string')       throw new HttpError(400, 'tenant_id_required');
     const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin', 'manager']);
-    const reason = boundedString(body.reason, 'correction reason', 5, 500);
+    const reason = boundedString(body.reason, 'correctionReason', 5, 500);
     const existing = await db.prepare(
       `SELECT clock_in AS clockIn, clock_out AS clockOut, break_minutes AS breakMinutes, status
        FROM time_entries WHERE id = ? AND tenant_id = ?`
     ).bind(entryMatch[1], body.tenantId).first<Record<string, unknown>>();
     if (!existing || !['submitted', 'rejected'].includes(String(existing.status))) {
-      throw new HttpError(404, 'Editable time entry was not found.');
+      throw new HttpError(404, 'time_entry_not_found');
     }
     const clockIn = typeof body.clockIn === 'string' ? new Date(body.clockIn) : new Date(String(existing.clockIn));
     const clockOut = body.clockOut === null ? null
       : typeof body.clockOut === 'string' ? new Date(body.clockOut)
       : existing.clockOut ? new Date(String(existing.clockOut)) : null;
     if (Number.isNaN(clockIn.getTime()) || (clockOut && Number.isNaN(clockOut.getTime())) ||
-        (clockOut && clockOut <= clockIn)) throw new HttpError(400, 'Invalid time entry interval.');
-    const breakMinutes = body.breakMinutes === undefined ? Number(existing.breakMinutes) : positiveIntegerOrZero(body.breakMinutes, 'break minutes');
+        (clockOut && clockOut <= clockIn)) throw new HttpError(400, 'invalid_time_interval');
+    const breakMinutes = body.breakMinutes === undefined ? Number(existing.breakMinutes) : positiveIntegerOrZero(body.breakMinutes, 'breakMinutes');
     if (clockOut && breakMinutes > Math.floor((clockOut.getTime() - clockIn.getTime()) / 60_000)) {
-      throw new HttpError(400, 'Break time cannot exceed the shift duration.');
+      throw new HttpError(400, 'break_exceeds_shift');
     }
     const updated = {
       clockIn: clockIn.toISOString(), clockOut: clockOut?.toISOString() || null, breakMinutes
@@ -1830,7 +2547,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
          WHERE changes() = 1`
       ).bind(id(), body.tenantId, entryMatch[1], actor.id, JSON.stringify(existing), JSON.stringify(updated), reason, now)
     ]);
-    if (changedRows(results[0]) === 0) throw new HttpError(409, 'The time entry changed before this correction could be saved.');
+    if (changedRows(results[0]) === 0) throw new HttpError(409, 'time_entry_changed');
     return json({ success: true });
   }
   if (url.pathname === '/api/workforce/payroll/export' && request.method === 'GET') {
@@ -1838,7 +2555,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     const from = url.searchParams.get('from');
     const to = url.searchParams.get('to');
     if (!tenantId || !isDate(from) || !isDate(to) || from > to || daysBetween(from, to) > 366) {
-      throw new HttpError(400, 'Tenant and a valid date range of at most 366 days are required.');
+      throw new HttpError(400, 'invalid_date_range');
     }
     const { access } = await requireTenantAccess(request, env, tenantId, ['owner', 'admin'], { allowReadOnly: true });
     assertFeature(access.entitlements, 'reports', access.planName);
@@ -1883,7 +2600,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   }
   if (url.pathname === '/api/workforce/invites' && request.method === 'GET') {
     const tenantId = url.searchParams.get('tenantId') || '';
-    if (!tenantId) throw new HttpError(400, 'Tenant ID is required.');
+    if (!tenantId)       throw new HttpError(400, 'tenant_id_required');
     await requireTenantAccess(request, env, tenantId, ['owner', 'admin'], { allowReadOnly: true });
     const { results } = await db.prepare(
       `SELECT i.id, i.employee_id AS employeeId, i.invite_name AS inviteName, i.role,
@@ -1912,23 +2629,23 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     const body = await readJson<{
       tenantId?: unknown; employeeId?: unknown; name?: unknown; role?: unknown; pin?: unknown; payType?: unknown;
     }>(request);
-    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    if (typeof body.tenantId !== 'string')       throw new HttpError(400, 'tenant_id_required');
     const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
-    let employeeId: string | null = null;
+    let employeeId: string | null;
     let requiresSetup = 0;
-    let previewName = '';
+    let previewName: string;
 
     if (typeof body.employeeId === 'string' && body.employeeId) {
       const existing = await db.prepare(
         'SELECT id, name, role FROM employees WHERE tenant_id = ? AND id = ? AND active = 1'
       ).bind(body.tenantId, body.employeeId).first<{ id: string; name: string; role: string }>();
-      if (!existing) throw new HttpError(404, 'Employee was not found.');
+      if (!existing) throw new HttpError(404, 'employee_not_found');
       employeeId = existing.id;
       previewName = existing.name;
     } else {
-      const name = boundedString(body.name, 'employee name', 2, 120);
+      const name = boundedString(body.name, 'employeeName', 2, 120);
       const role = body.role;
-      if (!['manager', 'teamlead', 'staff'].includes(String(role))) throw new HttpError(400, 'Invalid employee role.');
+      if (!['manager', 'teamlead', 'staff'].includes(String(role))) throw new HttpError(400, 'invalid_employee_role');
       previewName = name;
       const hasPin = typeof body.pin === 'string' && /^\d{6,8}$/.test(body.pin);
       // Reserve a slot now: existing active employees + other pending new-hire invites.
@@ -1939,11 +2656,11 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       const access = await loadTenantAccess(db, body.tenantId);
       const limit = limitOf(access.entitlements, 'max_employees');
       if (Number(usage?.employees || 0) + Number(usage?.pending || 0) + 1 > limit) {
-        throw new HttpError(409, `This would exceed the ${limit} employees allowed on the ${access.planName} plan. Upgrade to add more.`);
+        throw new HttpError(409, 'limit_exceeded', { limit, resource: 'max_employees', plan: access.planName });
       }
 
       const pinPepper = env.EMPLOYEE_PIN_PEPPER;
-      if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'Employee sign-in is not configured.');
+      if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'employee_login_unavailable');
       if (hasPin) {
         const newEmployeeId = id();
         const nowIso = new Date().toISOString();
@@ -1968,7 +2685,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
           const duplicatePin = await db.prepare(
             'SELECT id FROM employees WHERE tenant_id = ? AND pin_lookup_hash = ?'
           ).bind(body.tenantId, lookupHash).first<{ id: string }>();
-          if (duplicatePin) throw new HttpError(409, 'This PIN is already assigned to an employee.');
+          if (duplicatePin) throw new HttpError(409, 'pin_already_assigned');
           throw error;
         });
         employeeId = newEmployeeId;
@@ -2015,14 +2732,14 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   if (inviteActionMatch && request.method === 'POST') {
     requireSameOrigin(request);
     const body = await readJson<{ tenantId?: unknown }>(request);
-    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    if (typeof body.tenantId !== 'string')       throw new HttpError(400, 'tenant_id_required');
     const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
     const inviteId = inviteActionMatch[1];
     const action = inviteActionMatch[2];
     const invite = await db.prepare(
       'SELECT id, employee_id AS employeeId, role, invite_name AS inviteName FROM employee_invites WHERE id = ? AND tenant_id = ?'
     ).bind(inviteId, body.tenantId).first<{ id: string; employeeId: string | null; role: string; inviteName: string | null }>();
-    if (!invite) throw new HttpError(404, 'Invite was not found.');
+    if (!invite) throw new HttpError(404, 'invite_not_found');
 
     if (action === 'revoke' || request.method === 'POST' && !action) {
       await db.prepare('UPDATE employee_invites SET revoked = 1 WHERE id = ? AND tenant_id = ?')
@@ -2045,17 +2762,17 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
         invite: { id: inviteId, token, url: `${base}/?invite=${encodeURIComponent(token)}`, expiresAt }
       });
     }
-    throw new HttpError(405, 'Method not allowed.');
+    throw new HttpError(405, 'method_not_allowed');
   }
   if (url.pathname.match(/^\/api\/workforce\/invites\/[^/]+$/) && request.method === 'DELETE') {
     requireSameOrigin(request);
     const body = await readJson<{ tenantId?: unknown }>(request);
-    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    if (typeof body.tenantId !== 'string')       throw new HttpError(400, 'tenant_id_required');
     const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
     const inviteId = url.pathname.split('/').pop() || '';
     const result = await db.prepare('DELETE FROM employee_invites WHERE id = ? AND tenant_id = ?')
       .bind(inviteId, body.tenantId).run();
-    if (changedRows(result) === 0) throw new HttpError(404, 'Invite was not found.');
+    if (changedRows(result) === 0) throw new HttpError(404, 'invite_not_found');
     await audit(db, actor.id, body.tenantId, 'invite.deleted', 'employee_invite', inviteId, {});
     return json({ success: true, deleted: true });
   }
@@ -2064,15 +2781,15 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   if (pinResetMatch && request.method === 'POST') {
     requireSameOrigin(request);
     const body = await readJson<{ tenantId?: unknown; pin?: unknown; disable?: unknown }>(request);
-    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    if (typeof body.tenantId !== 'string')       throw new HttpError(400, 'tenant_id_required');
     const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
     const pinPepper = env.EMPLOYEE_PIN_PEPPER;
-    if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'Employee sign-in is not configured.');
+    if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'employee_login_unavailable');
     const employeeId = pinResetMatch[1];
     const employee = await db.prepare(
       'SELECT id, user_id AS userId FROM employees WHERE id = ? AND tenant_id = ?'
     ).bind(employeeId, body.tenantId).first<{ id: string; userId: string }>();
-    if (!employee) throw new HttpError(404, 'Employee was not found.');
+    if (!employee) throw new HttpError(404, 'employee_not_found');
 
     if (body.disable === true) {
       await db.prepare(
@@ -2085,13 +2802,14 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     }
 
     const pin = String(body.pin || '');
-    if (!/^\d{6,8}$/.test(pin)) throw new HttpError(400, 'Employee PIN must contain 6–8 digits.');
+    const resetPin = checkPin(pin);
+    if (!resetPin.valid) throw new HttpError(400, pinErrorCode(resetPin.problem));
     const credentials = await hashPassword(pin);
     const lookupHash = await hmacSha256(pinPepper, `${body.tenantId}:${pin}`);
     const duplicate = await db.prepare(
       'SELECT id FROM employees WHERE tenant_id = ? AND pin_lookup_hash = ? AND id != ?'
     ).bind(body.tenantId, lookupHash, employeeId).first<{ id: string }>();
-    if (duplicate) throw new HttpError(409, 'This PIN is already assigned to another employee.');
+    if (duplicate) throw new HttpError(409, 'pin_already_assigned');
     await db.batch([
       db.prepare(
         `UPDATE employees SET pin_hash = ?, pin_salt = ?, pin_lookup_hash = ?,
@@ -2111,7 +2829,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   const verificationMatch = url.pathname.match(/^\/api\/workforce\/employees\/([^/]+)\/verification$/);
   if (verificationMatch && request.method === 'GET') {
     const tenantId = url.searchParams.get('tenantId') || '';
-    if (!tenantId) throw new HttpError(400, 'Tenant ID is required.');
+    if (!tenantId)       throw new HttpError(400, 'tenant_id_required');
     await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager'], { allowReadOnly: true });
     const record = await readEmployeeVerification(db, tenantId, verificationMatch[1]);
     return json({
@@ -2131,57 +2849,38 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   if (verificationMatch && request.method === 'POST') {
     requireSameOrigin(request);
     const body = await readJson<{ tenantId?: unknown; email?: unknown }>(request);
-    if (typeof body.tenantId !== 'string') throw new HttpError(400, 'Tenant ID is required.');
+    if (typeof body.tenantId !== 'string')       throw new HttpError(400, 'tenant_id_required');
     await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin', 'manager'], { allowReadOnly: true });
     await assertTenantWritable(db, body.tenantId);
     const employee = await db.prepare(
       'SELECT id, name FROM employees WHERE id = ? AND tenant_id = ? AND active = 1'
     ).bind(verificationMatch[1], body.tenantId).first<{ id: string; name: string }>();
-    if (!employee) throw new HttpError(404, 'Employee was not found.');
+    if (!employee) throw new HttpError(404, 'employee_not_found');
     const existing = await readEmployeeVerification(db, body.tenantId, employee.id);
     const email = body.email === undefined || body.email === null || body.email === ''
       ? existing?.email
       : normalizeVerificationEmail(body.email);
-    if (!email) throw new HttpError(400, 'Add a work email address before sending a verification link.');
+    if (!email) throw new HttpError(400, 'work_email_required');
     const result = await startEmployeeVerification(env, request, db, {
       tenantId: body.tenantId,
       employeeId: employee.id,
       email
     });
     if (!result.sent) {
-      throw new HttpError(502, result.error || 'The verification email could not be sent. Please try again later.');
+      throw new HttpError(502, 'email_send_failed');
     }
     await audit(db, user.id, body.tenantId, 'employee.verification_sent', 'employee', employee.id, { email });
     return json({ success: true, sent: true });
   }
 
-  // Public confirmation link for a team member. It never exposes verification
-  // state, tokens or any roster data to the employee who opens it.
-  if (url.pathname === '/api/workforce/verify-email' && request.method === 'GET') {
-    const token = url.searchParams.get('token') || '';
-    const outcome = await peekEmployeeVerificationToken(db, token);
-    if (outcome !== 'ok') return employeeVerificationPage(outcome);
-    return employeeVerificationConfirmPage(token);
-  }
-  if (url.pathname === '/api/workforce/verify-email' && request.method === 'POST') {
-    // The single-use token is the authenticator here, so a cross-site post is
-    // harmless: it can only confirm the address the token was issued for.
-    const contentType = request.headers.get('content-type') || '';
-    const token = contentType.includes('application/json')
-      ? (await readJson<{ token?: unknown }>(request)).token
-      : new URL(request.url).searchParams.get('token') || (await request.formData()).get('token');
-    const outcome = await consumeEmployeeVerificationToken(db, token);
-    return employeeVerificationPage(outcome);
-  }
-
-  throw new HttpError(404, 'Workforce route was not found.');
+  throw new HttpError(404, 'route_not_found');
 }
 
 async function inviteRequest(request: Request, env: Env, url: URL): Promise<Response> {
   const db = requireDatabase(env);
   const parts = url.pathname.split('/').filter(Boolean); // ['api','invite',token,(action?)]
   const token = decodeURIComponent(parts[2] || '');
-  if (!token || token.length < 16 || token.length > 256) throw new HttpError(404, 'This invite link is not valid.');
+  if (!token || token.length < 16 || token.length > 256) throw new HttpError(404, 'invite_link_invalid');
   const tokenHash = await sha256(token);
   const invite = await db.prepare(
     `SELECT i.id, i.tenant_id AS tenantId, i.employee_id AS employeeId, i.invite_name AS inviteName,
@@ -2194,9 +2893,9 @@ async function inviteRequest(request: Request, env: Env, url: URL): Promise<Resp
     role: string; expiresAt: string; requiresSetup: number; usedAt: string | null;
     revoked: number; tenantName: string;
   }>();
-  if (!invite || Number(invite.revoked) === 1) throw new HttpError(404, 'This invite link is no longer active.');
+  if (!invite || Number(invite.revoked) === 1) throw new HttpError(404, 'invite_link_inactive');
   if (invite.expiresAt < new Date().toISOString()) {
-    throw new HttpError(410, 'This invite link has expired. Ask your manager for a new link.');
+    throw new HttpError(410, 'invite_link_expired');
   }
   const action = parts[3];
   const requiresSetup = Number(invite.requiresSetup) === 1 && !invite.usedAt;
@@ -2223,24 +2922,32 @@ async function inviteRequest(request: Request, env: Env, url: URL): Promise<Resp
 
   requireSameOrigin(request);
   const pinPepper = env.EMPLOYEE_PIN_PEPPER;
-  if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'Employee sign-in is not configured.');
+  if (!pinPepper || pinPepper.length < 32) throw new HttpError(503, 'employee_login_unavailable');
   const body = await readJson<{ pin?: unknown }>(request);
   const pin = String(body.pin || '');
-  if (!/^\d{6,8}$/.test(pin)) throw new HttpError(400, 'Enter a valid 6–8 digit PIN.');
+  if (!/^\d{6,8}$/.test(pin)) throw new HttpError(400, 'invalid_pin_format');
+  if (!action) {
+    const invitePin = checkPin(pin);
+    if (!invitePin.valid) throw new HttpError(400, pinErrorCode(invitePin.problem));
+  }
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
   await enforceLoginRateLimit(db, `invite:${ip}:${invite.id}`);
 
   if (!action) {
     // First-time setup: the invitee chooses a PIN, which creates the employee record.
-    if (!requiresSetup) throw new HttpError(409, 'This invite has already been activated. Sign in with your PIN.');
-    if (!invite.inviteName) throw new HttpError(404, 'This invite is incomplete. Ask your manager for a new link.');
+    if (!requiresSetup) throw new HttpError(409, 'invite_already_activated');
+    if (!invite.inviteName) throw new HttpError(404, 'invite_incomplete');
     const access = await loadTenantAccess(db, invite.tenantId);
     assertWritable(access);
     const employeeCount = await db.prepare(
       'SELECT COUNT(*) AS count FROM employees WHERE tenant_id = ? AND active = 1'
     ).bind(invite.tenantId).first<{ count: number }>();
     if (Number(employeeCount?.count || 0) + 1 > limitOf(access.entitlements, 'max_employees')) {
-      throw new HttpError(409, `Your team is already at the ${access.planName} employee limit. Upgrade to finish onboarding.`);
+      throw new HttpError(409, 'limit_exceeded', {
+        limit: limitOf(access.entitlements, 'max_employees'),
+        resource: 'max_employees',
+        plan: access.planName
+      });
     }
     const role = ['admin', 'manager', 'teamlead', 'staff'].includes(invite.role) ? invite.role : 'staff';
     const credentials = await hashPassword(pin);
@@ -2248,7 +2955,7 @@ async function inviteRequest(request: Request, env: Env, url: URL): Promise<Resp
     const duplicate = await db.prepare(
       'SELECT id FROM employees WHERE tenant_id = ? AND pin_lookup_hash = ?'
     ).bind(invite.tenantId, lookupHash).first<{ id: string }>();
-    if (duplicate) throw new HttpError(409, 'This PIN is already assigned to an employee.');
+    if (duplicate) throw new HttpError(409, 'pin_already_assigned');
     const newEmployeeId = id();
     const now = new Date().toISOString();
     const userEmail = `${newEmployeeId}@employee.invalid`;
@@ -2277,8 +2984,8 @@ async function inviteRequest(request: Request, env: Env, url: URL): Promise<Resp
   }
 
   if (action === 'login') {
-    if (requiresSetup) throw new HttpError(409, 'Set your PIN first by opening your invite link.');
-    if (!invite.employeeId) throw new HttpError(404, 'Invite employee was not found.');
+    if (requiresSetup) throw new HttpError(409, 'invite_pin_setup_required');
+    if (!invite.employeeId) throw new HttpError(404, 'employee_not_found');
     const employee = await db.prepare(
       `SELECT u.id, u.email, u.name, u.role, u.tenant_id AS tenantId, u.employee_id AS employeeId,
               u.email_verified AS emailVerified, e.pin_hash AS pinHash, e.pin_salt AS pinSalt,
@@ -2290,9 +2997,9 @@ async function inviteRequest(request: Request, env: Env, url: URL): Promise<Resp
       tenantId: string; employeeId: string; emailVerified: number;
       pinHash: string; pinSalt: string; failedAttempts: number; lockedUntil: string | null;
     }>();
-    if (!employee) throw new HttpError(401, 'PIN is incorrect.');
+    if (!employee) throw new HttpError(401, 'pin_incorrect');
     if (employee.lockedUntil && employee.lockedUntil > new Date().toISOString()) {
-      throw new HttpError(429, 'Too many incorrect attempts. This PIN is temporarily locked. Try again shortly.');
+      throw new HttpError(429, 'pin_locked');
     }
     const candidate = await hashPassword(pin, employee.pinSalt);
     if (candidate.hash !== employee.pinHash) {
@@ -2301,7 +3008,7 @@ async function inviteRequest(request: Request, env: Env, url: URL): Promise<Resp
       await db.prepare(
         'UPDATE employees SET failed_pin_attempts = ?, pin_locked_until = ? WHERE id = ? AND tenant_id = ?'
       ).bind(attempts, lockUntil, invite.employeeId, invite.tenantId).run();
-      throw new HttpError(401, 'PIN is incorrect.');
+      throw new HttpError(401, 'pin_incorrect');
     }
     await db.prepare(
       'UPDATE employees SET failed_pin_attempts = 0, pin_locked_until = NULL WHERE id = ? AND tenant_id = ?'
@@ -2313,7 +3020,7 @@ async function inviteRequest(request: Request, env: Env, url: URL): Promise<Resp
     });
   }
 
-  throw new HttpError(405, 'Method not allowed.');
+  throw new HttpError(405, 'method_not_allowed');
 }
 
 async function assertTenantWritable(db: D1Database, tenantId: string): Promise<void> {
@@ -2360,21 +3067,21 @@ async function audit(
 
 function boundedString(value: unknown, field: string, min: number, max: number): string {
   if (typeof value !== 'string' || value.trim().length < min || value.trim().length > max) {
-    throw new HttpError(400, `Invalid ${field}.`);
+      throw new HttpError(400, 'invalid_field', { field });
   }
   return value.trim();
 }
 
 function positiveInteger(value: unknown, field: string): number {
   if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > 1_000_000) {
-    throw new HttpError(400, `Invalid ${field}.`);
+      throw new HttpError(400, 'invalid_field', { field });
   }
   return value as number;
 }
 
 function positiveIntegerOrZero(value: unknown, field: string): number {
   if (!Number.isSafeInteger(value) || (value as number) < 0 || (value as number) > 1_000_000_000) {
-    throw new HttpError(400, `Invalid ${field}.`);
+      throw new HttpError(400, 'invalid_field', { field });
   }
   return value as number;
 }
@@ -2382,7 +3089,7 @@ function positiveIntegerOrZero(value: unknown, field: string): number {
 function optionalId(value: unknown): string | null {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string' || value.length > 64 || !/^[a-zA-Z0-9_-]+$/.test(value)) {
-    throw new HttpError(400, 'Invalid branch ID.');
+    throw new HttpError(400, 'invalid_field', { field: 'branchId' });
   }
   return value;
 }
@@ -2405,8 +3112,33 @@ function daysBetween(from: string, to: string): number {
 
 function csvCell(value: string | number | null): string {
   let text = String(value ?? '');
-  if (typeof value === 'string' && /^[\u0000-\u0020\uFEFF]*[=+\-@]/.test(value)) text = `'${text}`;
+  if (typeof value === 'string' && startsWithFormulaCharacter(value)) text = `'${text}`;
   return `"${text.replace(/"/g, '""')}"`;
+}
+
+/** True when the value contains a control character. */
+function hasControlCharacters(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) < 32) return true;
+  }
+  return false;
+}
+
+/**
+ * True when a spreadsheet would treat the value as a formula: leading spaces
+ * or a zero-width no-break space followed by one of `= + - @`.
+ */
+function startsWithFormulaCharacter(value: string): boolean {
+  let index = 0;
+  while (index < value.length) {
+    const code = value.charCodeAt(index);
+    if (code <= 32 || code === 0xFEFF) {
+      index += 1;
+      continue;
+    }
+    return '=+-@'.includes(value[index]);
+  }
+  return false;
 }
 
 function changedRows(result: unknown): number {
@@ -2415,3 +3147,5 @@ function changedRows(result: unknown): number {
   if (!meta || typeof meta !== 'object' || !('changes' in meta) || typeof meta.changes !== 'number') return 0;
   return meta.changes;
 }
+
+

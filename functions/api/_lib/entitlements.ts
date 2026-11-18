@@ -38,12 +38,6 @@ const RESOURCE_LIMIT: Record<LimitResource, string> = {
   branches: 'max_branches'
 };
 
-const RESOURCE_LABEL: Record<LimitResource, string> = {
-  items: 'inventory items',
-  employees: 'employees',
-  branches: 'branches'
-};
-
 // Conservative baseline applied when a plan predates entitlement columns.
 const FALLBACK_FEATURES: Record<string, boolean> = {
   barcode_scanning: true,
@@ -126,7 +120,9 @@ export function limitOf(entitlements: Entitlements, key: string): number {
 
 export function assertFeature(entitlements: Entitlements, feature: string, planName: string): void {
   if (!canUse(entitlements, feature)) {
-    throw new HttpError(403, `"${feature.replace(/_/g, ' ')}" is not included in the ${planName} plan. Upgrade to unlock it.`);
+    // `feature` travels as a stable key (for example `barcode_scanning`) so the
+    // client can render it in the reader's language.
+    throw new HttpError(403, 'feature_not_included', { feature, plan: planName });
   }
 }
 
@@ -181,7 +177,7 @@ function deriveBilling(status: TenantAccessRow['status'], paidUntil: string | nu
 // Loads full entitlement + billing context for a tenant. Throws 404 when unknown.
 export async function loadTenantAccess(db: D1Database, tenantId: string): Promise<AccessContext> {
   const tenant = await db.prepare(`${TENANT_ACCESS_SELECT} WHERE t.id = ?`).bind(tenantId).first<TenantAccessRow>();
-  if (!tenant) throw new HttpError(404, 'Workspace was not found.');
+  if (!tenant) throw new HttpError(404, 'workspace_not_found');
 
   let plan: PlanRow | null;
   let grandfathered = false;
@@ -206,7 +202,7 @@ export async function loadTenantAccess(db: D1Database, tenantId: string): Promis
   } else {
     plan = await db.prepare(`${PLAN_ACCESS_SELECT} WHERE p.id = ?`).bind(tenant.planId).first<PlanRow>();
   }
-  if (!plan) throw new HttpError(404, 'Subscription plan was not found.');
+  if (!plan) throw new HttpError(404, 'subscription_plan_not_found');
 
   const entitlements = parseEntitlements(
     plan.entitlementsJson, plan.maxItems, plan.maxEmployees, plan.maxBranches, plan.maxTerminals
@@ -241,7 +237,9 @@ export async function loadTenantAccess(db: D1Database, tenantId: string): Promis
 
 export function assertWritable(access: AccessContext): void {
   if (access.mode === 'readonly') {
-    throw new HttpError(402, `Your subscription is ${access.billingStatus === 'canceled' ? 'inactive' : 'expired'}. You can view and export data, but changes are locked. Renew or upgrade to continue editing.`);
+    throw new HttpError(402, 'subscription_inactive', {
+      status: access.billingStatus === 'canceled' ? 'canceled' : 'expired'
+    });
   }
 }
 
@@ -259,10 +257,11 @@ export async function checkLimit(
     : resource === 'employees' ? access.usage.employees
     : 0;
   if (current + additional > limit) {
-    throw new HttpError(
-      409,
-      `This would exceed the ${limit} ${RESOURCE_LABEL[resource]} allowed on the ${access.planName} plan. Upgrade to add more.`
-    );
+    throw new HttpError(409, 'limit_exceeded', {
+      limit,
+      resource: limitKey,
+      plan: access.planName
+    });
   }
 }
 
@@ -298,7 +297,7 @@ export async function requireTenantAccess(
   const db = requireDatabase(env);
   if (user.role !== 'platform_admin') {
     if (!user.tenantId || user.tenantId !== tenantId || !roles.includes(user.role)) {
-      throw new HttpError(403, 'You are not allowed to access this tenant.');
+      throw new HttpError(403, 'tenant_access_denied');
     }
   }
   const access = await loadTenantAccess(db, tenantId);

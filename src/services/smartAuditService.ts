@@ -8,6 +8,12 @@ import {
   InventoryAuditSummary,
   ShrinkageSeverity
 } from '../types/stock';
+import { i18next } from '../i18n/i18n';
+
+/** Translates an `enums` key in the active language. */
+function t(key: string, values?: Record<string, unknown>): string {
+  return i18next.t(`enums:${key}`, values as never) as unknown as string;
+}
 
 export class SmartAuditService {
   /**
@@ -96,8 +102,10 @@ export class SmartAuditService {
       let severity: ShrinkageSeverity = 'normal';
       let suspectedTheft = false;
       let unrecordedTakeAlert = false;
-      let probableCause = 'Stock aligns with recorded bar usage and delivery logs.';
-      let recommendedAction = 'No investigation required. Inventory is reconciled.';
+      let probableCauseKey = 'auditCause.reconciled';
+      let recommendedActionKey = 'auditAction.reconciled';
+      let causeValues: Record<string, unknown> = {};
+      let actionValues: Record<string, unknown> = {};
 
       if (varianceUnits < -0.1) {
         // Missing stock
@@ -113,24 +121,32 @@ export class SmartAuditService {
           suspectedTheft = true;
           unrecordedTakeAlert = true;
           criticalTheftCount++;
-          probableCause = `Significant unexplained deficit (${missingUnits} ${item.unit}, -$${dollarImpact.toFixed(2)}). Usage logs show no matching bar requisitions or waste entries during shift turnover. Suspected unrecorded takes or bar theft.`;
-          recommendedAction = 'Audit recent staff shift logs. Conduct physical count verification with floor supervisor. Log verified loss to waste.';
+          probableCauseKey = 'auditCause.significantDeficit';
+          recommendedActionKey = 'auditAction.auditShiftLogs';
+          causeValues = { units: missingUnits, unit: item.unit, impact: dollarImpact.toFixed(2) };
+          actionValues = { units: missingUnits, unit: item.unit };
         } else {
           severity = 'warning';
           unrecordedTakeAlert = true;
           warningCount++;
-          probableCause = `Minor deficit (${missingUnits} ${item.unit}, -$${dollarImpact.toFixed(2)}). Typical causes: unrecorded barista spillage, unlogged tasting batch, or missed take-to-bar entry.`;
-          recommendedAction = 'Remind baristas to log every box/carton taken to the bar. Reconcile variance during next night count.';
+          probableCauseKey = 'auditCause.minorDeficit';
+          recommendedActionKey = 'auditAction.remindBaristas';
+          causeValues = { units: missingUnits, unit: item.unit, impact: dollarImpact.toFixed(2) };
+          actionValues = { units: missingUnits, unit: item.unit };
         }
       } else if (varianceUnits > 0.1) {
         // Surplus
         severity = 'overage';
         totalSurplusValue += dollarImpact;
-        probableCause = `Surplus of ${varianceUnits} ${item.unit} (+$${dollarImpact.toFixed(2)}) detected. Physical stock exceeds theoretical ledger.`;
-        recommendedAction = 'Verify if a recent supplier delivery invoice was received without being logged in the Add Stock portal.';
+        probableCauseKey = 'auditCause.surplus';
+        recommendedActionKey = 'auditAction.verifyDelivery';
+        causeValues = { units: varianceUnits, unit: item.unit, impact: dollarImpact.toFixed(2) };
       } else {
         reconciledCount++;
       }
+
+      const probableCause = t(probableCauseKey, causeValues);
+      const recommendedAction = t(recommendedActionKey, actionValues);
 
       auditItems.push({
         itemId: item.id,

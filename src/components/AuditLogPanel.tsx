@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { History, Loader2, RefreshCw } from 'lucide-react';
 import { AdminAuditEntry } from '../types/stock';
 import { ApiService } from '../services/apiService';
+import { useI18n } from '../i18n/I18nProvider';
 
 export const AuditLogPanel: React.FC = () => {
+  const { t } = useI18n();
   const [entries, setEntries] = useState<AdminAuditEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -14,7 +16,7 @@ export const AuditLogPanel: React.FC = () => {
     try {
       setEntries(await ApiService.getAuditLog(100));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load the audit log.');
+      setError(err instanceof Error ? err.message : t('admin:audit.error.load'));
     } finally {
       setLoading(false);
     }
@@ -29,15 +31,15 @@ export const AuditLogPanel: React.FC = () => {
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <History className="w-4 h-4 text-slate-600" />
-          <h3 className="text-sm font-bold text-slate-900">Admin Audit Log</h3>
-          <span className="text-[11px] text-slate-400">Plan and client administration history</span>
+          <h3 className="text-sm font-bold text-slate-900">{t('admin:audit.screen.title')}</h3>
+          <span className="text-[11px] text-slate-400">{t('admin:audit.screen.subtitle')}</span>
         </div>
         <button
           onClick={() => void load()}
           disabled={loading}
           className="h-9 px-3 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
         >
-          {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Refresh
+          {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} {t('admin:audit.button.refresh')}
         </button>
       </div>
 
@@ -48,10 +50,10 @@ export const AuditLogPanel: React.FC = () => {
       <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
         {loading ? (
           <div className="p-6 flex items-center justify-center gap-2 text-xs text-slate-400">
-            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading activity…
+            <Loader2 className="w-3.5 h-3.5 animate-spin" /> {t('admin:audit.loading')}
           </div>
         ) : entries.length === 0 ? (
-          <div className="p-6 text-center text-xs text-slate-400">No administrative activity recorded yet.</div>
+          <div className="p-6 text-center text-xs text-slate-400">{t('admin:audit.empty')}</div>
         ) : (
           entries.map(entry => (
             <div key={entry.id} className="px-3 py-2.5 text-xs">

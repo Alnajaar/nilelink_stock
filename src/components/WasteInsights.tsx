@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { PieChart, TrendingDown, DollarSign, Clock, Layers, AlertTriangle } from 'lucide-react';
 import { WasteLog, StockItem } from '../types/stock';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface WasteInsightsProps {
   wasteLogs: WasteLog[];
@@ -39,6 +40,8 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
   items,
   currency = '$'
 }) => {
+  const { t } = useI18n();
+
   // Map of item name to unit cost for accurate financial waste valuation
   const costMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -114,19 +117,19 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
 
     const slices: ChartSlice[] = [
       {
-        label: 'Morning (06:00 - 14:00)',
+        label: t('stock:insights.shift.morning'),
         value: costByShift['Morning'] || 0,
         percentage: totalShiftCost > 0 ? ((costByShift['Morning'] || 0) / totalShiftCost) * 100 : 0,
         color: SHIFT_COLORS['Morning']
       },
       {
-        label: 'Afternoon (14:00 - 22:00)',
+        label: t('stock:insights.shift.afternoon'),
         value: costByShift['Afternoon'] || 0,
         percentage: totalShiftCost > 0 ? ((costByShift['Afternoon'] || 0) / totalShiftCost) * 100 : 0,
         color: SHIFT_COLORS['Afternoon']
       },
       {
-        label: 'Night (22:00 - 06:00)',
+        label: t('stock:insights.shift.night'),
         value: costByShift['Night'] || 0,
         percentage: totalShiftCost > 0 ? ((costByShift['Night'] || 0) / totalShiftCost) * 100 : 0,
         color: SHIFT_COLORS['Night']
@@ -134,7 +137,7 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
     ].filter(s => s.value > 0);
 
     return { slices, totalShiftCost };
-  }, [wasteLogs, costMap]);
+  }, [wasteLogs, costMap, t]);
 
   // Helper SVG Donut generator
   const renderSvgDonut = (slices: ChartSlice[], centerLabel: string, centerSub: string) => {
@@ -142,7 +145,7 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
       return (
         <div className="flex flex-col items-center justify-center h-48 text-slate-400 text-xs">
           <PieChart className="w-8 h-8 mb-1.5 opacity-40" />
-          <span>No waste incidents logged yet</span>
+          <span>{t('stock:insights.chart.empty')}</span>
         </div>
       );
     }
@@ -226,10 +229,10 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
             </div>
             <div>
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <span>Waste Insights &amp; Food Cost Reduction</span>
+                <span>{t('stock:insights.title')}</span>
               </h3>
               <p className="text-xs text-slate-500">
-                Visualizing top cost bleed contributors to help managers optimize prep &amp; order sizes
+                {t('stock:insights.subtitle')}
               </p>
             </div>
           </div>
@@ -237,13 +240,13 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
 
         <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
           <div className="px-3 py-1.5 rounded-xl bg-red-50 border border-red-200/60 text-end">
-            <div className="text-[10px] uppercase font-bold text-red-600 tracking-wider">Est. Spoilage Loss</div>
+            <div className="text-[10px] uppercase font-bold text-red-600 tracking-wider">{t('stock:insights.kpi.estSpoilageLoss')}</div>
             <div className="text-sm font-black text-red-700 font-mono">
               {currency}{totalCategoryCost.toFixed(2)}
             </div>
           </div>
           <div className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-end">
-            <div className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Total Units</div>
+            <div className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">{t('stock:insights.kpi.totalUnits')}</div>
             <div className="text-sm font-black text-slate-800 font-mono">
               {totalUnitsWasted.toFixed(1)}
             </div>
@@ -259,16 +262,16 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                 <Layers className="w-3.5 h-3.5 text-blue-500" />
-                <span>Top Spoilage by Category</span>
+                <span>{t('stock:insights.chart.byCategory')}</span>
               </span>
-              <span className="text-[11px] font-semibold text-slate-400">By Cost Share</span>
+              <span className="text-[11px] font-semibold text-slate-400">{t('stock:insights.chart.byCostShare')}</span>
             </div>
 
             <div className="my-2">
               {renderSvgDonut(
                 categoryData,
                 `${currency}${totalCategoryCost.toFixed(0)}`,
-                'Total Loss'
+                t('stock:insights.chart.totalLoss')
               )}
             </div>
           </div>
@@ -298,16 +301,16 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-amber-500" />
-                <span>Waste Distribution by Shift</span>
+                <span>{t('stock:insights.chart.byShift')}</span>
               </span>
-              <span className="text-[11px] font-semibold text-slate-400">Shift Accountability</span>
+              <span className="text-[11px] font-semibold text-slate-400">{t('stock:insights.chart.shiftAccountability')}</span>
             </div>
 
             <div className="my-2">
               {renderSvgDonut(
                 shiftData.slices,
                 `${shiftData.slices.length > 0 ? shiftData.slices.reduce((max, s) => s.value > max.value ? s : max, shiftData.slices[0]).label.split(' ')[0] : 'N/A'}`,
-                'Peak Shift'
+                t('stock:insights.chart.peakShift')
               )}
             </div>
           </div>
@@ -337,9 +340,13 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
         <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3.5 flex items-start gap-3">
           <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
           <div className="text-xs text-amber-950 leading-relaxed">
-            <strong className="font-semibold text-amber-900">Manager Recommendation: </strong>
-            <span className="font-bold text-amber-800">{topContributor.label}</span> accounts for{' '}
-            <strong className="font-mono">{topContributor.percentage.toFixed(0)}%</strong> of overall food waste cost ({currency}{topContributor.value.toFixed(2)}). Consider lowering par levels on perishable dairy or scheduling smaller, more frequent deliveries to curb expiration loss.
+            <strong className="font-semibold text-amber-900">{t('stock:insights.recommendation.title')}</strong>
+            <span className="font-bold text-amber-800">{topContributor.label}</span>{' '}
+            {t('stock:insights.recommendation.lead')}{' '}
+            <strong className="font-mono">{topContributor.percentage.toFixed(0)}%</strong>{' '}
+            {t('stock:insights.recommendation.tail', {
+              value: `${currency}${topContributor.value.toFixed(2)}`
+            })}
           </div>
         </div>
       )}

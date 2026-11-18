@@ -1,4 +1,7 @@
 import { LicenseInfo } from '../types/stock';
+import { translateError } from '../i18n/errors';
+import { activeLocale } from '../i18n/i18n';
+import { TranslationValues } from '../i18n/types';
 
 // Obfuscated internal seed for HMAC generation
 const _MASTER_SALT = 'BARSTOCK_PRO_2026_ENTERPRISE_SECURE_HMAC_SALT_v3';
@@ -51,6 +54,16 @@ export interface LicensePayload {
   tier: 'Starter' | 'Pro' | 'Enterprise';
   features: string[];
   nonce: string;
+}
+
+export interface LicenseResult {
+  success: boolean;
+  message: string;
+  expiryDate?: Date;
+  cafeName?: string;
+  tier?: 'Starter' | 'Pro' | 'Enterprise';
+  code?: string;
+  values?: TranslationValues;
 }
 
 export class LicenseManager {
@@ -107,10 +120,10 @@ export class LicenseManager {
   public static async verifyAndRedeemCode(
     code: string,
     currentCafeId: string
-  ): Promise<{ success: boolean; message: string; expiryDate?: Date; cafeName?: string; tier?: 'Starter' | 'Pro' | 'Enterprise' }> {
+  ): Promise<LicenseResult> {
     const trimmed = code.trim();
     if (!trimmed) {
-      return { success: false, message: 'Please enter a license code.' };
+      return this.failure('license_code_required');
     }
 
     // Check if it's a BSK2 Full Token
@@ -126,17 +139,14 @@ export class LicenseManager {
       const cleanCurrentId = currentCafeId.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 
       if (cId !== cleanCurrentId && cId !== 'ANY' && cleanCurrentId !== '') {
-        return {
-          success: false,
-          message: `This code was created for cafe '${cId}', not '${cleanCurrentId}'. License codes are hardware & tenant bound.`
-        };
+        return this.failure('license_wrong_tenant', { cafeId: cId, currentCafeId: cleanCurrentId });
       }
 
       const expectedRaw = `${ymd}|${cId}|${this.SECRET_KEY}`;
       const expectedSig = (await computeHmacSha256(this.SECRET_KEY, expectedRaw)).substring(0, 8);
 
       if (expectedSig !== sig) {
-        return { success: false, message: 'Invalid license signature or altered code.' };
+        return this.failure('license_invalid_signature');
       }
 
       const year = parseInt(ymd.slice(0, 4), 10);
@@ -145,17 +155,18 @@ export class LicenseManager {
       const expDate = new Date(year, month, day, 23, 59, 59);
 
       if (isNaN(expDate.getTime())) {
-        return { success: false, message: 'Corrupt date in license code.' };
+        return this.failure('license_corrupt_date');
       }
 
       if (expDate.getTime() < Date.now()) {
-        return { success: false, message: 'This renewal code has already expired.' };
+        return this.failure('license_already_expired');
       }
 
       return {
         success: true,
-        message: `License successfully renewed until ${expDate.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })}!`,
-        expiryDate: expDate
+        message: translateError('license_renewed', { date: this.formatDate(expDate) }),
+        expiryDate: expDate,
+        code: 'license_renewed'
       };
     }
 
@@ -169,64 +180,86 @@ export class LicenseManager {
       const expDate = new Date(year, month, day, 23, 59, 59);
 
       if (expDate.getTime() < Date.now()) {
-        return { success: false, message: 'License code has already expired.' };
+        return this.failure('license_already_expired');
       }
 
       return {
         success: true,
-        message: `Legacy code accepted. Unlocked until ${expDate.toLocaleDateString()}!`,
-        expiryDate: expDate
+        message: translateError('license_legacy_accepted', { date: this.formatDate(expDate) }),
+        expiryDate: expDate,
+        code: 'license_legacy_accepted'
       };
     }
 
-    return {
-      success: false,
-      message: 'Unrecognized license format. Code must be YYYYMMDD-CAFEID-XXXXXXXX or BSK2-Token.'
-    };
+    return this.failure('license_format_unknown');
   }
 
   private static async verifyFullToken(
     token: string,
     currentCafeId: string
-  ): Promise<{ success: boolean; message: string; expiryDate?: Date; cafeName?: string; tier?: 'Starter' | 'Pro' | 'Enterprise' }> {
+  ): Promise<LicenseResult> {
     try {
       const clean = token.replace('BSK2-', '');
       const [payloadB64, sig] = clean.split('.');
 
       if (!payloadB64 || !sig) {
-        return { success: false, message: 'Malformed license token.' };
+        return this.failure('license_malformed_token');
       }
 
       const expectedSig = (await computeHmacSha256(this.SECRET_KEY, payloadB64)).substring(0, 16);
       if (expectedSig !== sig) {
-        return { success: false, message: 'Cryptographic signature mismatch. Token was tampered with!' };
+        return this.failure('license_tampered');
       }
 
       const jsonStr = decodeURIComponent(escape(atob(payloadB64.replace(/-/g, '+').replace(/_/g, '/'))));
       const payload: LicensePayload = JSON.parse(jsonStr);
 
       if (payload.cid !== currentCafeId.trim().toUpperCase() && payload.cid !== 'ANY') {
-        return {
-          success: false,
-          message: `License is locked to cafe ID '${payload.cid}', but current cafe is '${currentCafeId}'.`
-        };
+        return this.failure('license_locked_to_other_tenant', {
+          cafeId: payload.cid,
+          currentCafeId: currentCafeId.trim().toUpperCase()
+        });
       }
 
       const expDate = new Date(payload.exp);
       if (expDate.getTime() < Date.now()) {
-        return { success: false, message: 'This digital certificate expired on ' + expDate.toLocaleDateString() };
+        return this.failure('license_certificate_expired', { date: this.formatDate(expDate) });
       }
 
       return {
         success: true,
-        message: `Verified ${payload.tier} license for ${payload.cnm}! Valid until ${expDate.toLocaleDateString()}.`,
+        message: translateError('license_verified', {
+          tier: payload.tier,
+          cafe: payload.cnm,
+          date: this.formatDate(expDate)
+        }),
         expiryDate: expDate,
         cafeName: payload.cnm,
-        tier: payload.tier
+        tier: payload.tier,
+        code: 'license_verified'
       };
     } catch {
-      return { success: false, message: 'Failed to parse digital certificate.' };
+      return this.failure('license_parse_failed');
     }
+  }
+
+  /** Builds a failed result that carries a translatable code. */
+  private static failure(code: string, values?: TranslationValues): LicenseResult {
+    return {
+      success: false,
+      message: translateError(code, values),
+      code,
+      values
+    };
+  }
+
+  /** Formats a date in the reader's locale. */
+  private static formatDate(date: Date): string {
+    return date.toLocaleDateString(activeLocale(), {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric'
+    });
   }
 
   /**
@@ -272,7 +305,7 @@ export class LicenseManager {
       expiryDate: exp.toISOString(),
       daysLeft: Math.max(0, daysLeft),
       warnDays,
-      contact: 'Contact NileLink Stock Support (support@nilelink.io) to renew.',
+      contact: translateError('license_contact_support'),
       features: {
         liveDashboard: true,
         autoOrder: true,

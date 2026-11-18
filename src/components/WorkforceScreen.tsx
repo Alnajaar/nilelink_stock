@@ -6,6 +6,7 @@ import autoTable from 'jspdf-autotable';
 import { Employee, ShiftSchedule } from '../types/stock';
 import { ApiService, WorkforceTimeEntry } from '../services/apiService';
 import { phaseFromMinutes, ShiftPhase } from '../services/shiftService';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface WorkforceScreenProps {
   tenantId: string;
@@ -59,6 +60,7 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
   const [apiReady, setApiReady] = useState(false);
   const [error, setError] = useState('');
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const { t } = useI18n();
   const [correctionClockIn, setCorrectionClockIn] = useState('');
   const [correctionClockOut, setCorrectionClockOut] = useState('');
   const [correctionBreakMinutes, setCorrectionBreakMinutes] = useState('0');
@@ -75,7 +77,7 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
       setEntries(results[1]);
       setApiReady(true);
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : 'Could not load workforce time data.';
+      const message = reason instanceof Error ? reason.message : t('people:workforce.error.loadFailed');
       setError(message);
       setApiReady(false);
     }
@@ -90,9 +92,9 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
     try {
       await ApiService.recordClockAction({ tenantId, action });
       await refresh();
-      onShowToast('Time record updated.');
+      onShowToast(t('people:workforce.toast.timeRecordUpdated'));
     } catch (reason) {
-      onShowToast(reason instanceof Error ? reason.message : 'Could not update your time record.', 'err');
+      onShowToast(reason instanceof Error ? reason.message : t('people:workforce.error.updateTimeRecordFailed'), 'err');
     } finally {
       setBusy(false);
     }
@@ -103,9 +105,9 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
     try {
       await ApiService.approveTimeEntry(tenantId, entryId, decision);
       await refresh();
-      onShowToast(decision === 'approved' ? 'Timesheet approved.' : 'Timesheet rejected.');
+      onShowToast(decision === 'approved' ? t('people:workforce.toast.timesheetApproved') : t('people:workforce.toast.timesheetRejected'));
     } catch (reason) {
-      onShowToast(reason instanceof Error ? reason.message : 'Could not update the timesheet.', 'err');
+      onShowToast(reason instanceof Error ? reason.message : t('people:workforce.error.updateTimesheetFailed'), 'err');
     } finally {
       setBusy(false);
     }
@@ -116,9 +118,9 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
     try {
       await ApiService.reviewOvertime(tenantId, entryId, decision);
       await refresh();
-      onShowToast(decision === 'approved' ? 'Overtime approved.' : 'Overtime rejected.');
+      onShowToast(decision === 'approved' ? t('people:workforce.toast.overtimeApproved') : t('people:workforce.toast.overtimeRejected'));
     } catch (reason) {
-      onShowToast(reason instanceof Error ? reason.message : 'Could not review overtime.', 'err');
+      onShowToast(reason instanceof Error ? reason.message : t('people:workforce.error.reviewOvertimeFailed'), 'err');
     } finally {
       setBusy(false);
     }
@@ -146,9 +148,9 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
       });
       setEditingEntryId(null);
       await refresh();
-      onShowToast('Time correction saved and returned for approval.');
+      onShowToast(t('people:workforce.toast.correctionSaved'));
     } catch (reason) {
-      onShowToast(reason instanceof Error ? reason.message : 'Could not correct this time entry.', 'err');
+      onShowToast(reason instanceof Error ? reason.message : t('people:workforce.error.correctionFailed'), 'err');
     } finally {
       setBusy(false);
     }
@@ -165,7 +167,7 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
       link.click();
       URL.revokeObjectURL(url);
     } catch (reason) {
-      onShowToast(reason instanceof Error ? reason.message : 'Could not export time records.', 'err');
+      onShowToast(reason instanceof Error ? reason.message : t('people:workforce.error.exportFailed'), 'err');
     } finally {
       setBusy(false);
     }
@@ -182,7 +184,7 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
   const perEmployeeTotals = React.useMemo(() => {
     const map = new Map<string, { name: string; shifts: number; hours: number; regular: number; overtime: number }>();
     for (const entry of visibleEntries) {
-      const key = entry.employeeName || 'Unknown employee';
+      const key = entry.employeeName || t('people:workforce.label.unknownEmployee');
       const current = map.get(key) || { name: key, shifts: 0, hours: 0, regular: 0, overtime: 0 };
       current.shifts += 1;
       current.hours += entry.hours ?? 0;
@@ -196,7 +198,7 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
   const round2 = (value: number) => Math.round(value * 100) / 100;
 
   const exportRows = () => {
-    const header = ['Employee', 'Shift', 'Clock in', 'Clock out', 'Break (min)', 'Regular hours', 'Overtime hours', 'Total hours', 'Status'];
+    const header = [t('people:workforce.table.employee'), t('people:workforce.table.shift'), t('people:workforce.table.clockIn'), t('people:workforce.table.clockOut'), t('people:workforce.export.breakMinutes'), t('people:workforce.export.regularHours'), t('people:workforce.export.overtimeHours'), t('people:workforce.export.totalHours'), t('people:workforce.table.status')];
     const rows = visibleEntries.map(entry => [
       entry.employeeName || '',
       shiftTypeOf(entry.clockIn),
@@ -223,9 +225,12 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
     const { header, rows } = exportRows();
     const doc = new jsPDF({ orientation: 'landscape' });
     doc.setFontSize(14);
-    doc.text(`${cafeName} — Timesheet`, 14, 16);
+    doc.text(t('people:workforce.pdf.title', { cafeName }), 14, 16);
     doc.setFontSize(9);
-    doc.text(`Period ${range.from} to ${range.to}${shiftFilter === 'all' ? '' : ` · ${shiftFilter} shift`}`, 14, 22);
+    const periodLabel = shiftFilter === 'all'
+      ? t('people:workforce.pdf.periodAll', { from: range.from, to: range.to })
+      : t('people:workforce.pdf.periodShift', { from: range.from, to: range.to, shift: shiftFilter });
+    doc.text(periodLabel, 14, 22);
     autoTable(doc, {
       head: [header],
       body: rows.map(row => row.map(cell => String(cell))),
@@ -243,8 +248,8 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
           <Clock3 className="w-5 h-5" />
         </div>
         <div>
-          <h2 className="text-xl font-bold text-slate-900">Workforce &amp; time</h2>
-          <p className="text-xs text-slate-500">Clock shifts, review submitted hours, and export approved records.</p>
+          <h2 className="text-xl font-bold text-slate-900">{t('people:workforce.screen.title')}</h2>
+          <p className="text-xs text-slate-500">{t('people:workforce.screen.subtitle')}</p>
         </div>
       </header>
 
@@ -254,8 +259,8 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex items-center gap-2 mb-3">
             <CalendarClock className="w-4 h-4 text-slate-600" />
-            <h3 className="text-sm font-bold text-slate-900">Shift templates</h3>
-            <span className="text-[11px] text-slate-500">Pick the shift you are working when you start.</span>
+            <h3 className="text-sm font-bold text-slate-900">{t('people:workforce.section.shiftTemplates')}</h3>
+            <span className="text-[11px] text-slate-500">{t('people:workforce.hint.shiftTemplates')}</span>
           </div>
           <div className="flex flex-wrap gap-2">
             {schedules.map(schedule => {
@@ -270,10 +275,10 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
                   <div className="flex items-center gap-2">
                     <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: schedule.color || '#f59e0b' }} />
                     <span className="font-bold text-slate-900">{schedule.name}</span>
-                    {live && <span className="text-[10px] font-bold uppercase text-emerald-700">Now</span>}
+                    {live && <span className="text-[10px] font-bold uppercase text-emerald-700">{t('people:workforce.label.now')}</span>}
                   </div>
                   <div className="mt-0.5 font-mono tabular-nums text-slate-500">
-                    {schedule.startTime}–{schedule.endTime} · {schedule.days.join(', ')}
+                    {schedule.startTime}–{schedule.endTime} · {schedule.days.map(d => t(`workforce.weekday.${d.toLowerCase()}` as `workforce.weekday.${string}`)).join(', ')}
                   </div>
                 </div>
               );
@@ -288,27 +293,27 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
             <div>
               <h3 className="font-bold text-slate-900">{user.name}</h3>
               <p className="text-xs text-slate-500">
-                {activeEntry ? `Shift started ${new Date(activeEntry.clockIn).toLocaleString()}` : 'You are currently clocked out.'}
-                {activeEntry && ` · ${activeEntry.breakMinutes} break minutes recorded`}
+                {activeEntry ? t('people:workforce.status.clockedIn', { time: new Date(activeEntry.clockIn).toLocaleString() }) : t('people:workforce.status.clockedOut')}
+                {activeEntry && ` · ${t('people:workforce.hint.breakMinutes', { minutes: activeEntry.breakMinutes })}`}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               {!clockIn ? (
                 <button disabled={busy || !apiReady} onClick={() => void clock('clock_in')}
                   className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50 flex items-center gap-2">
-                  <LogIn className="w-4 h-4" /> Clock in
+                  <LogIn className="w-4 h-4" /> {t('people:workforce.button.clockIn')}
                 </button>
               ) : (
                 <>
                   <button disabled={busy || !apiReady} onClick={() => void clock(onBreak ? 'end_break' : 'start_break')}
                     className="rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50 flex items-center gap-2">
                     {onBreak ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-                    {onBreak ? 'End break' : 'Start break'}
+                    {onBreak ? t('people:workforce.button.endBreak') : t('people:workforce.button.startBreak')}
                   </button>
                   {!onBreak && (
                     <button disabled={busy || !apiReady} onClick={() => void clock('clock_out')}
                       className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50 flex items-center gap-2">
-                      <LogOut className="w-4 h-4" /> Clock out
+                      <LogOut className="w-4 h-4" /> {t('people:workforce.button.clockOut')}
                     </button>
                   )}
                 </>
@@ -322,52 +327,52 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
         <section className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="flex flex-wrap gap-2">
-              <label className="text-xs font-semibold text-slate-600">From
+              <label className="text-xs font-semibold text-slate-600">{t('people:workforce.label.from')}
                 <input type="date" value={range.from} max={range.to} onChange={event => setRange(prev => ({ ...prev, from: event.target.value }))}
                   className="mt-1 block rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm" />
               </label>
-              <label className="text-xs font-semibold text-slate-600">To
+              <label className="text-xs font-semibold text-slate-600">{t('people:workforce.label.to')}
                 <input type="date" value={range.to} min={range.from} onChange={event => setRange(prev => ({ ...prev, to: event.target.value }))}
                   className="mt-1 block rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm" />
               </label>
-              <label className="text-xs font-semibold text-slate-600">Shift
+              <label className="text-xs font-semibold text-slate-600">{t('people:workforce.label.shift')}
                 <select value={shiftFilter} onChange={event => setShiftFilter(event.target.value as ShiftPhase | 'all')}
                   className="mt-1 block rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
-                  <option value="all">All shifts</option>
-                  <option value="AM">AM (Morning)</option>
-                  <option value="Mid">Mid</option>
-                  <option value="PM">PM (Evening)</option>
-                  <option value="Night">Night</option>
+                  <option value="all">{t('people:workforce.filter.allShifts')}</option>
+                  <option value="AM">{t('people:workforce.shift.AM')}</option>
+                  <option value="Mid">{t('people:workforce.shift.Mid')}</option>
+                  <option value="PM">{t('people:workforce.shift.PM')}</option>
+                  <option value="Night">{t('people:workforce.shift.Night')}</option>
                 </select>
               </label>
             </div>
             <div className="flex flex-wrap gap-2">
               <button disabled={busy} onClick={() => void refresh()}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <RefreshCw className="w-3.5 h-3.5" /> Refresh
+                <RefreshCw className="w-3.5 h-3.5" /> {t('people:workforce.button.refresh')}
               </button>
               <button disabled={busy || !apiReady || visibleEntries.length === 0} onClick={exportExcel}
                 className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 flex items-center gap-1.5 disabled:opacity-50">
-                <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
+                <FileSpreadsheet className="w-3.5 h-3.5" /> {t('people:workforce.button.excel')}
               </button>
               <button disabled={busy || !apiReady || visibleEntries.length === 0} onClick={exportPdf}
                 className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 flex items-center gap-1.5 disabled:opacity-50">
-                <FileText className="w-3.5 h-3.5" /> PDF
+                <FileText className="w-3.5 h-3.5" /> {t('people:workforce.button.pdf')}
               </button>
               <button disabled={busy || !apiReady} onClick={() => void downloadCsv()}
                 className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white flex items-center gap-1.5">
-                <Download className="w-3.5 h-3.5" /> Export approved time
+                <Download className="w-3.5 h-3.5" /> {t('people:workforce.button.exportApprovedTime')}
               </button>
             </div>
           </div>
           <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-            Exports include approved time entries and hourly gross estimates only. Salary rates are stored for reference; payroll taxes, statutory deductions, and salary-period proration are not calculated.
+            {t('people:workforce.hint.exportScope')}
           </p>
 
           {perEmployeeTotals.length > 0 && (
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-slate-900">Total working hours per employee</h3>
+                <h3 className="text-sm font-bold text-slate-900">{t('people:workforce.section.hoursPerEmployee')}</h3>
                 <span className="text-[11px] text-slate-500">
                   {range.from} → {range.to}{shiftFilter === 'all' ? '' : ` · ${shiftFilter}`}
                 </span>
@@ -378,17 +383,17 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-sm font-bold text-slate-900">{totals.name}</span>
                       <span className="text-[10px] font-semibold uppercase text-slate-500">
-                        {totals.shifts} {totals.shifts === 1 ? 'shift' : 'shifts'}
+                        {totals.shifts} {t('people:workforce.shifts', { count: totals.shifts })}
                       </span>
                     </div>
                     <div className="mt-2 flex items-end gap-1">
                       <span className="text-2xl font-bold tabular-nums text-slate-900">{round2(totals.hours)}</span>
-                      <span className="pb-0.5 text-xs font-semibold text-slate-500">hours</span>
+                      <span className="pb-0.5 text-xs font-semibold text-slate-500">{t('people:workforce.unit.hours')}</span>
                     </div>
                     {(totals.regular > 0 || totals.overtime > 0) && (
                       <div className="mt-1 text-[11px] text-slate-500">
-                        {round2(totals.regular)} regular
-                        {totals.overtime > 0 && <span className="text-amber-700"> · {round2(totals.overtime)} overtime</span>}
+                        {t('people:workforce.label.regular', { hours: round2(totals.regular) })}
+                        {totals.overtime > 0 && <span className="text-amber-700"> ·                         {t('people:workforce.label.overtime', { hours: round2(totals.overtime) })}</span>}
                       </div>
                     )}
                   </div>
@@ -401,14 +406,14 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
             <table className="w-full min-w-[700px] text-start text-xs">
               <thead className="bg-slate-50 text-slate-500">
                 <tr>
-                  <th className="p-3 font-semibold">Employee</th>
-                  <th className="p-3 font-semibold">Shift</th>
-                  <th className="p-3 font-semibold">Clock in</th>
-                  <th className="p-3 font-semibold">Clock out</th>
-                  <th className="p-3 font-semibold">Hours</th>
-                  <th className="p-3 font-semibold">Overtime</th>
-                  <th className="p-3 font-semibold">Status</th>
-                  <th className="p-3 font-semibold">Review</th>
+                  <th className="p-3 font-semibold">{t('people:workforce.table.employee')}</th>
+                  <th className="p-3 font-semibold">{t('people:workforce.table.shift')}</th>
+                  <th className="p-3 font-semibold">{t('people:workforce.table.clockIn')}</th>
+                  <th className="p-3 font-semibold">{t('people:workforce.table.clockOut')}</th>
+                  <th className="p-3 font-semibold">{t('people:workforce.table.hours')}</th>
+                  <th className="p-3 font-semibold">{t('people:workforce.table.overtime')}</th>
+                  <th className="p-3 font-semibold">{t('people:workforce.table.status')}</th>
+                  <th className="p-3 font-semibold">{t('people:workforce.table.review')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -424,7 +429,7 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
                       <td className="p-3 text-slate-700">
                         {entry.hours ?? '—'}
                         {typeof entry.regularHours === 'number' && typeof entry.overtimeHours === 'number' && entry.overtimeHours > 0 && (
-                          <span className="block text-[10px] text-slate-400">{entry.regularHours} reg · {entry.overtimeHours} OT</span>
+                          <span className="block text-[10px] text-slate-400">{t('people:workforce.hint.hoursBreakdown', { regular: entry.regularHours, overtime: entry.overtimeHours })}</span>
                         )}
                       </td>
                       <td className="p-3">
@@ -439,9 +444,9 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
                             {entry.overtimeStatus === 'requested' && (
                               <div className="flex gap-2">
                                 <button disabled={busy || !apiReady} onClick={() => void decideOvertime(entry.id, 'approved')}
-                                  className="font-bold text-emerald-700 disabled:opacity-50">Approve OT</button>
+                                  className="font-bold text-emerald-700 disabled:opacity-50">{t('people:workforce.button.approveOvertime')}</button>
                                 <button disabled={busy || !apiReady} onClick={() => void decideOvertime(entry.id, 'rejected')}
-                                  className="font-bold text-red-700 disabled:opacity-50">Reject OT</button>
+                                  className="font-bold text-red-700 disabled:opacity-50">{t('people:workforce.button.rejectOvertime')}</button>
                               </div>
                             )}
                           </div>
@@ -454,14 +459,14 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
                         <div className="flex gap-2">
                           {entry.status === 'submitted' && (
                             <>
-                              <button disabled={busy || !apiReady} onClick={() => void decide(entry.id, 'approved')} className="font-bold text-emerald-700 disabled:opacity-50">Approve</button>
-                              <button disabled={busy || !apiReady} onClick={() => void decide(entry.id, 'rejected')} className="font-bold text-red-700 disabled:opacity-50">Reject</button>
+                              <button disabled={busy || !apiReady} onClick={() => void decide(entry.id, 'approved')} className="font-bold text-emerald-700 disabled:opacity-50">{t('people:workforce.button.approve')}</button>
+                              <button disabled={busy || !apiReady} onClick={() => void decide(entry.id, 'rejected')} className="font-bold text-red-700 disabled:opacity-50">{t('people:workforce.button.reject')}</button>
                             </>
                           )}
                           {['submitted', 'rejected'].includes(entry.status) && (
                             <button disabled={busy || !apiReady} onClick={() => startCorrection(entry)}
                               className="font-bold text-amber-700 disabled:opacity-50">
-                              {editingEntryId === entry.id ? 'Editing' : 'Correct'}
+                              {editingEntryId === entry.id ? t('people:workforce.button.editing') : t('people:workforce.button.correct')}
                             </button>
                           )}
                         </div>
@@ -472,31 +477,31 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
                         <td colSpan={8} className="p-3">
                           <form onSubmit={event => void saveCorrection(event, entry.id)}
                             className="grid grid-cols-1 gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 sm:grid-cols-2 lg:grid-cols-5">
-                            <label className="text-xs font-semibold text-slate-700">Clock in
+                            <label className="text-xs font-semibold text-slate-700">{t('people:workforce.table.clockIn')}
                               <input type="datetime-local" required value={correctionClockIn}
                                 onChange={event => setCorrectionClockIn(event.target.value)}
                                 className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2" />
                             </label>
-                            <label className="text-xs font-semibold text-slate-700">Clock out
+                            <label className="text-xs font-semibold text-slate-700">{t('people:workforce.table.clockOut')}
                               <input type="datetime-local" required value={correctionClockOut}
                                 onChange={event => setCorrectionClockOut(event.target.value)}
                                 className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2" />
                             </label>
-                            <label className="text-xs font-semibold text-slate-700">Break minutes
+                            <label className="text-xs font-semibold text-slate-700">{t('people:workforce.label.breakMinutes')}
                               <input type="number" min="0" step="1" required value={correctionBreakMinutes}
                                 onChange={event => setCorrectionBreakMinutes(event.target.value)}
                                 className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2" />
                             </label>
-                            <label className="text-xs font-semibold text-slate-700 sm:col-span-2">Reason for correction
+                            <label className="text-xs font-semibold text-slate-700 sm:col-span-2">{t('people:workforce.label.reason')}
                               <input type="text" minLength={5} maxLength={500} required value={correctionReason}
                                 onChange={event => setCorrectionReason(event.target.value)}
                                 className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2" />
                             </label>
                             <div className="flex items-end gap-2">
                               <button type="submit" disabled={busy || !apiReady}
-                                className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Save correction</button>
+                                className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"                              >{t('people:workforce.button.saveCorrection')}</button>
                               <button type="button" onClick={() => setEditingEntryId(null)}
-                                className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700">Cancel</button>
+                                className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700">{t('people:workforce.button.cancel')}</button>
                             </div>
                           </form>
                         </td>
@@ -504,12 +509,12 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
                     )}
                   </React.Fragment>
                 ))}
-                {visibleEntries.length === 0 && <tr><td colSpan={8} className="p-8 text-center text-slate-500">No time entries for this date range.</td></tr>}
+                {visibleEntries.length === 0 && <tr><td colSpan={8} className="p-8 text-center text-slate-500">{t('people:workforce.empty.noEntries')}</td></tr>}
               </tbody>
             </table>
           </div>
-          {pending.length > 0 && <p className="text-xs text-amber-700">{pending.length} submitted shift(s) await approval.</p>}
-          {pendingOvertime.length > 0 && <p className="text-xs text-amber-700">{pendingOvertime.length} overtime request(s) await review.</p>}
+          {pending.length > 0 && <p className="text-xs text-amber-700">{t('people:workforce.pendingApprovals', { count: pending.length })}</p>}
+          {pendingOvertime.length > 0 && <p className="text-xs text-amber-700">{t('people:workforce.pendingOvertime', { count: pendingOvertime.length })}</p>}
         </section>
       )}
     </div>

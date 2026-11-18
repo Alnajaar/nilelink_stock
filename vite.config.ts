@@ -14,18 +14,28 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
+        // The custom worker keeps web push, background sync and the offline
+        // navigation fallback, so the build injects the precache manifest
+        // instead of replacing the worker with the workbox default.
+        strategies: 'injectManifest',
+        srcDir: 'src',
+        filename: 'sw.ts',
         registerType: 'autoUpdate',
         includeAssets: ['apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
-          name: 'BarStock Pro - Cafe & Restaurant Stock System',
-          short_name: 'BarStock Pro',
+          name: 'NileLink Stock - Cafe & Restaurant Stock System',
+          short_name: 'NileLink Stock',
           description: 'High-performance inventory & stock management system for cafes and restaurants.',
+          lang: 'en',
+          dir: 'ltr',
           theme_color: '#0f172a',
           background_color: '#0f172a',
           display: 'standalone',
-          start_url: '/',
+          orientation: 'portrait-primary',
+          start_url: '/?view=take',
           scope: '/',
+          categories: ['business', 'productivity', 'food'],
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -45,40 +55,40 @@ export default defineConfig(() => {
               type: 'image/png',
               purpose: 'maskable',
             },
+            {
+              src: '/icon.svg',
+              sizes: 'any',
+              type: 'image/svg+xml',
+              purpose: 'any',
+            },
+          ],
+          shortcuts: [
+            {
+              name: 'Take to Bar/Kitchen',
+              short_name: 'Take Items',
+              description: 'Dispense stock items to the bar or kitchen line',
+              url: '/?view=take',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192' }],
+            },
+            {
+              name: 'Restock & Deliveries',
+              short_name: 'Restock',
+              description: 'Scan incoming supplier deliveries',
+              url: '/?view=stockin',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192' }],
+            },
+            {
+              name: 'Physical Stock Count',
+              short_name: 'Count Audit',
+              description: 'Audit the physical stock on the shelves',
+              url: '/?view=count',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192' }],
+            },
           ],
         },
-        workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-          ],
+        injectManifest: {
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,json}'],
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         },
         devOptions: {
           enabled: true,

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Lock, Coffee, AlertCircle, KeyRound, ShieldCheck, ChevronRight, Store, Sparkles, Link2 } from 'lucide-react';
 import { Employee, CafeTenant, LicenseInfo } from '../types/stock';
 import { LicenseManager } from '../services/licenseService';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface PinLoginProps {
   cafe: CafeTenant;
@@ -28,6 +29,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
   logoUrl,
   brandName
 }) => {
+  const { t, formatDate } = useI18n();
   const [pin, setPin] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [renewalCode, setRenewalCode] = useState('');
@@ -44,6 +46,9 @@ export const PinLogin: React.FC<PinLoginProps> = ({
       setErrorMsg('');
       const nextPin = pin + digit;
       setPin(nextPin);
+      if (import.meta.env.DEV && nextPin.length === 4) {
+        void checkPin(nextPin);
+      }
     }
   };
 
@@ -54,7 +59,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
 
   const checkPin = async (pinToCheck: string) => {
     if (pinToCheck.length < (import.meta.env.DEV ? 4 : 6)) {
-      setErrorMsg(import.meta.env.DEV ? 'Enter your 4-digit PIN.' : 'Enter your 6–8 digit PIN.');
+      setErrorMsg(import.meta.env.DEV ? t('shell:pin.error.devLength') : t('shell:pin.error.length'));
       return;
     }
 
@@ -64,11 +69,11 @@ export const PinLogin: React.FC<PinLoginProps> = ({
       if (res.success && res.user) {
         onLoginSuccess(res.user);
       } else {
-        setErrorMsg(res.message || 'Invalid PIN. Please try again.');
+        setErrorMsg(res.message || t('shell:pin.error.invalid'));
         setPin('');
       }
     } catch (error) {
-      setErrorMsg(error instanceof Error ? error.message : 'Sign-in failed. Please try again.');
+      setErrorMsg(error instanceof Error ? error.message : t('shell:pin.error.failed'));
       setPin('');
     } finally {
       setIsCheckingPin(false);
@@ -86,13 +91,13 @@ export const PinLogin: React.FC<PinLoginProps> = ({
       setInputAccessCode('');
       setErrorMsg('');
     } else {
-      setErrorMsg(`No cafe found matching access code "${code}".`);
+      setErrorMsg(t('shell:pin.error.noCafeForCode', { code }));
     }
   };
 
   const handleApplyRenewal = async () => {
     if (!renewalCode.trim()) {
-      setRenewMsg('Please enter an activation code.');
+      setRenewMsg(t('shell:pin.renew.error.emptyCode'));
       return;
     }
     setRenewing(true);
@@ -121,25 +126,25 @@ export const PinLogin: React.FC<PinLoginProps> = ({
             <Lock className="w-8 h-8" />
           </div>
 
-          <h1 className="text-xl font-bold text-white tracking-tight">System Locked</h1>
+          <h1 className="text-xl font-bold text-white tracking-tight">{t('shell:pin.locked.title')}</h1>
           <p className="text-sm font-semibold text-amber-400 mt-1">{cafe.name}</p>
 
           <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-3 my-4 text-xs text-red-300">
             {license.status === 'revoked'
-              ? 'This system has been remotely suspended. Contact NileLink Stock Support.'
-              : `License expired on ${new Date(license.expiryDate).toLocaleDateString()}. Please enter a renewal code to restore service.`}
+              ? t('shell:pin.locked.revoked')
+              : t('shell:pin.locked.expired', { date: formatDate(license.expiryDate) })}
           </div>
 
           <div className="mt-4 text-start">
             <label className="text-xs font-medium text-slate-400 mb-1.5 block">
-              Enter Cryptographic Renewal Key
+              {t('shell:pin.locked.renewalKeyLabel')}
             </label>
             <div className="relative">
               <input
                 type="text"
                 value={renewalCode}
                 onChange={e => setRenewalCode(e.target.value.toUpperCase())}
-                placeholder="YYYYMMDD-CAFEID-SIG8 or BSK2-..."
+                placeholder={t('shell:pin.locked.renewalKeyPlaceholder')}
                 className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
               />
               <KeyRound className="w-4 h-4 text-slate-500 absolute end-3.5 top-3" />
@@ -150,7 +155,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
               disabled={renewing}
               className="w-full mt-3 h-11 bg-amber-600 hover:bg-amber-500 text-white font-medium text-sm rounded-xl transition-colors flex items-center justify-center gap-2 shadow-lg shadow-amber-900/30 active:scale-[0.98]"
             >
-              {renewing ? 'Verifying Digital Signature...' : 'Unlock System'}
+              {renewing ? t('shell:pin.locked.verifying') : t('shell:pin.locked.unlock')}
             </button>
 
             {renewMsg && (
@@ -161,13 +166,13 @@ export const PinLogin: React.FC<PinLoginProps> = ({
 
             <div className="mt-6 pt-4 border-t border-slate-700 text-center">
               <p className="text-xs text-slate-400">
-                Demo Activation Code for {cafe.name}:
+                {t('shell:pin.locked.demoCode', { cafe: cafe.name })}
               </p>
               <button
                 onClick={() => setRenewalCode(`20271231-${cafe.id.toUpperCase().slice(0, 8)}-ANY`)}
                 className="text-xs font-mono text-amber-400 hover:underline mt-1"
               >
-                Auto-fill 2027 Extended License Key
+                {t('shell:pin.locked.autoFill')}
               </button>
             </div>
           </div>
@@ -185,9 +190,9 @@ export const PinLogin: React.FC<PinLoginProps> = ({
             <button
               onClick={onGoToLanding}
               className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1 transition-colors pe-2 border-e border-slate-700"
-              title="Return to Public SaaS Landing Page"
+              title={t('shell:pin.title.backHome')}
             >
-              <span>← Home</span>
+              <span>← {t('shell:pin.home')}</span>
             </button>
           )}
           <div className="flex items-center gap-1.5">
@@ -200,10 +205,10 @@ export const PinLogin: React.FC<PinLoginProps> = ({
           <button
             onClick={() => setShowCodeInput(!showCodeInput)}
             className="text-[11px] text-amber-400 hover:text-amber-300 hover:underline flex items-center gap-1 font-mono transition-colors"
-            title="Switch client store using private access code"
+            title={t('shell:pin.title.switchStore')}
           >
             <KeyRound className="w-3 h-3" />
-            <span>Switch Store Code</span>
+            <span>{t('shell:pin.switchStoreCode')}</span>
           </button>
         </div>}
       </div>
@@ -215,7 +220,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
             {logoUrl && !logoFailed ? (
               <img
                 src={logoUrl}
-                alt={`${brandName || cafe.name} logo`}
+                alt={t('shell:pin.a11y.logo', { name: brandName || cafe.name })}
                 className="w-full h-full object-contain"
                 onError={() => setLogoFailed(true)}
               />
@@ -224,7 +229,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
             )}
           </div>
           <h1 className="text-xl font-bold text-white tracking-tight">{cafe.name}</h1>
-          <p className="text-xs text-slate-400 mt-1">{brandName || 'NileLink Stock'} · Enter your staff PIN to sign in</p>
+          <p className="text-xs text-slate-400 mt-1">{brandName || 'NileLink Stock'} · {t('shell:pin.subtitle')}</p>
         </div>
 
         {/* PIN Dots Display */}
@@ -264,7 +269,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
             onClick={handleClear}
             className="h-14 rounded-2xl bg-slate-700/30 hover:bg-slate-700/50 active:scale-[0.96] text-slate-400 hover:text-white text-sm font-semibold transition-all border border-slate-700/50 flex items-center justify-center select-none"
           >
-            Clear
+            {t('shell:pin.button.clear')}
           </button>
           <button
             onClick={() => handleKeyPress('0')}
@@ -277,7 +282,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
             disabled={pin.length < (import.meta.env.DEV ? 4 : 6) || isCheckingPin}
             className="h-14 rounded-2xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 disabled:hover:bg-amber-600 active:scale-[0.96] text-white text-lg font-bold transition-all flex items-center justify-center shadow-md shadow-amber-900/30 select-none"
           >
-            {isCheckingPin ? <span className="text-xs">Checking…</span> : <ChevronRight className="w-6 h-6 rtl-flip" />}
+            {isCheckingPin ? <span className="text-xs">{t('shell:pin.button.checking')}</span> : <ChevronRight className="w-6 h-6 rtl-flip" />}
           </button>
         </div>
 
@@ -289,7 +294,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
               className="text-[11px] text-amber-400 hover:underline mx-auto flex items-center justify-center gap-1"
             >
               <KeyRound className="w-3 h-3" />
-              <span>Have a Cafe Access Code? Enter here</span>
+              <span>{t('shell:pin.accessCode.prompt')}</span>
             </button>
           ) : (
             <div className="space-y-2 animate-in fade-in duration-150">
@@ -298,21 +303,21 @@ export const PinLogin: React.FC<PinLoginProps> = ({
                   type="text"
                   value={inputAccessCode}
                   onChange={e => setInputAccessCode(e.target.value.toUpperCase())}
-                  placeholder="e.g. DEMO-ENTERPRISE-01"
+                  placeholder={t('shell:pin.accessCode.placeholder')}
                   className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white font-mono placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
                 />
                 <button
                   onClick={handleApplyAccessCode}
                   className="h-8 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs"
                 >
-                  Load
+                  {t('shell:pin.accessCode.load')}
                 </button>
               </div>
               <button
                 onClick={() => setShowCodeInput(false)}
                 className="text-[10px] text-slate-500 hover:text-slate-400 block mx-auto"
               >
-                Cancel
+                {t('shell:pin.accessCode.cancel')}
               </button>
             </div>
           )}
@@ -321,22 +326,22 @@ export const PinLogin: React.FC<PinLoginProps> = ({
         {/* Quick Demo Credentials helper: Admin and Normal Employee Only */}
         {import.meta.env.DEV && <div className="mt-4 pt-3 border-t border-slate-700/60">
           <p className="text-[11px] font-medium text-slate-400 text-center mb-2">
-            Quick Sign-In (Demo Testing):
+            {t('shell:pin.demo.quickSignIn')}
           </p>
           <div className="grid grid-cols-2 gap-2 text-center">
             <button
               onClick={() => checkPin('2468')}
               className="p-2 bg-slate-700/40 hover:bg-slate-700/70 border border-amber-500/30 rounded-xl text-xs text-slate-300 transition-colors shadow-xs"
             >
-              <span className="block font-bold text-amber-400">Admin Demo</span>
-              <span className="text-[10px] text-slate-400 font-mono">PIN: 2468</span>
+              <span className="block font-bold text-amber-400">{t('shell:pin.demo.admin')}</span>
+              <span className="text-[10px] text-slate-400 font-mono">{t('shell:pin.demo.pinLabel', { pin: '2468' })}</span>
             </button>
             <button
               onClick={() => checkPin('0000')}
               className="p-2 bg-slate-700/40 hover:bg-slate-700/70 border border-slate-700 rounded-xl text-xs text-slate-300 transition-colors shadow-xs"
             >
-              <span className="block font-bold text-slate-200">Employee Demo</span>
-              <span className="text-[10px] text-slate-400 font-mono">PIN: 0000</span>
+              <span className="block font-bold text-slate-200">{t('shell:pin.demo.employee')}</span>
+              <span className="text-[10px] text-slate-400 font-mono">{t('shell:pin.demo.pinLabel', { pin: '0000' })}</span>
             </button>
           </div>
         </div>}
@@ -346,7 +351,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
       <div className="max-w-md w-full mx-auto text-center text-xs text-slate-500 py-2 flex flex-col items-center gap-1.5">
         <div className="flex items-center justify-center gap-2">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-          <span>NileLink Stock Platform · Cloudflare Edge &amp; Anti-Tamper Core</span>
+          <span>{t('shell:pin.footer.brand')}</span>
         </div>
       </div>
     </div>

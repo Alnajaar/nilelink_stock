@@ -1,4 +1,5 @@
 import { ShiftSchedule } from '../types/stock';
+import { i18next } from '../i18n/i18n';
 
 export type ShiftPhase = 'AM' | 'Mid' | 'PM' | 'Night' | 'Custom';
 
@@ -35,14 +36,14 @@ function defaultWindow(phase: ShiftPhase): { start: string; end: string } {
   }
 }
 
+/**
+ * The display name of a shift phase. The phase itself stays a stable token,
+ * so only the label is translated.
+ */
 function phaseLabel(phase: ShiftPhase): string {
-  switch (phase) {
-    case 'AM': return 'AM shift (Morning)';
-    case 'Mid': return 'Mid shift';
-    case 'PM': return 'PM shift (Evening)';
-    case 'Night': return 'Night shift';
-    default: return 'Custom shift';
-  }
+  const key = `enums:shiftPhase.${phase}`;
+  const translated = i18next.t(key) as unknown as string;
+  return translated && translated !== key ? translated : phase;
 }
 
 export function scheduleMatchesNow(schedule: ShiftSchedule, now: Date): boolean {

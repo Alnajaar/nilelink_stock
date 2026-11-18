@@ -3,6 +3,10 @@ import { Search, Plus, Download, AlertTriangle, CheckCircle2, Filter, Layers, Fi
 import { StockItem, StockOutLog } from '../types/stock';
 import { ExcelService } from '../services/excelService';
 import { MLStockPredictionService } from '../services/mlStockPredictionService';
+import { useI18n } from '../i18n/I18nProvider';
+import { localizedProductName, translateCategory, translateUnit } from '../i18n/lookup';
+import { getBusinessType } from '../businessTypes';
+import { SUPERMARKET_CATEGORIES } from '../data/supermarketSeed';
 
 interface StockLevelsScreenProps {
   items: StockItem[];
@@ -11,6 +15,8 @@ interface StockLevelsScreenProps {
   onOpenAddItem: () => void;
   onOpenMLPredictions?: () => void;
   onShowToast: (msg: string, type?: 'ok' | 'err') => void;
+  canAddItem?: boolean;
+  businessType?: string | null;
 }
 
 export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
@@ -19,8 +25,11 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
   stockOutLogs = [],
   onOpenAddItem,
   onOpenMLPredictions,
-  onShowToast
+  onShowToast,
+  canAddItem = false,
+  businessType
 }) => {
+  const { t, language, formatNumber } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'ok'>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -36,9 +45,10 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
   }, [items, stockOutLogs]);
 
   const categories = useMemo(() => {
-    const set = new Set(items.map(i => i.category || 'General'));
+    const defaults = getBusinessType(businessType) === 'supermarket' ? SUPERMARKET_CATEGORIES : [];
+    const set = new Set([...defaults, ...items.map(i => i.category || 'General')]);
     return ['All', ...Array.from(set)];
-  }, [items]);
+  }, [businessType, items]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
@@ -50,6 +60,8 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
       if (q) {
         return (
           it.name.toLowerCase().includes(q) ||
+          (it.nameEn || '').toLowerCase().includes(q) ||
+          (it.nameAr || '').toLowerCase().includes(q) ||
           (it.category || '').toLowerCase().includes(q)
         );
       }
@@ -60,12 +72,12 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
   const handleExportCsv = () => {
     const csv = ExcelService.exportMasterStockCsv(items);
     ExcelService.downloadCsv(csv, `${cafeName}_Master_Stock.csv`);
-    onShowToast('Master Stock CSV downloaded.', 'ok');
+    onShowToast(t('stock:levels.toast.csvDownloaded'), 'ok');
   };
 
   const handleExportWorkbook = () => {
     ExcelService.exportCompleteWorkbook(cafeName, items);
-    onShowToast('Complete multi-tab Excel (.xlsx) workbook downloaded!', 'ok');
+    onShowToast(t('stock:levels.toast.xlsxDownloaded'), 'ok');
   };
 
   return (
@@ -75,10 +87,10 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
             <Layers className="w-5 h-5 text-amber-600" />
-            <span>Master Stock Levels</span>
+            <span>{t('stock:levels.screen.title')}</span>
           </h2>
           <div className="text-xs text-slate-500 mt-0.5">
-            Formula: <span className="font-mono text-slate-700 font-semibold">Current = Opening + In - Out - Waste</span>
+            {t('stock:levels.screen.formulaLabel')} <span className="font-mono text-slate-700 font-semibold">{t('stock:levels.screen.formula')}</span>
           </div>
         </div>
 
@@ -87,34 +99,36 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
             <button
               onClick={onOpenMLPredictions}
               className="h-9 px-3.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-900 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
-              title="View machine learning consumption velocity and burn-down forecast"
+              title={t('stock:levels.button.mlTitle')}
             >
               <Brain className="w-3.5 h-3.5 text-amber-600" />
-              <span>✨ ML Prediction Hub</span>
+              <span>{t('stock:levels.button.mlHub')}</span>
             </button>
           )}
           <button
             onClick={handleExportWorkbook}
             className="h-9 px-3.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
-            title="Download multi-tab Excel workbook (.xlsx)"
+            title={t('stock:levels.button.exportXlsxTitle')}
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Export .xlsx</span>
+            <span>{t('stock:levels.button.exportXlsx')}</span>
           </button>
           <button
             onClick={handleExportCsv}
             className="h-9 px-3.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
           >
             <Download className="w-3.5 h-3.5 text-slate-500" />
-            <span>Export CSV</span>
+            <span>{t('stock:levels.button.exportCsv')}</span>
           </button>
-          <button
-            onClick={onOpenAddItem}
-            className="h-9 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
-          >
-            <Plus className="w-3.5 h-3.5 text-amber-400" />
-            <span>Add Item</span>
-          </button>
+          {canAddItem && (
+            <button
+              onClick={onOpenAddItem}
+              className="h-9 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
+            >
+              <Plus className="w-3.5 h-3.5 text-amber-400" />
+              <span>{t('stock:levels.button.addItem')}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -128,7 +142,7 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Search by product name or department..."
+              placeholder={t('stock:levels.input.searchPlaceholder')}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl ps-9 pe-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-800"
             />
           </div>
@@ -143,7 +157,7 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              All ({items.length})
+              {t('stock:levels.filter.all', { count: items.length })}
             </button>
             <button
               onClick={() => setStatusFilter('low')}
@@ -154,7 +168,7 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
               }`}
             >
               <AlertTriangle className="w-3 h-3" />
-              <span>Low ({items.filter(i => i.currentStock <= i.minLevel).length})</span>
+              <span>{t('stock:levels.filter.low', { count: items.filter(i => i.currentStock <= i.minLevel).length })}</span>
             </button>
             <button
               onClick={() => setStatusFilter('ok')}
@@ -165,7 +179,7 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
               }`}
             >
               <CheckCircle2 className="w-3 h-3" />
-              <span>Healthy ({items.filter(i => i.currentStock > i.minLevel).length})</span>
+              <span>{t('stock:levels.filter.healthy', { count: items.filter(i => i.currentStock > i.minLevel).length })}</span>
             </button>
           </div>
         </div>
@@ -173,7 +187,7 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
         {/* Category Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pt-1 no-scrollbar text-xs">
           <span className="text-slate-400 font-medium shrink-0 flex items-center gap-1 text-[11px] me-1">
-            <Filter className="w-3 h-3" /> Dept:
+            <Filter className="w-3 h-3" /> {t('stock:levels.filter.dept')}
           </span>
           {categories.map(cat => (
             <button
@@ -185,7 +199,7 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              {cat}
+              {cat === 'All' ? t('stock:levels.filter.allCategory') : translateCategory(t, cat)}
             </button>
           ))}
         </div>
@@ -197,22 +211,22 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
           <table className="w-full text-start text-xs border-collapse">
             <thead>
               <tr className="bg-slate-900 text-slate-200 border-b border-slate-800">
-                <th className="py-3 px-3.5 font-semibold">Item & Category</th>
-                <th className="py-3 px-3 font-semibold text-center">Unit</th>
-                <th className="py-3 px-3 font-semibold text-end">Open</th>
-                <th className="py-3 px-3 font-semibold text-end text-emerald-300">+In</th>
-                <th className="py-3 px-3 font-semibold text-end text-amber-300">-Out</th>
-                <th className="py-3 px-3 font-semibold text-end text-red-300">-Waste</th>
-                <th className="py-3 px-3 font-semibold text-end">Current Stock</th>
-                <th className="py-3 px-3 font-semibold text-end">Min / Max</th>
-                <th className="py-3 px-3.5 font-semibold text-center">Status</th>
+                <th className="py-3 px-3.5 font-semibold">{t('stock:levels.table.itemCategory')}</th>
+                <th className="py-3 px-3 font-semibold text-center">{t('stock:levels.table.unit')}</th>
+                <th className="py-3 px-3 font-semibold text-end">{t('stock:levels.table.open')}</th>
+                <th className="py-3 px-3 font-semibold text-end text-emerald-300">{t('stock:levels.table.in')}</th>
+                <th className="py-3 px-3 font-semibold text-end text-amber-300">{t('stock:levels.table.out')}</th>
+                <th className="py-3 px-3 font-semibold text-end text-red-300">{t('stock:levels.table.waste')}</th>
+                <th className="py-3 px-3 font-semibold text-end">{t('stock:levels.table.current')}</th>
+                <th className="py-3 px-3 font-semibold text-end">{t('stock:levels.table.minMax')}</th>
+                <th className="py-3 px-3.5 font-semibold text-center">{t('stock:levels.table.status')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-mono">
               {filteredItems.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-12 text-center text-slate-400 font-sans">
-                    No items match the current filters.
+                    {t('stock:levels.table.empty')}
                   </td>
                 </tr>
               ) : (
@@ -228,25 +242,25 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
                       }`}
                     >
                       <td className="py-3 px-3.5 font-sans">
-                        <div className="font-semibold text-slate-900">{it.name}</div>
-                        <div className="text-[11px] text-slate-500 font-sans">
-                          {it.category || 'General'}
-                        </div>
+                        <div className="font-semibold text-slate-900">{localizedProductName(it, language)}</div>
+                          <div className="text-[11px] text-slate-500 font-sans">
+                            {translateCategory(t, it.category)}
+                          </div>
                       </td>
                       <td className="py-3 px-3 text-center text-slate-600 font-sans">
-                        {it.unit}
+                        {translateUnit(t, it.unit)}
                       </td>
                       <td className="py-3 px-3 text-end text-slate-600 tabular-nums">
-                        {it.openingStock}
+                        {formatNumber(it.openingStock)}
                       </td>
                       <td className="py-3 px-3 text-end text-emerald-700 font-semibold tabular-nums">
-                        {it.totalIn || 0}
+                        {formatNumber(it.totalIn || 0)}
                       </td>
                       <td className="py-3 px-3 text-end text-amber-700 font-semibold tabular-nums">
-                        {it.totalOut || 0}
+                        {formatNumber(it.totalOut || 0)}
                       </td>
                       <td className="py-3 px-3 text-end text-red-600 font-semibold tabular-nums">
-                        {it.totalWaste || 0}
+                        {formatNumber(it.totalWaste || 0)}
                       </td>
                       <td className="py-3 px-3 text-end tabular-nums">
                         <span
@@ -254,29 +268,29 @@ export const StockLevelsScreen: React.FC<StockLevelsScreenProps> = ({
                             isLow ? 'text-red-600' : 'text-slate-900'
                           }`}
                         >
-                          {it.currentStock}
+                          {formatNumber(it.currentStock)}
                         </span>
                       </td>
                       <td className="py-3 px-3 text-end text-slate-500 text-[11px] tabular-nums">
-                        {it.minLevel} / {it.maxLevel}
+                        {formatNumber(it.minLevel)} / {formatNumber(it.maxLevel)}
                       </td>
                       <td className="py-3 px-3.5 text-center font-sans">
                         {isLow ? (
                           <div className="inline-flex items-center gap-1 text-[11px] font-bold text-red-700 bg-red-100/80 px-2 py-0.5 rounded-md">
-                            <span>ORDER +{toOrder}</span>
+                            <span>{t('stock:levels.status.order', { qty: toOrder })}</span>
                           </div>
                         ) : predictionsMap.get(it.id)?.isPredictedLowBeforeMin ? (
                           <div
                             className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-100/90 border border-amber-300 px-2 py-0.5 rounded-md cursor-pointer hover:bg-amber-200 transition-colors"
                             onClick={onOpenMLPredictions}
-                            title="ML forecast projects item will breach minimum before next delivery"
+                            title={t('stock:levels.status.preMinTitle')}
                           >
                             <Sparkles className="w-2.5 h-2.5 text-amber-700" />
-                            <span>PRE-MIN ({predictionsMap.get(it.id)?.daysUntilMinThreshold}d)</span>
+                            <span>{t('stock:levels.status.preMin', { days: predictionsMap.get(it.id)?.daysUntilMinThreshold })}</span>
                           </div>
                         ) : (
                           <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded-md">
-                            <span>OK</span>
+                            <span>{t('stock:levels.status.ok')}</span>
                           </div>
                         )}
                       </td>

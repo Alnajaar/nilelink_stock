@@ -1,3 +1,5 @@
+import type { BusinessType } from '../businessTypes';
+
 export type UserRole = 'superadmin' | 'admin' | 'manager' | 'teamlead' | 'staff';
 
 export interface Employee {
@@ -24,8 +26,12 @@ export interface Employee {
 export interface StockItem {
   id: string;
   name: string;
+  nameEn?: string;
+  nameAr?: string;
   category: string;
+  brand?: string;
   unit: string;
+  unitConversions?: Array<{ unit: string; baseQuantityMilli: number }>;
   openingStock: number;
   currentStock: number;
   minLevel: number;
@@ -34,9 +40,17 @@ export interface StockItem {
   totalOut: number;
   totalWaste: number;
   unitCost?: number;
+  costMinor?: number;
+  sellPriceMinor?: number;
+  taxRateBps?: number;
+  taxInclusive?: boolean;
   supplierId?: string;
   barcode?: string; // QR or Barcode value e.g. 'NL-MILK-01'
+  barcodes?: string[];
   sku?: string;
+  expiryTracked?: boolean;
+  imageUrl?: string;
+  archived?: boolean;
   lastUpdated: string;
 }
 
@@ -132,6 +146,8 @@ export interface ShiftSchedule {
   days: string[]; // ['Mon','Tue',...]
   color?: string;
   active: boolean;
+  employeeId?: string;
+  employeeName?: string;
 }
 
 export type PurchaseOrderStatus =
@@ -193,6 +209,83 @@ export interface SubscriptionPlan {
   popular?: boolean;
   badge?: string;
   idealFor?: string;
+  termDiscounts?: Record<string, number>;
+}
+
+export interface BillingInvoice {
+  id: string;
+  amountMinor: number;
+  currency: string;
+  planId: string | null;
+  termMonths: number | null;
+  status: 'paid' | 'pending' | 'void';
+  issuedAt: string;
+  paidAt: string | null;
+  note: string | null;
+}
+
+export interface LicenseCodeRecord {
+  id: string;
+  planId: string;
+  termMonths: number;
+  amountMinor: number;
+  currency: string;
+  codeHint?: string;
+  issuedAt: string;
+  expiresAt: string;
+  usedAt: string | null;
+  revokedAt: string | null;
+  tenantId?: string;
+  tenantName?: string;
+  planName?: string;
+  emailedTo?: string | null;
+}
+
+export interface RenewalRequestRecord {
+  id: string;
+  planId: string;
+  planName?: string;
+  termMonths: number;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  note: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+  tenantId?: string;
+  tenantName?: string;
+  adminEmail?: string;
+}
+
+export interface TenantBilling {
+  invoices: BillingInvoice[];
+  codes: LicenseCodeRecord[];
+  renewalRequests: RenewalRequestRecord[];
+}
+
+export interface SupportReply {
+  id: string;
+  authorRole: 'user' | 'platform';
+  body: string;
+  createdAt: string;
+}
+
+export interface SupportTicket {
+  id: string;
+  ticketNumber: string;
+  category: string;
+  subject: string;
+  message: string;
+  status: 'open' | 'replied' | 'closed';
+  createdAt: string;
+  updatedAt: string;
+  replies: SupportReply[];
+  tenantId?: string | null;
+  tenantName?: string | null;
+  name?: string;
+  email?: string;
+  locale?: string;
+  appVersion?: string | null;
+  role?: string | null;
+  branch?: string | null;
 }
 
 export interface TenantEntitlements {
@@ -246,6 +339,8 @@ export interface CafeTenant {
   adminEmail: string;
   adminPhone?: string;
   city?: string;
+  businessType?: BusinessType;
+  branchTypeOverrides?: Record<string, BusinessType>;
   plan: string;
   planId: string;
   accessCode?: string; // Development/demo access codes are not used by the production tenant API.
@@ -399,6 +494,7 @@ export interface PushNotificationLog {
 export interface PDFReportOptions {
   reportType: 'INVENTORY_AUDIT' | 'STOCK_VALUATION' | 'PAYROLL_USAGE';
   cafeName: string;
+  businessType?: BusinessType;
   branchName?: string;
   currency: string;
   taxRegistrationNumber?: string;

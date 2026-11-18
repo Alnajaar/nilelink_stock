@@ -1,5 +1,8 @@
 name = "nilelink-stock"
-compatibility_date = "2026-10-14"
+# Keep this at or below the newest date supported by the bundled workerd.
+# 2026-10-14 was rejected by the runtime (max 2026-06-02) and stopped
+# `wrangler pages dev` from starting. Bump together with wrangler.
+compatibility_date = "2026-06-02"
 pages_build_output_dir = "./dist"
 
 [[d1_databases]]

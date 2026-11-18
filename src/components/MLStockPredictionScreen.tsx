@@ -27,6 +27,7 @@ import {
   Square
 } from 'lucide-react';
 import { StockItem, Supplier, StockOutLog, WasteLog, StockPrediction, RiskLevel } from '../types/stock';
+import { useI18n } from '../i18n/I18nProvider';
 import { MLStockPredictionService } from '../services/mlStockPredictionService';
 
 interface MLStockPredictionScreenProps {
@@ -45,11 +46,12 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
   suppliers = [],
   stockOutLogs,
   wasteLogs,
-  cafeName = 'Demo Specialty Roastery',
+  cafeName = 'Store',
   currency = '$',
   onNavigateToAutoOrder,
   onShowToast
 }) => {
+  const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [filterRisk, setFilterRisk] = useState<string>('ALL');
@@ -104,14 +106,14 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
       .map(p => p.itemName);
 
     if (needOrderNames.length === 0) {
-      onShowToast('All stock levels have healthy runway.', 'ok');
+      onShowToast(t('admin:prediction.toast.healthy'), 'ok');
       return;
     }
 
     if (onNavigateToAutoOrder) {
       onNavigateToAutoOrder(needOrderNames);
     } else {
-      onShowToast(`Selected ${needOrderNames.length} items for auto-ordering.`, 'ok');
+      onShowToast(t('admin:prediction.toast.selected', { count: needOrderNames.length }), 'ok');
     }
   };
 
@@ -125,14 +127,15 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
           <div>
             <div className="flex items-center gap-2 text-amber-400 font-semibold text-xs tracking-wider uppercase mb-1">
               <Sparkles className="w-4 h-4 text-amber-400" />
-              <span>Machine Learning Demand Forecaster · NileLink Core</span>
+              <span>{t('admin:prediction.screen.eyebrow')}</span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
-              <span>Smart Stock Prediction &amp; Pre-Minimum Alerts</span>
+              <span>{t('admin:prediction.screen.title')}</span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1 max-w-2xl leading-relaxed">
-              Analyzes historical consumption patterns, lead times, and weekend surges to suggest auto-restocking{' '}
-              <strong className="text-amber-300 font-semibold">before items drop below minimum threshold</strong>.
+              {t('admin:prediction.screen.subtitleLead')}{' '}
+              <strong className="text-amber-300 font-semibold">{t('admin:prediction.screen.subtitleStrong')}</strong>
+              {t('admin:prediction.screen.subtitleTail')}
             </p>
           </div>
 
@@ -148,14 +151,14 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
               className="h-10 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-emerald-600/20 active:scale-[0.98] transition-all"
             >
               <FileText className="w-4 h-4" />
-              <span>Convert Predictions to Draft PO</span>
+              <span>{t('admin:prediction.button.convertToPo')}</span>
             </button>
             <button
               onClick={handleOrderPredictedItems}
               className="h-10 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-amber-600/20 active:scale-[0.98] transition-all"
             >
               <ShoppingCart className="w-4 h-4" />
-              <span>Auto-Order Hub ({preMinWarnings + criticalItems + atMinItems})</span>
+              <span>{t('admin:prediction.button.autoOrderHubCount', { count: preMinWarnings + criticalItems + atMinItems })}</span>
             </button>
           </div>
         </div>
@@ -165,37 +168,37 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
           <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
             <div className="text-[11px] text-amber-300 font-semibold flex items-center gap-1.5">
               <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
-              <span>Pre-Min Warnings</span>
+              <span>{t('admin:prediction.stat.preMinWarnings')}</span>
             </div>
             <div className="text-2xl font-black text-amber-400 mt-1">{preMinWarnings}</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Projected to hit min in &le; 3 days</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">{t('admin:prediction.stat.preMinHint')}</div>
           </div>
 
           <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
             <div className="text-[11px] text-rose-300 font-semibold flex items-center gap-1.5">
               <Zap className="w-3.5 h-3.5 text-rose-400" />
-              <span>Critical Depletion</span>
+              <span>{t('admin:prediction.stat.criticalDepletion')}</span>
             </div>
             <div className="text-2xl font-black text-rose-400 mt-1">{criticalItems}</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Will reach zero in &le; 48 hours</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">{t('admin:prediction.stat.criticalHint')}</div>
           </div>
 
           <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
             <div className="text-[11px] text-slate-300 font-semibold flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-slate-400" />
-              <span>Items Analyzed</span>
+              <span>{t('admin:prediction.stat.itemsAnalyzed')}</span>
             </div>
             <div className="text-2xl font-black text-white mt-1">{predictions.length}</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">14-day EWMA velocity calibrated</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">{t('admin:prediction.stat.itemsHint')}</div>
           </div>
 
           <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
             <div className="text-[11px] text-emerald-300 font-semibold flex items-center gap-1.5">
               <Brain className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Model Confidence</span>
+              <span>{t('admin:prediction.stat.modelConfidence')}</span>
             </div>
             <div className="text-2xl font-black text-emerald-400 mt-1">{avgConfidence}%</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">High variance &amp; trend certainty</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">{t('admin:prediction.stat.confidenceHint')}</div>
           </div>
         </div>
       </div>
@@ -211,7 +214,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
             }`}
           >
-            All Items ({predictions.length})
+            {t('admin:prediction.filter.allItems', { count: predictions.length })}
           </button>
           <button
             onClick={() => setFilterRisk('PREDICTED_LOW')}
@@ -222,7 +225,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
             }`}
           >
             <AlertTriangle className="w-3 h-3 text-amber-400" />
-            <span>Pre-Minimum Risk ({preMinWarnings})</span>
+            <span>{t('admin:prediction.filter.preMinRisk', { count: preMinWarnings })}</span>
           </button>
           <button
             onClick={() => setFilterRisk('CRITICAL')}
@@ -233,7 +236,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
             }`}
           >
             <Zap className="w-3 h-3 text-rose-400" />
-            <span>Critical (&le; 48h) ({criticalItems})</span>
+            <span>{t('admin:prediction.filter.critical', { count: criticalItems })}</span>
           </button>
           <button
             onClick={() => setFilterRisk('AT_MIN')}
@@ -243,7 +246,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
             }`}
           >
-            At Minimum ({atMinItems})
+            {t('admin:prediction.filter.atMin', { count: atMinItems })}
           </button>
         </div>
 
@@ -254,7 +257,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
               type="text"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search items or category..."
+              placeholder={t('admin:prediction.placeholder.search')}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl ps-9 pe-3 py-1.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
             />
           </div>
@@ -279,15 +282,15 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
           <table className="w-full text-start border-collapse text-xs">
             <thead>
               <tr className="bg-slate-800/80 text-slate-400 font-semibold border-b border-slate-700/80 uppercase tracking-wider text-[11px]">
-                <th className="py-3.5 px-4">Item &amp; Category</th>
-                <th className="py-3.5 px-3">Current Stock</th>
-                <th className="py-3.5 px-3">Min / Max</th>
-                <th className="py-3.5 px-3">Daily Burn (Velocity)</th>
-                <th className="py-3.5 px-3">Days to Minimum</th>
-                <th className="py-3.5 px-3">Days to Depletion</th>
-                <th className="py-3.5 px-3">ML Suggested Restock</th>
-                <th className="py-3.5 px-3">Status &amp; Risk</th>
-                <th className="py-3.5 px-4 text-end">Action</th>
+                <th className="py-3.5 px-4">{t('admin:prediction.table.itemCategory')}</th>
+                <th className="py-3.5 px-3">{t('admin:prediction.table.currentStock')}</th>
+                <th className="py-3.5 px-3">{t('admin:prediction.table.minMax')}</th>
+                <th className="py-3.5 px-3">{t('admin:prediction.table.dailyBurn')}</th>
+                <th className="py-3.5 px-3">{t('admin:prediction.table.daysToMin')}</th>
+                <th className="py-3.5 px-3">{t('admin:prediction.table.daysToDepletion')}</th>
+                <th className="py-3.5 px-3">{t('admin:prediction.table.suggestedRestock')}</th>
+                <th className="py-3.5 px-3">{t('admin:prediction.table.statusRisk')}</th>
+                <th className="py-3.5 px-4 text-end">{t('admin:prediction.table.action')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -337,12 +340,12 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                     <td className="py-3.5 px-3">
                       <div className="flex items-center gap-1.5">
                         <span className="font-bold text-slate-200">
-                          {p.dailyBurnRate} {p.unit}/day
+                                  {p.dailyBurnRate} {p.unit}{t('admin:prediction.unit.perDay')}
                         </span>
                         {p.burnRateTrend === 'rising' ? (
                           <span
                             className="flex items-center text-rose-400 font-semibold text-[10px]"
-                            title="Surging consumption trend"
+                            title={t('admin:prediction.title.surging')}
                           >
                             <TrendingUp className="w-3 h-3" />
                             <span className="ms-0.5">+{p.trendPercentage}%</span>
@@ -350,25 +353,25 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                         ) : p.burnRateTrend === 'declining' ? (
                           <span
                             className="flex items-center text-emerald-400 font-semibold text-[10px]"
-                            title="Declining consumption"
+                            title={t('admin:prediction.title.declining')}
                           >
                             <TrendingDown className="w-3 h-3" />
                             <span className="ms-0.5">{p.trendPercentage}%</span>
                           </span>
                         ) : (
-                          <span className="text-slate-500" title="Stable burn rate">
+                          <span className="text-slate-500" title={t('admin:prediction.title.stable')}>
                             <Minus className="w-3 h-3" />
                           </span>
                         )}
                       </div>
-                      <div className="text-[10px] text-slate-500 mt-0.5">Lead time: {p.supplierLeadTimeDays}d</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">{t('admin:prediction.label.leadTime', { days: p.supplierLeadTimeDays })}</div>
                     </td>
 
                     {/* Days to Min Threshold */}
                     <td className="py-3.5 px-3">
                       {p.currentStock <= p.minLevel ? (
                         <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-bold text-[10px] uppercase">
-                          At / Below Min
+                          {t('admin:prediction.badge.atOrBelowMin')}
                         </span>
                       ) : (
                         <div className="flex items-center gap-1.5">
@@ -377,12 +380,12 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                               isEarlyWarning ? 'text-amber-400' : 'text-slate-200'
                             }`}
                           >
-                            {p.daysUntilMinThreshold} days
+                            {p.daysUntilMinThreshold} {t('admin:prediction.unit.days')}
                           </span>
                           {isEarlyWarning && (
                             <span
                               className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"
-                              title="Projected to hit minimum before next delivery"
+                              title={t('admin:prediction.title.projectedMin')}
                             />
                           )}
                         </div>
@@ -400,7 +403,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                             : 'text-emerald-400'
                         }`}
                       >
-                        {p.daysUntilZero} days
+                        {p.daysUntilZero} {t('admin:prediction.unit.days')}
                       </span>
                     </td>
 
@@ -411,7 +414,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                           +{p.suggestedRestockQty} {p.unit}
                         </span>
                       ) : (
-                        <span className="text-slate-500">None needed</span>
+                        <span className="text-slate-500">{t('admin:prediction.badge.noneNeeded')}</span>
                       )}
                     </td>
 
@@ -420,25 +423,25 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                       {isCritical ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-300 font-bold text-[10px] uppercase tracking-wider">
                           <Zap className="w-3 h-3 text-rose-400" />
-                          <span>Critical (&lt;48h)</span>
+                          <span>{t('admin:prediction.badge.critical')}</span>
                         </span>
                       ) : isEarlyWarning ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 font-bold text-[10px] uppercase tracking-wider">
                           <AlertTriangle className="w-3 h-3 text-amber-400" />
-                          <span>Pre-Min Alert</span>
+                          <span>{t('admin:prediction.badge.preMinAlert')}</span>
                         </span>
                       ) : isAtMin ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-600/20 border border-amber-600/40 text-amber-400 font-bold text-[10px] uppercase tracking-wider">
-                          <span>Order Needed</span>
+                          <span>{t('admin:prediction.badge.orderNeeded')}</span>
                         </span>
                       ) : p.riskLevel === 'OVERSTOCKED' ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-500/40 text-purple-300 font-bold text-[10px] uppercase tracking-wider">
-                          <span>Overstocked</span>
+                          <span>{t('admin:prediction.badge.overstocked')}</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-semibold text-[10px] uppercase tracking-wider">
                           <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                          <span>Optimal Runway</span>
+                          <span>{t('admin:prediction.badge.optimalRunway')}</span>
                         </span>
                       )}
                     </td>
@@ -453,17 +456,17 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                               setIsDraftPoOpen(true);
                             }}
                             className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-1 transition-colors shadow-xs"
-                            title="Instant Auto-Order PO"
+                            title={t('admin:prediction.action.instantAutoOrder')}
                           >
                             <ShoppingCart className="w-3 h-3" />
-                            <span>Auto-Order</span>
+                            <span>{t('admin:prediction.button.autoOrder')}</span>
                           </button>
                         )}
                         <button
                           onClick={() => setSelectedPrediction(p)}
                           className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white font-semibold text-xs flex items-center gap-1 transition-colors"
                         >
-                          <span>Forecast</span>
+                          <span>{t('admin:prediction.button.forecast')}</span>
                           <ChevronRight className="w-3.5 h-3.5 text-slate-400 rtl-flip" />
                         </button>
                       </div>
@@ -491,8 +494,12 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                     {selectedPrediction.itemName}
                   </h3>
                   <p className="text-xs text-slate-400">
-                    Category: {selectedPrediction.category} · Stock: {selectedPrediction.currentStock}{' '}
-                    {selectedPrediction.unit} · Min Threshold: {selectedPrediction.minLevel}
+                    {t('admin:prediction.modal.summary', {
+                      category: selectedPrediction.category,
+                      stock: selectedPrediction.currentStock,
+                      unit: selectedPrediction.unit,
+                      min: selectedPrediction.minLevel
+                    })}
                   </p>
                 </div>
               </div>
@@ -518,7 +525,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
               >
                 <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[11px] mb-1">
                   <Sparkles className="w-4 h-4" />
-                  <span>ML Model Recommendation &amp; Logic</span>
+                  <span>{t('admin:prediction.modal.recommendation')}</span>
                 </div>
                 <p className="mt-1">{selectedPrediction.recommendationReason}</p>
               </div>
@@ -526,40 +533,40 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
               {/* 3 Metrics in Modal */}
               <div className="grid grid-cols-3 gap-3">
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-center">
-                  <div className="text-[11px] text-slate-400">Daily Consumption</div>
+                  <div className="text-[11px] text-slate-400">{t('admin:prediction.metric.dailyConsumption')}</div>
                   <div className="text-lg font-black text-white mt-1">
                     {selectedPrediction.dailyBurnRate} {selectedPrediction.unit}
                   </div>
                   <div className="text-[10px] text-slate-500 mt-0.5">
-                    Trend: {selectedPrediction.burnRateTrend}
+                    {t('admin:prediction.metric.trend', { trend: selectedPrediction.burnRateTrend })}
                   </div>
                 </div>
 
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-center">
-                  <div className="text-[11px] text-slate-400">Days Until Minimum</div>
+                  <div className="text-[11px] text-slate-400">{t('admin:prediction.metric.daysUntilMin')}</div>
                   <div className="text-lg font-black text-amber-400 mt-1">
-                    {selectedPrediction.daysUntilMinThreshold} days
+                    {selectedPrediction.daysUntilMinThreshold} {t('admin:prediction.unit.days')}
                   </div>
                   <div className="text-[10px] text-slate-500 mt-0.5">
-                    Lead time: {selectedPrediction.supplierLeadTimeDays} days
+                    {t('admin:prediction.metric.leadTime', { days: selectedPrediction.supplierLeadTimeDays })}
                   </div>
                 </div>
 
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-center">
-                  <div className="text-[11px] text-slate-400">Suggested Restock</div>
+                  <div className="text-[11px] text-slate-400">{t('admin:prediction.metric.suggestedRestock')}</div>
                   <div className="text-lg font-black text-emerald-400 mt-1">
                     +{selectedPrediction.suggestedRestockQty} {selectedPrediction.unit}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">Safety cushion included</div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">{t('admin:prediction.metric.safetyCushion')}</div>
                 </div>
               </div>
 
               {/* 7-Day Projected Burn Curve */}
               <div>
                 <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2 flex items-center justify-between">
-                  <span>7-Day Forward Consumption Projection</span>
+                  <span>{t('admin:prediction.modal.projection')}</span>
                   <span className="text-[10px] text-slate-400 font-normal">
-                    Includes weekend rush weighting (+35%)
+                    {t('admin:prediction.modal.projectionHint')}
                   </span>
                 </h4>
 
@@ -591,14 +598,14 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
             {/* Footer */}
             <div className="p-4 bg-slate-900 border-t border-slate-800 flex items-center justify-between">
               <span className="text-xs text-slate-500">
-                Confidence: {selectedPrediction.confidenceScore}% (Calibrated with 14-day logs)
+                {t('admin:prediction.modal.confidence', { score: selectedPrediction.confidenceScore })}
               </span>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setSelectedPrediction(null)}
                   className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-medium text-xs transition-colors"
                 >
-                  Close
+                  {t('admin:prediction.button.close')}
                 </button>
                 {selectedPrediction.suggestedRestockQty > 0 && (
                   <button
@@ -611,7 +618,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                     className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 transition-colors shadow-sm"
                   >
                     <FileText className="w-3.5 h-3.5" />
-                    <span>Generate Draft PO (+{selectedPrediction.suggestedRestockQty} {selectedPrediction.unit})</span>
+                    <span>{t('admin:prediction.button.generateDraftPo', { qty: selectedPrediction.suggestedRestockQty, unit: selectedPrediction.unit })}</span>
                   </button>
                 )}
                 {selectedPrediction.suggestedRestockQty > 0 && onNavigateToAutoOrder && (
@@ -624,7 +631,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                     className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs flex items-center gap-1.5 transition-colors shadow-sm"
                   >
                     <ShoppingCart className="w-3.5 h-3.5" />
-                    <span>Auto-Order Hub</span>
+                    <span>{t('admin:prediction.button.autoOrderHub')}</span>
                   </button>
                 )}
               </div>
@@ -645,13 +652,13 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <span>Draft Purchase Order · ML Auto-Order</span>
+                    <span>{t('admin:prediction.draft.title')}</span>
                     <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                      Predictive Restock
+                      {t('admin:prediction.draft.badge')}
                     </span>
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Quantities calculated from consumption velocity (EWMA) and supplier lead times
+                    {t('admin:prediction.draft.subtitle')}
                   </p>
                 </div>
               </div>
@@ -681,17 +688,17 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                   <>
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-slate-900 text-white rounded-2xl">
                       <div>
-                        <div className="text-[10px] uppercase font-bold text-amber-400 tracking-wider">Purchase Order No.</div>
+                        <div className="text-[10px] uppercase font-bold text-amber-400 tracking-wider">{t('admin:prediction.draft.poNumberLabel')}</div>
                         <div className="text-sm font-mono font-bold">{poNumber}</div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">Origin: {cafeName} · NileLink AI Forecaster</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">{t('admin:prediction.draft.origin', { cafeName })}</div>
                       </div>
                       <div className="flex items-center gap-3">
                         <div className="text-end">
-                          <div className="text-[10px] uppercase font-bold text-slate-400">Total Items</div>
-                          <div className="text-base font-bold text-white font-mono">{draftPredictions.length} SKU ({totalUnits} units)</div>
+                          <div className="text-[10px] uppercase font-bold text-slate-400">{t('admin:prediction.draft.totalItems')}</div>
+                          <div className="text-base font-bold text-white font-mono">{t('admin:prediction.draft.skuSummary', { count: draftPredictions.length, units: totalUnits })}</div>
                         </div>
                         <div className="text-end ps-3 border-s border-slate-700">
-                          <div className="text-[10px] uppercase font-bold text-emerald-400">Est. Total</div>
+                          <div className="text-[10px] uppercase font-bold text-emerald-400">{t('admin:prediction.draft.estimatedTotal')}</div>
                           <div className="text-base font-bold text-emerald-400 font-mono">{currency}{totalCost.toFixed(2)}</div>
                         </div>
                       </div>
@@ -702,12 +709,12 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                       <table className="w-full text-start text-xs">
                         <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
                           <tr>
-                            <th className="py-2.5 px-3">Item Name</th>
-                            <th className="py-2.5 px-3">Daily Burn</th>
-                            <th className="py-2.5 px-3">Current / Min</th>
-                            <th className="py-2.5 px-3 font-bold text-emerald-700">Auto-Order Qty</th>
-                            <th className="py-2.5 px-3 text-end">Unit Cost</th>
-                            <th className="py-2.5 px-3 text-end">Line Total</th>
+                            <th className="py-2.5 px-3">{t('admin:prediction.draft.colItemName')}</th>
+                            <th className="py-2.5 px-3">{t('admin:prediction.draft.colDailyBurn')}</th>
+                            <th className="py-2.5 px-3">{t('admin:prediction.draft.colCurrentMin')}</th>
+                            <th className="py-2.5 px-3 font-bold text-emerald-700">{t('admin:prediction.draft.colAutoOrderQty')}</th>
+                            <th className="py-2.5 px-3 text-end">{t('admin:prediction.draft.colUnitCost')}</th>
+                            <th className="py-2.5 px-3 text-end">{t('admin:prediction.draft.colLineTotal')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 font-mono">
@@ -723,7 +730,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                                   <span className="block text-[10px] font-normal text-slate-400">{p.category}</span>
                                 </td>
                                 <td className="py-2.5 px-3 text-slate-600">
-                                  {p.dailyBurnRate} {p.unit}/day
+                          {p.dailyBurnRate} {p.unit}{t('admin:prediction.unit.perDay')}
                                 </td>
                                 <td className="py-2.5 px-3 text-slate-600">
                                   <span className={p.currentStock <= p.minLevel ? 'text-red-600 font-bold' : ''}>
@@ -752,36 +759,36 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-emerald-900 text-xs flex items-center gap-1.5">
                           <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Vendor WhatsApp Order Dispatch</span>
+                          <span>{t('admin:prediction.draft.dispatchTitle')}</span>
                         </span>
                         <button
                           onClick={() => {
-                            let text = `*PURCHASE ORDER: ${cafeName.toUpperCase()}*\n`;
-                            text += `PO Number: ${poNumber}\n`;
-                            text += `Date: ${new Date().toLocaleDateString()}\n\n`;
-                            text += `*ML Velocity Restock Items:*\n`;
+                            let text = `${t('admin:prediction.draft.waHeader', { cafeName: cafeName.toUpperCase() })}\n`;
+                            text += `${t('admin:prediction.draft.waPoNumber', { poNumber })}\n`;
+                            text += `${t('admin:prediction.draft.waDate', { date: new Date().toLocaleDateString() })}\n\n`;
+                            text += `${t('admin:prediction.draft.waItemsTitle')}\n`;
                             draftPredictions.forEach(p => {
-                              text += `• ${p.itemName}: *${p.suggestedRestockQty} ${p.unit}* (Burn rate: ${p.dailyBurnRate}/d)\n`;
+                              text += `${t('admin:prediction.draft.waItem', { name: p.itemName, qty: p.suggestedRestockQty, unit: p.unit, rate: p.dailyBurnRate })}\n`;
                             });
-                            text += `\nEstimated Value: ${currency}${totalCost.toFixed(2)}\n`;
-                            text += `Please reply to confirm delivery date. Thank you!`;
+                            text += `\n${t('admin:prediction.draft.waValue', { value: `${currency}${totalCost.toFixed(2)}` })}\n`;
+                            text += t('admin:prediction.draft.waClosing');
 
                             navigator.clipboard.writeText(text);
                             setCopiedDraftPo(true);
                             setTimeout(() => setCopiedDraftPo(false), 2500);
-                            onShowToast('Draft PO copied to clipboard!', 'ok');
+                            onShowToast(t('admin:prediction.toast.draftCopied'), 'ok');
                           }}
                           className="px-3 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-800 font-semibold text-xs flex items-center gap-1 hover:bg-emerald-100 transition-colors"
                         >
                           {copiedDraftPo ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                          <span>{copiedDraftPo ? 'Copied!' : 'Copy Order Text'}</span>
+                          <span>{copiedDraftPo ? t('admin:prediction.button.copied') : t('admin:prediction.button.copyOrderText')}</span>
                         </button>
                       </div>
 
                       <div className="bg-white p-3 rounded-xl border border-emerald-200/80 font-mono text-[11px] text-slate-700 whitespace-pre-line leading-relaxed max-h-36 overflow-y-auto">
-                        {`*PURCHASE ORDER: ${cafeName.toUpperCase()}*\nPO: ${poNumber}\nDate: ${new Date().toLocaleDateString()}\n\n` +
-                          draftPredictions.map(p => `• ${p.itemName}: +${p.suggestedRestockQty} ${p.unit}`).join('\n') +
-                          `\n\nTotal Estimated: ${currency}${totalCost.toFixed(2)}`}
+                        {t('admin:prediction.draft.waPreviewHeader', { cafeName: cafeName.toUpperCase(), poNumber, date: new Date().toLocaleDateString() }) +
+                          draftPredictions.map(p => t('admin:prediction.draft.waPreviewItem', { name: p.itemName, qty: p.suggestedRestockQty, unit: p.unit })).join('\n') +
+                          `\n\n${t('admin:prediction.draft.waPreviewTotal', { value: `${currency}${totalCost.toFixed(2)}` })}`}
                       </div>
                     </div>
                   </>
@@ -795,7 +802,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                 onClick={() => setIsDraftPoOpen(false)}
                 className="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold text-xs transition-colors"
               >
-                Close
+                {t('admin:prediction.button.close')}
               </button>
 
               <div className="flex items-center gap-2">
@@ -804,7 +811,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                   className="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-semibold text-xs flex items-center gap-1.5 transition-colors"
                 >
                   <Printer className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Print PO Sheet</span>
+                  <span>{t('admin:prediction.button.printPoSheet')}</span>
                 </button>
 
                 {onNavigateToAutoOrder && (
@@ -819,7 +826,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                     className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs flex items-center gap-1.5 transition-colors shadow-sm"
                   >
                     <ShoppingCart className="w-3.5 h-3.5" />
-                    <span>Open in Auto-Order Hub</span>
+                    <span>{t('admin:prediction.button.openAutoOrderHub')}</span>
                   </button>
                 )}
               </div>

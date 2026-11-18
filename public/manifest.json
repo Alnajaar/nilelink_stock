@@ -3,7 +3,9 @@
   "name": "NileLink Stock - Cafe & Restaurant Stock System",
   "short_name": "NileLink Stock",
   "description": "High-performance inventory & stock management system for cafes and restaurants.",
-  "start_url": "/",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/?view=take",
   "scope": "/",
   "display": "standalone",
   "background_color": "#0f172a",
@@ -40,22 +42,22 @@
     {
       "name": "Take to Bar/Kitchen",
       "short_name": "Take Items",
-      "description": "Dispense stock items to bar or kitchen line",
-      "url": "/?tab=take",
+      "description": "Dispense stock items to the bar or kitchen line",
+      "url": "/?view=take",
       "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
     },
     {
       "name": "Restock & Deliveries",
       "short_name": "Restock",
       "description": "Scan incoming supplier deliveries",
-      "url": "/?tab=stockin",
+      "url": "/?view=stockin",
       "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
     },
     {
       "name": "Physical Stock Count",
       "short_name": "Count Audit",
-      "description": "Audit physical stock on shelves",
-      "url": "/?tab=count",
+      "description": "Audit the physical stock on the shelves",
+      "url": "/?view=count",
       "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
     }
   ]

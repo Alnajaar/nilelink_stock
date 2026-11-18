@@ -15,6 +15,7 @@ import { PendingSyncAction } from '../types/stock';
 import { StorageService, SyncStatusInfo } from '../services/storageService';
 import { IndexedDBService } from '../services/indexedDBService';
 import { PWAInstallButton } from './PWAInstallButton';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface PendingSyncModalProps {
   cafeId: string;
@@ -31,6 +32,7 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
   onSyncComplete,
   onShowToast
 }) => {
+  const { t } = useI18n();
   const [syncStatus, setSyncStatus] = useState<SyncStatusInfo>(StorageService.getSyncStatus());
   const [queue, setQueue] = useState<PendingSyncAction[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -58,7 +60,7 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
 
   const handleManualSync = async () => {
     if (!syncStatus.isOnline) {
-      onShowToast('Device is currently offline. Will automatically sync when reconnected.', 'err');
+      onShowToast(t('sync:feedback.offlineCantSync'), 'err');
       return;
     }
 
@@ -68,19 +70,19 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
     refreshData();
 
     if (res.syncedCount > 0) {
-      onShowToast(`Successfully synced ${res.syncedCount} queued change(s) to cloud database!`, 'ok');
+      onShowToast(t('sync:feedback.syncedChanges', { count: res.syncedCount }), 'ok');
       onSyncComplete?.();
     } else if (res.errors > 0) {
-      onShowToast('Sync encountered errors. Will retry automatically.', 'err');
+      onShowToast(t('sync:feedback.errorsWillRetry'), 'err');
     } else {
-      onShowToast('Queue is already up to date.', 'ok');
+      onShowToast(t('sync:feedback.queueUpToDate'), 'ok');
     }
   };
 
   const handleClearCompleted = () => {
     StorageService.clearCompletedSync();
     refreshData();
-    onShowToast('Cleared completed sync history.', 'ok');
+    onShowToast(t('sync:feedback.clearedCompleted'), 'ok');
   };
 
   const pendingItems = queue.filter(i => i.status === 'pending' || i.status === 'syncing');
@@ -104,7 +106,7 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="font-bold text-white text-base sm:text-lg">Offline &amp; Pending Sync Engine</h3>
+                <h3 className="font-bold text-white text-base sm:text-lg">{t('sync:pending.title')}</h3>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
                     syncStatus.isOnline
@@ -112,17 +114,18 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
                       : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                   }`}
                 >
-                  {syncStatus.isOnline ? 'Network Connected' : 'Offline Mode Active'}
+                  {syncStatus.isOnline ? t('sync:status.networkConnected') : t('sync:status.offlineMode')}
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Zero-downtime offline queue for basements, walk-ins, and spotty Wi-Fi
+                {t('sync:pending.subtitle')}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
             className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+            aria-label={t('sync:a11y.close')}
           >
             <X className="w-5 h-5" />
           </button>
@@ -133,18 +136,18 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-1.5 text-slate-300">
               <Clock className="w-4 h-4 text-amber-400" />
-              <span>Pending:</span>
+              <span>{t('sync:pending.count')}</span>
               <span className="font-bold text-amber-400">{pendingItems.length}</span>
             </div>
             <div className="flex items-center gap-1.5 text-slate-300">
               <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              <span>Synced History:</span>
+              <span>{t('sync:pending.syncedHistory')}</span>
               <span className="font-bold text-emerald-400">{completedItems.length}</span>
             </div>
             {failedItems.length > 0 && (
               <div className="flex items-center gap-1.5 text-rose-300">
                 <AlertCircle className="w-4 h-4 text-rose-400" />
-                <span>Failed:</span>
+                <span>{t('sync:pending.failed')}</span>
                 <span className="font-bold text-rose-400">{failedItems.length}</span>
               </div>
             )}
@@ -155,10 +158,10 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
               <button
                 onClick={handleClearCompleted}
                 className="px-2.5 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-700/60 text-[11px] flex items-center gap-1 transition-colors"
-                title="Clear completed logs"
+                title={t('sync:button.clearHistory')}
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Clear History</span>
+                <span>{t('sync:button.clearHistory')}</span>
               </button>
             )}
             <button
@@ -167,7 +170,7 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
               className="h-8 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:hover:bg-amber-600 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors shadow-sm"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
+              <span>{isSyncing ? t('sync:button.syncing') : t('sync:button.syncNow')}</span>
             </button>
           </div>
         </div>
@@ -177,13 +180,12 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
           <div className="flex items-start gap-2.5">
             <Database className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              Staff can take stock, accept stock-in deliveries, record waste, or perform night audits completely
-              without internet. All changes persist securely in local <strong className="text-white">IndexedDB</strong> and sync automatically when connectivity is restored.
+              {t('sync:banner.description')}
             </p>
           </div>
           <div className="shrink-0 flex items-center gap-2">
             <span className="px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono text-[10px] font-bold">
-              IndexedDB Active
+              {t('sync:banner.indexeddbActive')}
             </span>
             <PWAInstallButton variant="compact" />
           </div>
@@ -194,9 +196,9 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
           {queue.length === 0 ? (
             <div className="text-center py-12 text-slate-400">
               <CheckCircle2 className="w-10 h-10 mx-auto mb-2 text-emerald-400 opacity-80" />
-              <p className="font-semibold text-white">All Changes Fully Synced</p>
+              <p className="font-semibold text-white">{t('sync:pending.empty.title')}</p>
               <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                No pending offline transactions. All stock logs match the central Cloudflare database.
+                {t('sync:pending.empty.desc')}
               </p>
             </div>
           ) : (
@@ -220,21 +222,21 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase font-mono shrink-0 ${
-                        item.actionType === 'STOCK_OUT'
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : item.actionType === 'STOCK_IN'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : item.actionType === 'WASTE'
-                          ? 'bg-rose-500/20 text-rose-300'
-                          : item.actionType === 'STOCK_COUNT'
-                          ? 'bg-purple-500/20 text-purple-300'
-                          : 'bg-sky-500/20 text-sky-300'
-                      }`}
-                    >
-                      {item.actionType.replace('_', ' ')}
-                    </span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase font-mono shrink-0 ${
+                          item.actionType === 'STOCK_OUT'
+                            ? 'bg-amber-500/20 text-amber-300'
+                            : item.actionType === 'STOCK_IN'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : item.actionType === 'WASTE'
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : item.actionType === 'STOCK_COUNT'
+                            ? 'bg-purple-500/20 text-purple-300'
+                            : 'bg-sky-500/20 text-sky-300'
+                        }`}
+                      >
+                        {item.actionType === 'STOCK_OUT' ? t('sync:queue.action.stockOut') : item.actionType === 'STOCK_IN' ? t('sync:queue.action.stockIn') : item.actionType === 'WASTE' ? t('sync:queue.action.waste') : item.actionType === 'STOCK_COUNT' ? t('sync:queue.action.stockCount') : item.actionType.replace('_', ' ')}
+                      </span>
                     <div className="min-w-0">
                       <p className="font-semibold text-white truncate">{item.summary}</p>
                       <p className="text-[11px] text-slate-400">
@@ -256,19 +258,19 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
                     {isPending && (
                       <span className="flex items-center gap-1 text-amber-400 font-medium text-[11px]">
                         <Clock className="w-3.5 h-3.5" />
-                        <span>Queued</span>
+                        <span>{t('sync:queue.status.queued')}</span>
                       </span>
                     )}
                     {isItemSyncing && (
                       <span className="flex items-center gap-1 text-blue-400 font-medium text-[11px]">
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        <span>Syncing</span>
+                        <span>{t('sync:queue.status.syncing')}</span>
                       </span>
                     )}
                     {isSuccess && (
                       <span className="flex items-center gap-1 text-emerald-400 font-medium text-[11px]">
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Synced</span>
+                        <span>{t('sync:queue.status.synced')}</span>
                       </span>
                     )}
                     {isFailed && (
@@ -276,7 +278,7 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
                         onClick={() => StorageService.retryFailedItem(item.id)}
                         className="px-2 py-1 rounded bg-rose-600/40 hover:bg-rose-600/60 text-rose-200 text-[10px] font-bold"
                       >
-                        Retry
+                        {t('sync:button.retry')}
                       </button>
                     )}
                   </div>
@@ -290,14 +292,14 @@ export const PendingSyncModal: React.FC<PendingSyncModalProps> = ({
         <div className="p-4 bg-slate-900 border-t border-slate-800 flex items-center justify-between text-xs">
           <span className="text-slate-500">
             {syncStatus.lastSyncedAt
-              ? `Last synced: ${new Date(syncStatus.lastSyncedAt).toLocaleTimeString()}`
-              : 'Auto-sync active'}
+              ? t('sync:banner.lastSynced', { time: new Date(syncStatus.lastSyncedAt).toLocaleTimeString() })
+              : t('sync:autoSyncActive')}
           </span>
           <button
             onClick={onClose}
             className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-medium transition-colors"
           >
-            Close
+            {t('sync:footer.close')}
           </button>
         </div>
       </div>

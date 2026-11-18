@@ -25,12 +25,14 @@ import {
   Truck
 } from 'lucide-react';
 import { StockItem, Supplier, StockOutLog, WasteLog, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus } from '../types/stock';
+import { useI18n } from '../i18n/I18nProvider';
 import { ExcelService } from '../services/excelService';
 import { MLStockPredictionService } from '../services/mlStockPredictionService';
 import { StorageService } from '../services/storageService';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from '@e965/xlsx';
+import { translateEnum } from '../i18n/lookup';
 
 interface AutoOrderScreenProps {
   items: StockItem[];
@@ -61,6 +63,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
   onShowToast,
   onReceiveOrder
 }) => {
+  const { t } = useI18n();
   const [copiedSupplierId, setCopiedSupplierId] = useState<string | null>(null);
   const [activePoSupplierId, setActivePoSupplierId] = useState<string | null>(null);
   const [includeMLPreMinimum, setIncludeMLPreMinimum] = useState(true);
@@ -108,13 +111,13 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
     return (
       suppliers.find(s => s.id === supplierId) || {
         id: 'unassigned',
-        name: 'General / Unassigned Supplier',
-        category: 'Miscellaneous',
-        contactPerson: 'Vendor Representative',
+        name: t('admin:autoOrder.supplier.unassigned'),
+        category: t('admin:autoOrder.supplier.categoryMiscellaneous'),
+        contactPerson: t('admin:autoOrder.supplier.contactPersonDefault'),
         phone: '',
         email: 'orders@cafe.com',
-        paymentTerms: 'COD',
-        deliveryDays: 'Standard Schedule'
+        paymentTerms: t('admin:autoOrder.supplier.paymentTermsCod'),
+        deliveryDays: t('admin:autoOrder.supplier.deliveryDaysStandard')
       }
     );
   };
@@ -285,7 +288,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
     if (onReceiveOrder) {
       onReceiveOrder(order.lines, order.supplierName, order.poNumber);
     } else {
-      onShowToast('Order received — destination handler unavailable.', 'err');
+      onShowToast(t('admin:autoOrder.error.receiveUnavailable'), 'err');
     }
     markOrderStatus(order.id, 'Received');
   };
@@ -293,16 +296,15 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
   const handleEmailPo = (supplier: Supplier, supItems: StockItem[]) => {
     const lines = buildLines(supItems);
     const poNum = poNumberFor(supplier.id);
-    const subject = `Purchase Order ${poNum} — ${cafeName}`;
+    const subject = t('admin:autoOrder.email.subject', { poNumber: poNum, cafeName });
     const bodyLines = lines.map(l => `- ${l.name}: ${l.qty} ${l.unit}`).join('\n');
     const body =
-      `Hello ${supplier.contactPerson || supplier.name},\n\n` +
-      `Please supply the following items for ${cafeName} (PO ${poNum}):\n\n${bodyLines}\n\n` +
-      `Please confirm availability and delivery ETA. Thank you!\n— ${cafeName}`;
+      t('admin:autoOrder.email.greeting', { name: supplier.contactPerson || supplier.name }) +
+      t('admin:autoOrder.email.body', { cafeName, poNumber: poNum, items: bodyLines });
     const url = `mailto:${supplier.email || ''}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     window.location.href = url;
     registerOrderSent(supplier.id);
-    onShowToast(`Email draft opened for ${supplier.name}!`, 'ok');
+    onShowToast(t('admin:autoOrder.toast.emailDraft', { name: supplier.name }), 'ok');
   };
 
   const handleBackdrop = (e: React.MouseEvent<HTMLDivElement>, close: () => void) => {
@@ -311,25 +313,25 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
 
   // 1. WhatsApp Message for ALL items in order list
   const handleSendAllViaWhatsApp = () => {
-    let msg = `*PURCHASE ORDER: ${cafeName.toUpperCase()}*\n`;
-    msg += `Date: ${new Date().toLocaleDateString()}\n`;
-    msg += `Total Items to Restock: ${reorderItems.length}\n\n`;
+    let msg = `${t('admin:autoOrder.wa.all.header', { cafeName: cafeName.toUpperCase() })}\n`;
+    msg += `${t('admin:autoOrder.wa.all.date', { date: new Date().toLocaleDateString() })}\n`;
+    msg += `${t('admin:autoOrder.wa.all.totalItems', { count: reorderItems.length })}\n\n`;
 
     Object.entries(groupedBySupplier).forEach(([sId, sItems]) => {
       const sup = getSupplierInfo(sId);
-      msg += `*VENDOR: ${sup.name}* ${sup.phone ? `(${sup.phone})` : ''}\n`;
+      msg += `${t('admin:autoOrder.wa.all.vendor', { name: sup.name })} ${sup.phone ? `(${sup.phone})` : ''}\n`;
       sItems.forEach(it => {
         const toOrder = Math.max(0, it.maxLevel - it.currentStock);
-        msg += `• ${it.name}: *${toOrder} ${it.unit}* (Current stock: ${it.currentStock})\n`;
+        msg += `${t('admin:autoOrder.wa.all.item', { name: it.name, qty: toOrder, unit: it.unit, current: it.currentStock })}\n`;
       });
       msg += `\n`;
     });
 
-    msg += `Please reply with confirmation & delivery ETA.\nThank you! — ${cafeName}`;
+    msg += t('admin:autoOrder.wa.all.closing', { cafeName });
 
     registerOrdersSent(Object.keys(groupedBySupplier));
     setWhatsAppModalData({
-      title: 'Master Restock Order (All Vendors)',
+      title: t('admin:autoOrder.modal.masterOrderTitle'),
       phone: '',
       message: msg
     });
@@ -337,21 +339,35 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
 
   // 2. WhatsApp Message for a single supplier group
   const generateSupplierWhatsApp = (supplier: Supplier, supItems: StockItem[]): string => {
-    const lines = supItems.map(
-      it => `• *${it.name}*: ${Math.max(0, it.maxLevel - it.currentStock)} ${it.unit} (Current on shelf: ${it.currentStock})`
+    const lines = supItems.map(it =>
+      t('admin:autoOrder.wa.itemLine', {
+        name: it.name,
+        qty: Math.max(0, it.maxLevel - it.currentStock),
+        unit: it.unit,
+        current: it.currentStock
+      })
     );
-    return `Hello ${supplier.contactPerson || supplier.name},\nThis is *${cafeName}*.\nWe need the following restock items delivered:\n\n${lines.join(
-      '\n'
-    )}\n\nDelivery instructions: Standard morning delivery.\nPlease confirm ETA. Thank you!\n— ${cafeName}`;
+    return t('admin:autoOrder.wa.supplierOrder', {
+      name: supplier.contactPerson || supplier.name,
+      cafeName,
+      items: lines.join('\n')
+    });
   };
 
   // 3. WhatsApp Message for ONE single item
   const handleSendSingleItemWhatsApp = (supplier: Supplier, item: StockItem) => {
     const qty = Math.max(0, item.maxLevel - item.currentStock);
-    const msg = `Hello ${supplier.contactPerson || supplier.name},\nFrom *${cafeName}*:\nPlease deliver *${qty} ${item.unit}* of *${item.name}* as soon as possible.\n(Current stock is critically low at ${item.currentStock} ${item.unit})\nPlease confirm receipt and ETA. Thank you!`;
+    const msg = t('admin:autoOrder.wa.singleItem', {
+      name: supplier.contactPerson || supplier.name,
+      cafeName,
+      qty,
+      unit: item.unit,
+      item: item.name,
+      current: item.currentStock
+    });
 
     setWhatsAppModalData({
-      title: `Order Single Item: ${item.name}`,
+      title: t('admin:autoOrder.modal.singleItemTitle', { name: item.name }),
       phone: supplier.phone || '',
       message: msg
     });
@@ -361,7 +377,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
     const msg = generateSupplierWhatsApp(supplier, supItems);
     navigator.clipboard.writeText(msg);
     setCopiedSupplierId(supplier.id);
-    onShowToast(`Order for ${supplier.name} copied to clipboard!`, 'ok');
+    onShowToast(t('admin:autoOrder.toast.copied', { name: supplier.name }), 'ok');
     setTimeout(() => setCopiedSupplierId(null), 2500);
   };
 
@@ -369,7 +385,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
     const msg = generateSupplierWhatsApp(supplier, supItems);
     registerOrderSent(supplier.id);
     setWhatsAppModalData({
-      title: `Vendor Order: ${supplier.name}`,
+      title: t('admin:autoOrder.modal.vendorOrderTitle', { name: supplier.name }),
       phone: supplier.phone || '',
       message: msg
     });
@@ -382,7 +398,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
 
     // Attempt window open, and also copy to clipboard
     navigator.clipboard.writeText(message);
-    onShowToast('Order text copied! Opening WhatsApp...', 'ok');
+    onShowToast(t('admin:autoOrder.toast.textCopied'), 'ok');
 
     const win = window.open(url, '_blank');
     if (!win) {
@@ -396,7 +412,14 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
     const sup = getSupplierInfo(supplierId);
     const supItems = groupedBySupplier[supplierId] || [];
 
-    const headers = ['PO Number', 'Date', 'Supplier', 'Item Name', 'Unit', 'Order Qty'];
+    const headers = [
+      t('admin:autoOrder.csv.poNumber'),
+      t('admin:autoOrder.csv.date'),
+      t('admin:autoOrder.csv.supplier'),
+      t('admin:autoOrder.csv.itemName'),
+      t('admin:autoOrder.csv.unit'),
+      t('admin:autoOrder.csv.orderQty')
+    ];
     const poNum = `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${supplierId.toUpperCase().slice(0, 3)}`;
     const dateStr = new Date().toLocaleDateString();
 
@@ -414,7 +437,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
 
     const csv = [headers.join(','), ...rows].join('\n');
     ExcelService.downloadCsv(csv, `${poNum}_${sup.name.replace(/[^a-zA-Z0-9]/g, '_')}.csv`);
-    onShowToast(`Purchase Order CSV downloaded for ${sup.name}!`, 'ok');
+    onShowToast(t('admin:autoOrder.toast.csvDownloaded', { name: sup.name }), 'ok');
   };
 
   // Download a formal PO as Excel (.xlsx) with a proper order-style table
@@ -426,28 +449,31 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
 
     const aoa: (string | number)[][] = [
       [cafeName],
-      ['PURCHASE ORDER'],
-      [`PO Number: ${poNum}`, '', '', `Date: ${new Date().toLocaleDateString()}`],
+      [t('admin:autoOrder.xlsx.title')],
+      [t('admin:autoOrder.xlsx.poNumber', { poNumber: poNum }), '', '', t('admin:autoOrder.xlsx.date', { date: new Date().toLocaleDateString() })],
       [],
-      ['VENDOR', sup.name],
-      ['Representative', sup.contactPerson || ''],
-      ['Phone / WhatsApp', sup.phone || ''],
-      ['Payment Terms', sup.paymentTerms || ''],
+      [t('admin:autoOrder.xlsx.vendor'), sup.name],
+      [t('admin:autoOrder.xlsx.representative'), sup.contactPerson || ''],
+      [t('admin:autoOrder.xlsx.phone'), sup.phone || ''],
+      [t('admin:autoOrder.xlsx.paymentTerms'), sup.paymentTerms || ''],
       [],
-      ['#', 'Description', 'Unit', 'Order Qty'],
+      [t('admin:autoOrder.xlsx.colIndex'), t('admin:autoOrder.xlsx.colDescription'), t('admin:autoOrder.xlsx.colUnit'), t('admin:autoOrder.xlsx.colOrderQty')],
       ...lines.map((l, i) => [i + 1, l.name, l.unit, l.qty])
     ];
 
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws['!cols'] = [{ wch: 5 }, { wch: 32 }, { wch: 10 }, { wch: 12 }];
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Purchase Order');
+    XLSX.utils.book_append_sheet(wb, ws, t('admin:autoOrder.xlsx.sheetName'));
     XLSX.writeFile(wb, `${poNum}_${sup.name.replace(/[^a-zA-Z0-9]/g, '_')}.xlsx`);
     registerOrderSent(supplierId);
-    onShowToast(`Purchase Order Excel downloaded for ${sup.name}!`, 'ok');
+    onShowToast(t('admin:autoOrder.toast.excelDownloaded', { name: sup.name }), 'ok');
   };
 
   // Download a formal PO as PDF
+  // The PDF body keeps its English labels on purpose: jsPDF's built-in
+  // Helvetica fonts carry no Arabic glyphs, so translated labels would render
+  // as empty boxes inside the generated document.
   const handleDownloadPoPdf = (supplierId: string) => {
     const sup = getSupplierInfo(supplierId);
     const supItems = groupedBySupplier[supplierId] || [];
@@ -504,7 +530,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
 
     doc.save(`${poNum}_${sup.name.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`);
     registerOrderSent(supplierId);
-    onShowToast(`Purchase Order PDF downloaded for ${sup.name}!`, 'ok');
+    onShowToast(t('admin:autoOrder.toast.pdfDownloaded', { name: sup.name }), 'ok');
   };
 
   return (
@@ -517,13 +543,13 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-2 font-bold text-slate-200">
-              <span>ML Pre-Minimum Demand Forecasting</span>
+              <span>{t('admin:autoOrder.ml.title')}</span>
               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 uppercase">
-                Active
+                {t('admin:autoOrder.ml.active')}
               </span>
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
-              Suggests auto-restocking before items hit minimum threshold based on 14-day velocity &amp; lead times
+              {t('admin:autoOrder.ml.hint')}
             </div>
           </div>
         </div>
@@ -536,7 +562,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
               : 'bg-slate-800 text-slate-400 border border-slate-700'
           }`}
         >
-          {includeMLPreMinimum ? '✨ Pre-Min Warnings Included' : 'Min-Level Only'}
+          {includeMLPreMinimum ? t('admin:autoOrder.ml.buttonIncluded') : t('admin:autoOrder.ml.buttonMinOnly')}
         </button>
       </div>
 
@@ -545,10 +571,12 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
             <ShoppingCart className="w-5 h-5 text-amber-600" />
-            <span>NileLink Smart Auto-Order Engine</span>
+            <span>{t('admin:autoOrder.screen.title')}</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Auto-calculates replenishment quantities (<span className="font-mono text-slate-700">Max Level - Current</span>) with 1-click WhatsApp dispatch and printable PO sheets
+            {t('admin:autoOrder.screen.subtitleLead')}
+            <span className="font-mono text-slate-700">{t('admin:autoOrder.screen.formula')}</span>
+            {t('admin:autoOrder.screen.subtitleTail')}
           </p>
         </div>
 
@@ -559,14 +587,14 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
               className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-1.5 shadow-sm transition-all active:scale-95"
             >
               <MessageSquare className="w-3.5 h-3.5" />
-              <span>WhatsApp All Vendors</span>
+              <span>{t('admin:autoOrder.button.whatsappAll')}</span>
             </button>
             <button
               onClick={() => window.print()}
               className="h-9 px-3.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
             >
               <Printer className="w-3.5 h-3.5 text-slate-500" />
-              <span>Print All PO Sheets</span>
+              <span>{t('admin:autoOrder.button.printAll')}</span>
             </button>
           </div>
         )}
@@ -577,9 +605,9 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
           <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3">
             <CheckCircle2 className="w-6 h-6" />
           </div>
-          <h3 className="text-sm font-bold text-slate-900">All Stock Levels Are Healthy</h3>
+          <h3 className="text-sm font-bold text-slate-900">{t('admin:autoOrder.empty.title')}</h3>
           <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-            Every tracked cafe product is above its safety minimum threshold. No vendor orders needed right now.
+            {t('admin:autoOrder.empty.body')}
           </p>
         </div>
       ) : (
@@ -590,10 +618,10 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
               <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
               <div>
                 <div className="text-xs font-bold text-amber-900">
-                  {reorderItems.length} items currently below minimum safety stock
+                  {t('admin:autoOrder.alert.belowMin', { count: reorderItems.length })}
                 </div>
                 <div className="text-[11px] text-amber-800">
-                  Grouped into {Object.keys(groupedBySupplier).length} vendor purchase orders below. You can send all together or line-by-line via WhatsApp.
+                  {t('admin:autoOrder.alert.grouped', { count: Object.keys(groupedBySupplier).length })}
                 </div>
               </div>
             </div>
@@ -602,7 +630,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
               className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-1.5 shrink-0 self-start sm:self-auto shadow-xs active:scale-95 transition-all"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>Send All via WhatsApp</span>
+              <span>{t('admin:autoOrder.button.sendAll')}</span>
             </button>
           </div>
 
@@ -628,12 +656,12 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                     <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-3">
                       {supplier.phone && (
                         <span>
-                          Tel / WA: <strong className="text-slate-700">{supplier.phone}</strong>
+                          {t('admin:autoOrder.label.telWa')} <strong className="text-slate-700">{supplier.phone}</strong>
                         </span>
                       )}
                       {supplier.deliveryDays && (
                         <span>
-                          · Delivery: <strong className="text-slate-700">{supplier.deliveryDays}</strong>
+                          {t('admin:autoOrder.label.delivery')} <strong className="text-slate-700">{supplier.deliveryDays}</strong>
                         </span>
                       )}
                     </div>
@@ -647,55 +675,55 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                         setActivePoSupplierId(supplierId);
                       }}
                       className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs"
-                      title="View formal Purchase Order sheet"
+                      title={t('admin:autoOrder.action.viewPoSheet')}
                     >
                       <FileText className="w-3.5 h-3.5 text-slate-500" />
-                      <span>PO Sheet</span>
+                      <span>{t('admin:autoOrder.button.poSheet')}</span>
                     </button>
 
                     <button
                       onClick={() => handleCopyOrder(supplier, supItems)}
                       className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs"
-                      title="Copy formatted purchase order"
+                      title={t('admin:autoOrder.action.copyOrder')}
                     >
                       {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-500" />}
-                      <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                      <span>{isCopied ? t('admin:autoOrder.button.copied') : t('admin:autoOrder.button.copy')}</span>
                     </button>
 
                     <button
                       onClick={() => handleOpenWhatsAppGroup(supplier, supItems)}
                       className="h-8 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-colors"
-                      title="Send full vendor order via WhatsApp"
+                      title={t('admin:autoOrder.action.sendVendorWhatsApp')}
                     >
                       <MessageSquare className="w-3.5 h-3.5" />
-                      <span>WhatsApp Order ({supItems.length})</span>
+                      <span>{t('admin:autoOrder.button.whatsappOrder', { count: supItems.length })}</span>
                     </button>
 
                     <button
                       onClick={() => handleEmailPo(supplier, supItems)}
                       className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs"
-                      title="Email this purchase order"
+                      title={t('admin:autoOrder.action.emailOrder')}
                     >
                       <Mail className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Email</span>
+                      <span>{t('admin:autoOrder.button.email')}</span>
                     </button>
 
                     <button
                       onClick={() => handleDownloadPoPdf(supplierId)}
                       className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs"
-                      title="Download purchase order as PDF"
+                      title={t('admin:autoOrder.action.downloadPdf')}
                     >
                       <FileText className="w-3.5 h-3.5 text-slate-500" />
-                      <span>PDF</span>
+                      <span>{t('admin:autoOrder.button.pdf')}</span>
                     </button>
 
                     <button
                       onClick={() => handleDownloadPoExcel(supplierId)}
                       className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs"
-                      title="Download purchase order as Excel"
+                      title={t('admin:autoOrder.action.downloadExcel')}
                     >
                       <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Excel</span>
+                      <span>{t('admin:autoOrder.button.excel')}</span>
                     </button>
                   </div>
                 </div>
@@ -705,12 +733,12 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                   <table className="w-full text-start text-xs font-mono">
                     <thead>
                       <tr className="border-b border-slate-100 text-slate-400 font-sans">
-                        <th className="py-2.5 px-4 font-medium">Item &amp; SKU</th>
-                        <th className="py-2.5 px-3 font-medium text-end">In Stock</th>
-                        <th className="py-2.5 px-3 font-medium text-end">Min Level</th>
-                        <th className="py-2.5 px-3 font-medium text-end">Max Level</th>
-                        <th className="py-2.5 px-3 font-medium text-end font-sans">Order Qty</th>
-                        <th className="py-2.5 px-4 font-medium text-end font-sans">1-by-1 Action</th>
+                        <th className="py-2.5 px-4 font-medium">{t('admin:autoOrder.table.itemSku')}</th>
+                        <th className="py-2.5 px-3 font-medium text-end">{t('admin:autoOrder.table.inStock')}</th>
+                        <th className="py-2.5 px-3 font-medium text-end">{t('admin:autoOrder.table.minLevel')}</th>
+                        <th className="py-2.5 px-3 font-medium text-end">{t('admin:autoOrder.table.maxLevel')}</th>
+                        <th className="py-2.5 px-3 font-medium text-end font-sans">{t('admin:autoOrder.table.orderQty')}</th>
+                        <th className="py-2.5 px-4 font-medium text-end font-sans">{t('admin:autoOrder.table.action')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -726,12 +754,12 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                                 {isPreMinAlert && (
                                   <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-800 text-[10px] font-bold inline-flex items-center gap-1">
                                     <Sparkles className="w-2.5 h-2.5 text-amber-600" />
-                                    <span>Pre-Min Warning ({pred?.daysUntilMinThreshold}d to min)</span>
+                                    <span>{t('admin:autoOrder.badge.preMinWarning', { days: pred?.daysUntilMinThreshold })}</span>
                                   </span>
                                 )}
                               </div>
                               <div className="text-[10px] text-slate-400 font-mono">
-                                {it.barcode || it.sku || 'No Barcode'}
+                                {it.barcode || it.sku || t('admin:autoOrder.badge.noBarcode')}
                               </div>
                             </td>
                             <td className="py-2.5 px-3 text-end font-bold tabular-nums">
@@ -755,10 +783,10 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                               <button
                                 onClick={() => handleSendSingleItemWhatsApp(supplier, it)}
                                 className="h-7 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors border border-emerald-200/60 active:scale-95"
-                                title="Send only this single product via WhatsApp"
+                                title={t('admin:autoOrder.action.sendSingleItem')}
                               >
                                 <MessageSquare className="w-3 h-3 text-emerald-600" />
-                                <span>Send Item</span>
+                                <span>{t('admin:autoOrder.button.sendItem')}</span>
                               </button>
                             </td>
                           </tr>
@@ -779,9 +807,9 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
           <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <PackageCheck className="w-4 h-4 text-amber-600" />
-              <h3 className="text-sm font-bold text-slate-900">Purchase Order History</h3>
+              <h3 className="text-sm font-bold text-slate-900">{t('admin:autoOrder.section.history')}</h3>
               <span className="text-[11px] font-semibold text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded-md">
-                {orders.length} {orders.length === 1 ? 'order' : 'orders'}
+                {orders.length} {t('admin:autoOrder.history.orderLabel', { count: orders.length })}
               </span>
             </div>
           </div>
@@ -802,11 +830,11 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs font-bold text-slate-900">{order.poNumber}</span>
                       <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-md border ${statusStyles[order.status]}`}>
-                        {order.status}
+                        {translateEnum(t, 'orderStatus', order.status)}
                       </span>
                     </div>
                     <div className="text-xs text-slate-500 mt-1 truncate">
-                      {order.supplierName} · {order.lines.length} {order.lines.length === 1 ? 'line' : 'lines'} ·{' '}
+                      {order.supplierName} · {order.lines.length} {t('admin:autoOrder.history.lineLabel', { count: order.lines.length })} ·{' '}
                       {new Date(order.createdAt).toLocaleDateString()}
                     </div>
                   </div>
@@ -816,7 +844,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                         onClick={() => markOrderStatus(order.id, 'Sent')}
                         className="h-8 px-3 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-semibold inline-flex items-center gap-1 border border-blue-200"
                       >
-                        <Send className="w-3 h-3" /> Mark Sent
+                        <Send className="w-3 h-3" /> {t('admin:autoOrder.button.markSent')}
                       </button>
                     )}
                     {order.status === 'Sent' && (
@@ -824,7 +852,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                         onClick={() => markOrderStatus(order.id, 'Confirmed')}
                         className="h-8 px-3 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold inline-flex items-center gap-1 border border-indigo-200"
                       >
-                        <CheckCircle2 className="w-3 h-3" /> Confirm
+                        <CheckCircle2 className="w-3 h-3" /> {t('admin:autoOrder.button.confirm')}
                       </button>
                     )}
                     {(order.status === 'Sent' || order.status === 'Confirmed') && (
@@ -832,16 +860,16 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                         onClick={() => markOrderStatus(order.id, 'Partially received')}
                         className="h-8 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-[11px] font-semibold inline-flex items-center gap-1 border border-amber-200"
                       >
-                        <Clock className="w-3 h-3" /> Partial
+                        <Clock className="w-3 h-3" /> {t('admin:autoOrder.button.partial')}
                       </button>
                     )}
                     {(order.status === 'Sent' || order.status === 'Confirmed' || order.status === 'Partially received') && (
                       <button
                         onClick={() => receiveOrder(order)}
                         className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1"
-                        title="Record these goods into stock via Stock-In"
+                        title={t('admin:autoOrder.action.receiveStock')}
                       >
-                        <Truck className="w-3 h-3" /> Receive into Stock
+                        <Truck className="w-3 h-3" /> {t('admin:autoOrder.button.receiveStock')}
                       </button>
                     )}
                     {!isFinal && (
@@ -849,7 +877,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                         onClick={() => markOrderStatus(order.id, 'Cancelled')}
                         className="h-8 px-3 rounded-lg bg-white hover:bg-red-50 text-red-600 text-[11px] font-semibold inline-flex items-center gap-1 border border-red-200"
                       >
-                        <Ban className="w-3 h-3" /> Cancel
+                        <Ban className="w-3 h-3" /> {t('admin:autoOrder.button.cancel')}
                       </button>
                     )}
                     {isFinal && (
@@ -877,7 +905,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">{whatsAppModalData.title}</h3>
-                  <span className="text-[11px] text-slate-500">Preview and dispatch order</span>
+                  <span className="text-[11px] text-slate-500">{t('admin:autoOrder.modal.previewHint')}</span>
                 </div>
               </div>
               <button
@@ -892,7 +920,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
                 <Phone className="w-3.5 h-3.5 text-slate-400" />
-                <span>Recipient WhatsApp Number</span>
+                <span>{t('admin:autoOrder.field.recipientNumber')}</span>
               </label>
               <input
                 type="text"
@@ -900,7 +928,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                 onChange={e =>
                   setWhatsAppModalData(prev => (prev ? { ...prev, phone: e.target.value } : null))
                 }
-                placeholder="+1 555 123 4567 or leave blank to choose in WhatsApp"
+                placeholder={t('admin:autoOrder.placeholder.recipientNumber')}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-mono text-slate-800 focus:outline-none focus:border-emerald-500"
               />
             </div>
@@ -908,7 +936,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
             {/* Message Preview */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Formatted WhatsApp Message
+                {t('admin:autoOrder.field.formattedMessage')}
               </label>
               <textarea
                 rows={7}
@@ -925,12 +953,12 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
               <button
                 onClick={() => {
                   navigator.clipboard.writeText(whatsAppModalData.message);
-                  onShowToast('Message copied to clipboard!', 'ok');
+                  onShowToast(t('admin:autoOrder.toast.messageCopied'), 'ok');
                 }}
                 className="h-10 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs flex items-center gap-1.5 transition-colors"
               >
                 <Copy className="w-3.5 h-3.5" />
-                <span>Copy Text</span>
+                <span>{t('admin:autoOrder.button.copyText')}</span>
               </button>
 
               <button
@@ -941,7 +969,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                 className="h-10 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-2 shadow-sm transition-all active:scale-95"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>Open in WhatsApp</span>
+                <span>{t('admin:autoOrder.button.openWhatsApp')}</span>
               </button>
             </div>
           </div>
@@ -958,7 +986,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
             {/* Modal Header */}
             <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100 shrink-0">
               <div className="text-xs font-bold uppercase tracking-wider text-amber-600">
-                Official Purchase Order Sheet
+                {t('admin:autoOrder.po.sheetTitle')}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -966,39 +994,39 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                   className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 shadow-xs"
                 >
                   <FileText className="w-3.5 h-3.5 text-slate-500" />
-                  <span>PDF</span>
+                  <span>{t('admin:autoOrder.button.pdf')}</span>
                 </button>
                 <button
                   onClick={() => handleDownloadPoExcel(activePoSupplierId)}
                   className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 shadow-xs"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Excel</span>
+                  <span>{t('admin:autoOrder.button.excel')}</span>
                 </button>
                 <button
                   onClick={() => handleDownloadPoCsv(activePoSupplierId)}
                   className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 shadow-xs"
                 >
                   <Download className="w-3.5 h-3.5 text-slate-500" />
-                  <span>CSV</span>
+                  <span>{t('admin:autoOrder.button.csv')}</span>
                 </button>
                 <button
                   onClick={() => handleEmailPo(getSupplierInfo(activePoSupplierId), groupedBySupplier[activePoSupplierId] || [])}
                   className="h-8 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 shadow-xs"
                 >
                   <Mail className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Email</span>
+                  <span>{t('admin:autoOrder.button.email')}</span>
                 </button>
                 <button
                   onClick={() => window.print()}
                   className="h-8 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs flex items-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>Print PO</span>
+                  <span>{t('admin:autoOrder.button.printPo')}</span>
                 </button>
                 <button
                   onClick={() => setActivePoSupplierId(null)}
-                  aria-label="Close purchase order sheet"
+                  aria-label={t('admin:autoOrder.a11y.closePoSheet')}
                   className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
@@ -1033,33 +1061,33 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                       )}
                       <div>
                         <h2 className="text-xl font-bold text-slate-900">{cafeName}</h2>
-                        <div className="text-slate-500 mt-1">Specialty Hospitality &amp; Coffee</div>
-                        <div className="text-slate-500">Contact: orders@{cafeName.toLowerCase().replace(/[^a-z]/g, '')}.com</div>
+                        <div className="text-slate-500 mt-1">{t('admin:autoOrder.po.tagline')}</div>
+                        <div className="text-slate-500">{t('admin:autoOrder.po.contactEmail', { cafe: cafeName.toLowerCase().replace(/[^a-z]/g, '') })}</div>
                       </div>
                     </div>
                     <div className="text-end">
                       <div className="text-sm font-bold text-slate-900 font-mono">{poNumber}</div>
-                      <div className="text-slate-500 mt-1">Date: {new Date().toLocaleDateString()}</div>
-                      <div className="text-emerald-700 font-semibold">Status: RESTOCK APPROVED</div>
+                      <div className="text-slate-500 mt-1">{t('admin:autoOrder.po.date')} {new Date().toLocaleDateString()}</div>
+                      <div className="text-emerald-700 font-semibold">{t('admin:autoOrder.po.statusApproved')}</div>
                     </div>
                   </div>
 
                   <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200">
-                    <div className="font-bold text-slate-900 mb-1">VENDOR DETAILS</div>
+                    <div className="font-bold text-slate-900 mb-1">{t('admin:autoOrder.po.vendorDetails')}</div>
                     <div className="font-semibold text-slate-800">{sup.name}</div>
-                    <div>Representative: {sup.contactPerson}</div>
-                    <div>Phone / WhatsApp: {sup.phone || 'N/A'}</div>
-                    <div>Payment Terms: {sup.paymentTerms}</div>
+                    <div>{t('admin:autoOrder.po.representative')} {sup.contactPerson}</div>
+                    <div>{t('admin:autoOrder.po.phone')} {sup.phone || 'N/A'}</div>
+                    <div>{t('admin:autoOrder.po.paymentTerms')} {sup.paymentTerms}</div>
                   </div>
 
                   {/* Items Table */}
                   <table className="w-full text-start text-xs border border-slate-200 rounded-xl overflow-hidden">
                     <thead className="bg-slate-900 text-white">
                       <tr>
-                        <th className="py-2.5 px-3 font-semibold">#</th>
-                        <th className="py-2.5 px-3 font-semibold">Description</th>
-                        <th className="py-2.5 px-3 font-semibold text-end">Order Qty</th>
-                        <th className="py-2.5 px-3 font-semibold">Unit</th>
+                        <th className="py-2.5 px-3 font-semibold">{t('admin:autoOrder.po.colIndex')}</th>
+                        <th className="py-2.5 px-3 font-semibold">{t('admin:autoOrder.po.colDescription')}</th>
+                        <th className="py-2.5 px-3 font-semibold text-end">{t('admin:autoOrder.po.colOrderQty')}</th>
+                        <th className="py-2.5 px-3 font-semibold">{t('admin:autoOrder.po.colUnit')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono">
@@ -1077,7 +1105,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                   {/* Dispatch actions from PO Sheet */}
                   <div className="no-print flex flex-wrap items-center justify-between gap-2 p-3.5 bg-emerald-50/70 border border-emerald-200/70 rounded-xl">
                     <div className="text-emerald-950 font-medium">
-                      Send this PO to the vendor via WhatsApp or Email, or download it.
+                      {t('admin:autoOrder.po.dispatchHint')}
                     </div>
                     <div className="flex items-center gap-2">
                       <button
@@ -1085,14 +1113,14 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                         className="h-8 px-3 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5"
                       >
                         <Mail className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Email PO</span>
+                        <span>{t('admin:autoOrder.button.emailPo')}</span>
                       </button>
                       <button
                         onClick={() => handleOpenWhatsAppGroup(sup, supItems)}
                         className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
-                        <span>WhatsApp This PO</span>
+                        <span>{t('admin:autoOrder.button.whatsappThisPo')}</span>
                       </button>
                     </div>
                   </div>
@@ -1101,11 +1129,11 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
                   <div className="pt-6 border-t border-slate-200 grid grid-cols-2 gap-8 text-[11px] text-slate-500">
                     <div>
                       <div className="h-10 border-b border-slate-300" />
-                      <div className="mt-1">Authorized Store Manager Signature</div>
+                      <div className="mt-1">{t('admin:autoOrder.po.storeManagerSignature')}</div>
                     </div>
                     <div>
                       <div className="h-10 border-b border-slate-300" />
-                      <div className="mt-1">Vendor Delivery Receiver Signature</div>
+                      <div className="mt-1">{t('admin:autoOrder.po.vendorReceiverSignature')}</div>
                     </div>
                   </div>
                 </div>

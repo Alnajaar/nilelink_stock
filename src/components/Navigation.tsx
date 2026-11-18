@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import {
   Coffee,
   Clock,
@@ -18,13 +18,18 @@ import {
   ArrowLeftRight,
   Clock3,
   Settings2,
-  CreditCard
+  CreditCard,
+  LifeBuoy
 } from 'lucide-react';
-import { UserRole } from '../types/stock';
+import { UserRole, TenantEntitlements } from '../types/stock';
 import { canAccessView, can } from '../services/permissions';
+import { featureEnabled, featureForView } from '../data/entitlementMeta';
+import { useI18n } from '../i18n/I18nProvider';
+import { isViewAllowedForBusinessType } from '../businessTypes';
 
 export type TabId =
   | 'take'
+  | 'pos'
   | 'history'
   | 'count'
   | 'stockin'
@@ -42,11 +47,12 @@ export type TabId =
   | 'workforce'
   | 'plan'
   | 'license'
+  | 'support'
   | 'superadmin';
 
 interface NavItem {
   id: TabId;
-  label: string;
+  labelKey: string;
   icon: React.ElementType;
   badge?: number;
 }
@@ -56,46 +62,62 @@ interface NavItem {
  * never appear in the menu for a role that the API would reject.
  */
 const ALL_NAV_ITEMS: NavItem[] = [
-  { id: 'take', label: 'Take to Bar/Kitchen', icon: Coffee },
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'manage', label: 'Manage', icon: Settings2 },
-  { id: 'audit', label: 'Smart Audit', icon: ShieldAlert },
-  { id: 'stock', label: 'Stock Levels', icon: Layers },
-  { id: 'prediction', label: 'ML Prediction', icon: Brain },
-  { id: 'autoorder', label: 'Auto Order', icon: ShoppingCart },
-  { id: 'transfer', label: 'Branch Transfer', icon: ArrowLeftRight },
-  { id: 'excel', label: 'Excel & Catalog', icon: FileSpreadsheet },
-  { id: 'stockin', label: 'Add Stock', icon: PackagePlus },
-  { id: 'waste', label: 'Waste Log', icon: Trash2 },
-  { id: 'count', label: 'Count & Audit', icon: ClipboardCheck },
-  { id: 'history', label: 'My History', icon: Clock },
-  { id: 'workforce', label: 'Working Hours', icon: Clock3 },
-  { id: 'suppliers', label: 'Suppliers', icon: Truck },
-  { id: 'team', label: 'Team & Access', icon: Users },
-  { id: 'plan', label: 'Plan & Billing', icon: CreditCard },
-  { id: 'license', label: 'License & Security', icon: ShieldAlert },
-  { id: 'superadmin', label: 'Super Admin', icon: Building2 }
+  { id: 'take', labelKey: 'navigation:label.take', icon: Coffee },
+  { id: 'pos', labelKey: 'navigation:label.pos', icon: ShoppingCart },
+  { id: 'overview', labelKey: 'navigation:label.overview', icon: LayoutDashboard },
+  { id: 'manage', labelKey: 'navigation:label.manage', icon: Settings2 },
+  { id: 'audit', labelKey: 'navigation:label.audit', icon: ShieldAlert },
+  { id: 'stock', labelKey: 'navigation:label.stock', icon: Layers },
+  { id: 'prediction', labelKey: 'navigation:label.prediction', icon: Brain },
+  { id: 'autoorder', labelKey: 'navigation:label.autoorder', icon: ShoppingCart },
+  { id: 'transfer', labelKey: 'navigation:label.transfer', icon: ArrowLeftRight },
+  { id: 'excel', labelKey: 'navigation:label.excel', icon: FileSpreadsheet },
+  { id: 'stockin', labelKey: 'navigation:label.stockin', icon: PackagePlus },
+  { id: 'waste', labelKey: 'navigation:label.waste', icon: Trash2 },
+  { id: 'count', labelKey: 'navigation:label.count', icon: ClipboardCheck },
+  { id: 'history', labelKey: 'navigation:label.history', icon: Clock },
+  { id: 'workforce', labelKey: 'navigation:label.workforce', icon: Clock3 },
+  { id: 'suppliers', labelKey: 'navigation:label.suppliers', icon: Truck },
+  { id: 'team', labelKey: 'navigation:label.team', icon: Users },
+  { id: 'plan', labelKey: 'navigation:label.plan', icon: CreditCard },
+  { id: 'license', labelKey: 'navigation:label.license', icon: ShieldAlert },
+  { id: 'support', labelKey: 'navigation:label.support', icon: LifeBuoy },
+  { id: 'superadmin', labelKey: 'navigation:label.superadmin', icon: Building2 }
 ];
 
 interface NavigationProps {
   currentTab: TabId;
   onSelectTab: (tab: TabId) => void;
   userRole: UserRole;
+  businessType?: string;
   reorderCount?: number;
+  entitlements?: TenantEntitlements | null;
 }
 
 export const Navigation: React.FC<NavigationProps> = ({
   currentTab,
   onSelectTab,
   userRole,
-  reorderCount = 0
+  businessType,
+  reorderCount = 0,
+  entitlements = null
 }) => {
+  const { t } = useI18n();
   const resolveLabel = (item: NavItem): string =>
-    item.id === 'workforce' && userRole === 'staff' ? 'My Shift' : item.label;
+    item.id === 'workforce' && userRole === 'staff' ? t('navigation:label.myShift') : t(item.labelKey);
 
   // Visibility comes from the shared permission matrix, never from a local copy
   // of the role rules.
-  const accessibleItems = ALL_NAV_ITEMS.filter(item => canAccessView(userRole, item.id));
+  const accessibleItems = ALL_NAV_ITEMS.filter(item =>
+    (item.id === 'pos' ? can(userRole, 'pos.sale') : canAccessView(userRole, item.id, businessType)) &&
+    isViewAllowedForBusinessType(businessType, item.id) &&
+    // Plan-gated screens disappear when the tenant's entitlement is off. Until
+    // entitlements load we keep the menu stable instead of flashing items.
+    (!entitlements || !featureForView(item.id) || featureEnabled(entitlements.entitlements, featureForView(item.id)!)) &&
+    // Inter-branch transfer still runs on the local data layer only; hide the
+    // entry point in production instead of leading owners to a dead screen.
+    (item.id !== 'transfer' || import.meta.env.DEV)
+  );
 
   // Mobile layout ordering optimization:
   let orderedItems = [...accessibleItems];
@@ -140,6 +162,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               return (
                 <button
                   key={item.id}
+                  data-testid={`nav-${item.id}`}
                   onClick={() => onSelectTab(item.id)}
                   className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
                     isActive
@@ -162,7 +185,7 @@ export const Navigation: React.FC<NavigationProps> = ({
       </nav>
 
       {/* Mobile Bottom Thumb Tab Bar (Ergonomic thumb reach <15% viewport height) */}
-      <div className="sm:hidden fixed bottom-0 start-0 end-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-lg">
+      <div className="sm:hidden fixed bottom-0 start-0 end-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-lg pb-safe">
         <div className="grid grid-cols-5 items-center h-16 px-1">
           {primaryMobileTabs.map(item => {
             const Icon = item.icon;
@@ -188,8 +211,8 @@ export const Navigation: React.FC<NavigationProps> = ({
                     </span>
                   )}
                 </div>
-                <span className="text-[10px] font-medium tracking-tight mt-1 whitespace-nowrap truncate max-w-[58px]">
-                  {resolveLabel(item).split(' ')[0]}
+                <span className="text-[10px] font-medium tracking-tight mt-1 whitespace-nowrap truncate max-w-[62px]">
+                  {resolveLabel(item)}
                 </span>
               </button>
             );
@@ -205,7 +228,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               }`}
             >
               <MoreHorizontal className="w-5 h-5" />
-              <span className="text-[10px] font-medium tracking-tight mt-1">More</span>
+              <span className="text-[10px] font-medium tracking-tight mt-1">{t('navigation:more')}</span>
             </button>
           )}
         </div>
@@ -223,7 +246,7 @@ export const Navigation: React.FC<NavigationProps> = ({
           >
             <div className="w-10 h-1.5 bg-slate-200 rounded-full mx-auto mb-4" />
             <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3 px-2">
-              Manager & Admin Tools
+              {t('navigation:managerTools')}
             </h3>
             <div className="grid grid-cols-2 gap-2">
               {secondaryMobileTabs.map(item => {
@@ -259,7 +282,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               onClick={() => setShowMobileMore(false)}
               className="w-full mt-4 h-11 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs rounded-xl transition-colors"
             >
-              Close
+              {t('navigation:close')}
             </button>
           </div>
         </div>
@@ -267,3 +290,4 @@ export const Navigation: React.FC<NavigationProps> = ({
     </>
   );
 };
+

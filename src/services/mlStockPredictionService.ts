@@ -1,4 +1,10 @@
 import { StockItem, StockOutLog, WasteLog, StockPrediction, RiskLevel } from '../types/stock';
+import { i18next } from '../i18n/i18n';
+
+/** Translates an `enums` key in the active language. */
+function t(key: string, values?: Record<string, unknown>): string {
+  return i18next.t(`enums:${key}`, values as never) as unknown as string;
+}
 
 export class MLStockPredictionService {
   /**
@@ -184,8 +190,8 @@ export class MLStockPredictionService {
     const suggestedRestockQty = Math.max(0, dynamicTarget - item.currentStock);
 
     // 8. Risk Level & Urgency Classification
-    let riskLevel: RiskLevel = 'OPTIMAL';
-    let reorderUrgency: 'immediate' | 'soon' | 'normal' | 'low' = 'low';
+    let riskLevel: RiskLevel;
+    let reorderUrgency: 'immediate' | 'soon' | 'normal' | 'low';
 
     if (item.currentStock <= 0 || daysUntilZero <= 1.5) {
       riskLevel = 'CRITICAL_DEPLETION';
@@ -221,18 +227,28 @@ export class MLStockPredictionService {
     }
 
     // 11. Explanatory Rationale
-    let recommendationReason = '';
+    let recommendationKey = 'recommendation.healthy';
+    let recommendationValues: Record<string, unknown> = {
+      days: daysUntilZero,
+      burnRate: dailyBurnRate,
+      unit: item.unit,
+      stock: item.currentStock,
+      minLevel: item.minLevel,
+      restock: suggestedRestockQty,
+      leadTime: supplierLeadTimeDays,
+      thresholdDays: Math.max(1, Math.round(daysUntilMinThreshold))
+    };
     if (riskLevel === 'CRITICAL_DEPLETION') {
-      recommendationReason = `CRITICAL: Depleting in ${daysUntilZero} days at current burn (${dailyBurnRate} ${item.unit}/day). Immediate order required!`;
+      recommendationKey = 'recommendation.criticalDepletion';
     } else if (riskLevel === 'PREDICTED_LOW_SOON') {
-      recommendationReason = `PREDICTED RESTOCK: Currently ${item.currentStock} ${item.unit} (above min ${item.minLevel}), but projected to hit minimum in ${daysUntilMinThreshold} days. Lead time is ${supplierLeadTimeDays} days. Reorder now to avoid stockout!`;
+      recommendationKey = 'recommendation.predictedRestock';
+      recommendationValues = { ...recommendationValues, days: daysUntilMinThreshold };
     } else if (riskLevel === 'AT_MINIMUM') {
-      recommendationReason = `Below minimum threshold (${item.currentStock}/${item.minLevel} ${item.unit}). Restock ${suggestedRestockQty} units immediately.`;
+      recommendationKey = 'recommendation.belowMinimum';
     } else if (riskLevel === 'OVERSTOCKED') {
-      recommendationReason = `Surplus inventory (${item.currentStock} ${item.unit}). Sufficient for ${daysUntilZero} days. Pause new orders.`;
-    } else {
-      recommendationReason = `Healthy inventory runway (${daysUntilZero} days remaining until stockout). Next reorder suggested in ${Math.max(1, Math.round(daysUntilMinThreshold))} days.`;
+      recommendationKey = 'recommendation.surplus';
     }
+    const recommendationReason = t(recommendationKey, recommendationValues);
 
     return {
       itemId: item.id,

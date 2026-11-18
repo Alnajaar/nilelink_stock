@@ -1,4 +1,5 @@
 import express from 'express';
+import cookieParser from 'cookie-parser';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
@@ -19,6 +20,8 @@ const isProd = process.env.NODE_ENV === 'production';
 
 // Parse JSON bodies
 app.use(express.json());
+
+app.use(cookieParser());
 
 // Serve favicon
 app.get('/favicon.ico', (_req, res) => {
@@ -220,9 +223,258 @@ app.all('/api/*', async (req, res) => {
   }
 });
 
+// --- END-TO-END TEST HARNESS -------------------------------------------------
+// The production backend is a Cloudflare Pages Function, so the local Express
+// server cannot authenticate a real session. When E2E_MODE=1 the server
+// exposes a tiny, deterministic stand-in that lets the Playwright suite sign
+// in as each role and walk every screen in both languages.
+if (process.env.E2E_MODE === '1') {
+  const E2E_COOKIE = 'nilelink_e2e_session';
+  const e2ePreferences = new Map<string, { language: string; numerals: string; calendar: string }>();
+
+  const E2E_USERS: Record<string, { id: string; email: string; name: string; role: string }> = {
+    owner: { id: 'e2e-owner', email: 'owner@nilelink.test', name: 'Yousef Al Amri', role: 'owner' },
+    manager: { id: 'e2e-manager', email: 'manager@nilelink.test', name: 'Layla Haddad', role: 'manager' },
+    employee: { id: 'e2e-employee', email: 'staff@nilelink.test', name: 'Omar Nasser', role: 'staff' },
+    platform_admin: {
+      id: 'e2e-platform',
+      email: 'platform@nilelink.test',
+      name: 'Platform Administrator',
+      role: 'platform_admin'
+    }
+  };
+
+  const readSessionRole = (req: express.Request): string | null => {
+    const raw = req.cookies?.[E2E_COOKIE];
+    return raw && E2E_USERS[raw] ? raw : null;
+  };
+
+  app.post('/api/e2e/session', (req, res) => {
+    const role = String(req.body?.role ?? '');
+    if (!E2E_USERS[role]) {
+      res.status(400).json({ error: 'unknown_role' });
+      return;
+    }
+    res.cookie(E2E_COOKIE, role, { httpOnly: true, sameSite: 'lax', path: '/' });
+    const user = E2E_USERS[role];
+    res.json({
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        tenantId: user.role === 'platform_admin' ? null : 'nile-flagship',
+        emailVerified: true
+      }
+    });
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const role = readSessionRole(req);
+    if (!role) {
+      res.status(401).json({ error: 'authentication_required' });
+      return;
+    }
+    const user = E2E_USERS[role];
+    res.json({
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        tenantId: user.role === 'platform_admin' ? null : 'nile-flagship',
+        emailVerified: true
+      }
+    });
+  });
+
+  app.post('/api/auth/signout', (req, res) => {
+    res.clearCookie(E2E_COOKIE, { path: '/' });
+    res.json({ success: true });
+  });
+
+  app.get('/api/me/preferences', (req, res) => {
+    const role = readSessionRole(req);
+    if (!role) {
+      res.status(401).json({ error: 'authentication_required' });
+      return;
+    }
+    res.json({
+      preferences: e2ePreferences.get(role) ?? { language: 'en', numerals: 'latn', calendar: 'gregory' }
+    });
+  });
+
+  app.put('/api/me/preferences', (req, res) => {
+    const role = readSessionRole(req);
+    if (!role) {
+      res.status(401).json({ error: 'authentication_required' });
+      return;
+    }
+    const body = req.body ?? {};
+    const preferences = {
+      language: body.language === 'ar' ? 'ar' : 'en',
+      numerals: body.numerals === 'arab' ? 'arab' : 'latn',
+      calendar: body.calendar === 'islamic-umalqura' ? 'islamic-umalqura' : 'gregory'
+    };
+    e2ePreferences.set(role, preferences);
+    res.json({ preferences });
+  });
+
+  app.get('/api/inventory', (_req, res) => {
+    res.json({
+      items: INITIAL_STOCK_ITEMS.map(item => ({
+        ...item,
+        barcode: item.barcode ?? `NL-SKU-${item.id.replace('item-', '')}`,
+        sku: item.sku ?? `NL-SKU-${item.id.replace('item-', '')}`
+      }))
+    });
+  });
+
+  app.get('/api/suppliers', (_req, res) => {
+    res.json({ suppliers: INITIAL_SUPPLIERS });
+  });
+
+  app.get('/api/workforce/employees', (_req, res) => {
+    res.json({
+      employees: INITIAL_EMPLOYEES.map(employee => ({
+        ...employee,
+        payType: 'hourly',
+        payRateMinor: 1500,
+        currency: 'USD'
+      }))
+    });
+  });
+
+  app.get('/api/tenant/entitlements', (_req, res) => {
+    res.json({
+      entitlements: {
+        tenantId: 'nile-flagship',
+        planId: 'plan-enterprise',
+        planName: 'Multi-Branch & Chain Enterprise',
+        status: 'ACTIVE',
+        billingStatus: 'active',
+        mode: 'full',
+        trialStart: null,
+        trialEnd: null,
+        paidUntil: '2026-12-31',
+        daysLeft: 240,
+        grandfathered: false,
+        entitlements: {
+          features: {
+            barcode_scanning: true,
+            reports: true,
+            web_push: true,
+            ai_forecast: true,
+            waste_audit: true,
+            auto_order: true,
+            pdf_export: true,
+            excel_export: true,
+            timesheets: true,
+            branch_transfer: true,
+            api_access: true
+          },
+          limits: { max_items: 5000, max_employees: 25, max_branches: 10, max_terminals: 25 }
+        },
+        usage: { items: 42, employees: 6 }
+      }
+    });
+  });
+
+  app.get('/api/invite/:token', (req, res) => {
+    const token = req.params.token;
+    if (!token || token.length < 5) {
+      res.status(404).json({ error: 'invite_link_invalid' });
+      return;
+    }
+    res.json({
+      success: true,
+      invite: {
+        tenantName: 'Demo Specialty Roastery',
+        employeeName: 'New Team Member',
+        role: 'staff',
+        requiresPinSetup: true,
+        expiresAt: new Date(Date.now() + 86400000).toISOString()
+      }
+    });
+  });
+
+  app.post('/api/invite/:token', (_req, res) => {
+    res.json({
+      success: true,
+      user: {
+        id: 'emp-invited',
+        name: 'New Team Member',
+        role: 'staff',
+        email: 'staff@example.com'
+      },
+      tenant: tenantsDb[0]
+    });
+  });
+
+  app.post('/api/invite/:token/login', (_req, res) => {
+    res.json({
+      success: true,
+      user: {
+        id: 'emp-invited',
+        name: 'New Team Member',
+        role: 'staff',
+        email: 'staff@example.com'
+      },
+      tenant: tenantsDb[0]
+    });
+  });
+
+  // A minimal worker so the browser never asks the dev server for a file
+  // that is not there and complains about its MIME type.
+  app.get('/sw.js', (_req, res) => {
+    res.type('application/javascript');
+    res.send('self.addEventListener("install", () => self.skipWaiting());\nself.addEventListener("activate", () => self.clients.claim());\n');
+  });
+}
+
 // --- SERVER SETUP & VITE MIDDLEWARE ---
 async function startServer() {
   await ensureSeedData();
+
+  // The browser tests drive the real Cloudflare POS handler over HTTP against a
+  // migrated SQLite database. Only E2E_MODE mounts it; production is unaffected.
+  if (process.env.E2E_MODE === '1') {
+    const { createPosBackend } = await import('./scripts/e2e-pos-backend');
+    let backend = await createPosBackend();
+    // Every browser test starts from the same seed, so a test that closes the
+    // register cannot leave the next one on a closed till.
+    app.post('/api/e2e/pos/reset', async (req, res) => {
+      await backend.close();
+      backend = await createPosBackend({ registerOpen: req.body?.registerOpen !== false });
+      res.json({ success: true, registerOpen: req.body?.registerOpen !== false });
+    });
+    app.all('/api/pos/*', async (req, res) => {
+      const origin = req.get('origin') || `http://127.0.0.1:${PORT}`;
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(req.headers)) {
+        if (Array.isArray(value)) headers.set(name, value.join(', '));
+        else if (value !== undefined) headers.set(name, value);
+      }
+      const request = new Request(`${origin}${req.originalUrl}`, {
+        method: req.method,
+        headers,
+        body: req.method === 'GET' || req.method === 'HEAD'
+          ? undefined
+          : JSON.stringify(req.body ?? {})
+      });
+      try {
+        const response = await backend.handle(request);
+        res.status(response.status);
+        response.headers.forEach((value, name) => {
+          if (name.toLowerCase() === 'set-cookie') return;
+          res.setHeader(name, value);
+        });
+        res.send(Buffer.from(await response.arrayBuffer()));
+      } catch (error) {
+        res.status(500).json({ error: error instanceof Error ? error.message : 'pos_backend_error' });
+      }
+    });
+  }
 
   if (!isProd) {
     const vite = await createViteServer({

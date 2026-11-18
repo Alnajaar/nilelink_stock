@@ -18,9 +18,13 @@ import {
   INITIAL_EMPLOYEES,
   INITIAL_SUPPLIERS,
   INITIAL_TENANTS,
+  getDevelopmentStockFallback,
   generateInitialStockOutLogs
 } from '../data/initialData';
+import { getBusinessType } from '../businessTypes';
 import { IndexedDBService } from './indexedDBService';
+import { LocalizedError, errorCodeFromBody } from '../i18n/errors';
+import { TranslationValues } from '../i18n/types';
 
 export interface SyncStatusInfo {
   isOnline: boolean;
@@ -39,6 +43,10 @@ export class StorageService {
 
   private static getKey(cafeId: string, sub: string): string {
     return `${this.prefix}${cafeId}_${sub}`;
+  }
+
+  private static isSupermarketTenant(cafeId: string): boolean {
+    return getBusinessType(this.getTenants().find(tenant => tenant.id === cafeId)?.businessType) === 'supermarket';
   }
 
   // --- ONLINE / OFFLINE DETECTION & LISTENERS ---
@@ -240,10 +248,22 @@ export class StorageService {
               credentials: 'same-origin',
               body: JSON.stringify({ cafeId: tenantId, actions: batch })
             });
-            if (!response.ok) throw new Error(`Sync server responded with ${response.status}`);
+            if (!response.ok) {
+              let body: unknown = null;
+              try {
+                body = await response.json();
+              } catch {
+                body = null;
+              }
+              const code = errorCodeFromBody(body);
+              if (code) {
+                throw new LocalizedError(code, (body as { values?: TranslationValues } | null)?.values);
+              }
+              throw new LocalizedError('request_failed_status', { status: response.status });
+            }
             const result = await response.json() as { success?: boolean; syncedCount?: number };
             if (result.success !== true || result.syncedCount !== batch.length) {
-              throw new Error('Sync server did not confirm every queued operation.');
+              throw new LocalizedError('sync_not_confirmed');
             }
             for (const action of batch) {
               action.status = 'synced';
@@ -255,7 +275,9 @@ export class StorageService {
             syncedTenantIds.add(tenantId);
           } catch (syncError) {
             const isOffline = !this.isOnline();
-            const message = syncError instanceof Error ? syncError.message : 'The sync request failed.';
+            const message = syncError instanceof Error
+              ? syncError.message
+              : new LocalizedError('request_failed').message;
             for (const action of batch) {
               action.status = isOffline ? 'pending' : 'failed';
               action.error = isOffline ? undefined : message;
@@ -327,7 +349,11 @@ export class StorageService {
         localStorage.setItem(`${this.prefix}tenants`, JSON.stringify(INITIAL_TENANTS));
         return INITIAL_TENANTS;
       }
-      return cleaned;
+      return cleaned.map((tenant) => ({
+        ...tenant,
+        businessType: getBusinessType(tenant.businessType),
+        branchTypeOverrides: tenant.branchTypeOverrides ?? {}
+      }));
     } catch {
       return import.meta.env.DEV ? INITIAL_TENANTS : [];
     }
@@ -346,21 +372,30 @@ export class StorageService {
   }
 
   public static saveTenants(tenants: CafeTenant[]): void {
-    localStorage.setItem(`${this.prefix}tenants`, JSON.stringify(tenants));
+    const normalized = tenants.map(tenant => ({
+      ...tenant,
+      businessType: getBusinessType(tenant.businessType),
+      branchTypeOverrides: tenant.branchTypeOverrides ?? {}
+    }));
+    localStorage.setItem(`${this.prefix}tenants`, JSON.stringify(normalized));
   }
 
   // --- STOCK ITEMS ---
   public static getItems(cafeId: string): StockItem[] {
     const raw = localStorage.getItem(this.getKey(cafeId, 'items'));
+    const stockFallback = getDevelopmentStockFallback(
+      this.getTenants().find(tenant => tenant.id === cafeId)?.businessType
+    );
     if (!raw) {
       if (!import.meta.env.DEV) return [];
-      this.saveItems(cafeId, CALIBRATED_ITEMS);
-      return CALIBRATED_ITEMS;
+      if (stockFallback.length === 0) return [];
+      this.saveItems(cafeId, stockFallback);
+      return stockFallback;
     }
     try {
       return JSON.parse(raw);
     } catch {
-      return import.meta.env.DEV ? CALIBRATED_ITEMS : [];
+      return import.meta.env.DEV ? stockFallback : [];
     }
   }
 
@@ -450,6 +485,7 @@ export class StorageService {
     const raw = localStorage.getItem(this.getKey(cafeId, 'logs_out'));
     if (!raw) {
       if (!import.meta.env.DEV) return [];
+      if (this.isSupermarketTenant(cafeId)) return [];
       // Seed with rich 14-day logs so ML algorithm has rich consumption history immediately!
       const initialLogs = generateInitialStockOutLogs();
       this.saveStockOutLogs(cafeId, initialLogs);
@@ -461,6 +497,7 @@ export class StorageService {
         return parsed;
       }
       if (!import.meta.env.DEV) return [];
+      if (this.isSupermarketTenant(cafeId)) return [];
       const initialLogs = generateInitialStockOutLogs();
       this.saveStockOutLogs(cafeId, initialLogs);
       return initialLogs;
@@ -606,15 +643,29 @@ export class StorageService {
     localStorage.setItem(`${this.prefix}transfers`, JSON.stringify(transfers));
   }
 
+  /**
+   * Builds a failed transfer result that carries a translatable code, so the
+   * message is rendered in the reader's language.
+   */
+  private static transferFailure(code: string, values?: TranslationValues) {
+    const error = new LocalizedError(code, values);
+    return {
+      success: false,
+      error: error.message,
+      errorCode: error.code,
+      errorValues: values
+    };
+  }
+
   public static executeBranchTransfer(
     fromBranchId: string,
     toBranchId: string,
     transferItems: { itemId: string; itemName: string; qty: number }[],
     initiatedBy: string,
     notes?: string
-  ): { success: boolean; transfer?: BranchTransfer; error?: string } {
+  ): { success: boolean; transfer?: BranchTransfer; error?: string; errorCode?: string; errorValues?: TranslationValues } {
     if (fromBranchId === toBranchId) {
-      return { success: false, error: 'Sender and receiver branches must be different.' };
+      return this.transferFailure('same_branch_transfer');
     }
 
     const tenants = this.getTenants();
@@ -622,7 +673,7 @@ export class StorageService {
     const toTenant = tenants.find(t => t.id === toBranchId);
 
     if (!fromTenant || !toTenant) {
-      return { success: false, error: 'Source or destination branch not found.' };
+      return this.transferFailure('branch_not_found');
     }
 
     const fromItems = this.getItems(fromBranchId);
@@ -632,13 +683,16 @@ export class StorageService {
     for (const tItem of transferItems) {
       const senderItem = fromItems.find(i => i.id === tItem.itemId || i.name.toLowerCase() === tItem.itemName.toLowerCase());
       if (!senderItem) {
-        return { success: false, error: `Item "${tItem.itemName}" does not exist in ${fromTenant.name}.` };
+        return this.transferFailure('item_not_found_in_branch', { item: tItem.itemName, branch: fromTenant.name });
       }
       if (senderItem.currentStock < tItem.qty) {
-        return {
-          success: false,
-          error: `Insufficient stock for "${senderItem.name}" in ${fromTenant.name} (Available: ${senderItem.currentStock} ${senderItem.unit}, Requested: ${tItem.qty}).`
-        };
+        return this.transferFailure('insufficient_stock_branch', {
+          item: senderItem.name,
+          branch: fromTenant.name,
+          available: senderItem.currentStock,
+          requested: tItem.qty,
+          unit: senderItem.unit
+        });
       }
     }
 
@@ -698,7 +752,7 @@ export class StorageService {
     const rawAll = localStorage.getItem(`${this.prefix}transfers`);
     let allTransfers: BranchTransfer[] = [];
     if (rawAll) {
-      try { allTransfers = JSON.parse(rawAll); } catch {}
+      try { allTransfers = JSON.parse(rawAll); } catch { allTransfers = []; }
     }
 
     const transferNum = `TR-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -743,6 +797,7 @@ export class StorageService {
     const raw = localStorage.getItem(this.getKey(cafeId, 'logs_waste'));
     if (!raw) {
       if (!import.meta.env.DEV) return [];
+      if (this.isSupermarketTenant(cafeId)) return [];
       // Seed rich waste logs for realistic analytics & insights
       const sampleWaste: WasteLog[] = [
         {
@@ -913,13 +968,14 @@ export class StorageService {
     const raw = localStorage.getItem(this.getKey(cafeId, 'employees'));
     if (!raw) {
       if (!import.meta.env.DEV) return [];
+      if (this.isSupermarketTenant(cafeId)) return [];
       this.saveEmployees(cafeId, INITIAL_EMPLOYEES);
       return INITIAL_EMPLOYEES;
     }
     try {
       return JSON.parse(raw);
     } catch {
-      return import.meta.env.DEV ? INITIAL_EMPLOYEES : [];
+      return import.meta.env.DEV && !this.isSupermarketTenant(cafeId) ? INITIAL_EMPLOYEES : [];
     }
   }
 
@@ -927,20 +983,29 @@ export class StorageService {
     localStorage.setItem(this.getKey(cafeId, 'employees'), JSON.stringify(employees));
   }
 
-  public static verifyPin(cafeId: string, pin: string): { success: boolean; user?: Employee; message?: string } {
+  public static verifyPin(
+    cafeId: string,
+    pin: string
+  ): { success: boolean; user?: Employee; message?: string; code?: string; values?: TranslationValues } {
     if (!import.meta.env.DEV) {
-      return { success: false, message: 'Local PIN authentication is disabled.' };
+      return this.pinFailure('pin_disabled');
     }
     const employees = this.getEmployees(cafeId);
     const match = employees.find(e => e.pin.trim() === pin.trim());
 
     if (!match) {
-      return { success: false, message: 'Invalid PIN.' };
+      return this.pinFailure('pin_incorrect');
     }
     if (!match.active) {
-      return { success: false, message: 'This staff PIN has been deactivated by the manager.' };
+      return this.pinFailure('pin_deactivated');
     }
     return { success: true, user: match };
+  }
+
+  /** A failed PIN check that carries a translatable code. */
+  private static pinFailure(code: string) {
+    const error = new LocalizedError(code);
+    return { success: false, message: error.message, code: error.code };
   }
 
   // --- SUPPLIERS ---
@@ -948,13 +1013,14 @@ export class StorageService {
     const raw = localStorage.getItem(this.getKey(cafeId, 'suppliers'));
     if (!raw) {
       if (!import.meta.env.DEV) return [];
+      if (this.isSupermarketTenant(cafeId)) return [];
       this.saveSuppliers(cafeId, INITIAL_SUPPLIERS);
       return INITIAL_SUPPLIERS;
     }
     try {
       return JSON.parse(raw);
     } catch {
-      return import.meta.env.DEV ? INITIAL_SUPPLIERS : [];
+      return import.meta.env.DEV && !this.isSupermarketTenant(cafeId) ? INITIAL_SUPPLIERS : [];
     }
   }
 

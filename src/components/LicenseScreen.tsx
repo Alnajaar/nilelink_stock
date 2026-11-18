@@ -10,7 +10,6 @@ import {
   AlertTriangle,
   Info,
   Code,
-  Globe,
   Sparkles,
   Server,
   Database,
@@ -20,7 +19,16 @@ import {
 } from 'lucide-react';
 import { LicenseInfo, CafeTenant } from '../types/stock';
 import { LicenseManager } from '../services/licenseService';
+import { useI18n } from '../i18n/I18nProvider';
 import { PWAInstallButton } from './PWAInstallButton';
+
+/** Tier identifiers are stable API values; only their display names are translated. */
+const TIER_NAME_KEYS: Record<string, string> = {
+  Starter: 'admin:license.tier.starter',
+  Pro: 'admin:license.tier.pro',
+  Enterprise: 'admin:license.tier.enterprise',
+  Lifetime: 'admin:license.tier.lifetime'
+};
 
 interface LicenseScreenProps {
   license: LicenseInfo;
@@ -40,6 +48,7 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
   onShowToast,
   isPlatformAdmin = false
 }) => {
+  const { t, formatDate } = useI18n();
   // Apply code state
   const [codeToApply, setCodeToApply] = useState('');
   const [isApplying, setIsApplying] = useState(false);
@@ -73,12 +82,12 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
   const handleGenerateKey = async () => {
     const d = new Date(newExpiryDate + 'T23:59:59');
     if (isNaN(d.getTime())) {
-      onShowToast('Please select a valid expiry date.', 'err');
+      onShowToast(t('admin:license.error.expiryDate'), 'err');
       return;
     }
 
     const compact = await LicenseManager.generateCompactCode(targetTenantId, d);
-    const selectedTenant = tenants.find(t => t.id === targetTenantId);
+    const selectedTenant = tenants.find(tenant => tenant.id === targetTenantId);
     const fullToken = await LicenseManager.generateLicenseToken(
       targetTenantId,
       selectedTenant?.name || targetTenantId,
@@ -88,7 +97,7 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
 
     setGeneratedCode(compact);
     setGeneratedToken(fullToken);
-    onShowToast(`Cryptographic renewal key generated for ${targetTenantId}!`, 'ok');
+    onShowToast(t('admin:license.toast.keyGenerated', { tenantId: targetTenantId }), 'ok');
   };
 
   const handleToggleKillSwitch = (revoked: boolean) => {
@@ -96,8 +105,8 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
     onRenewLicense();
     onShowToast(
       revoked
-        ? `Kill-switch activated! ${activeCafe.name} is now locked.`
-        : `System restored for ${activeCafe.name}.`,
+        ? t('admin:license.toast.killSwitchOn', { name: activeCafe.name })
+        : t('admin:license.toast.killSwitchOff', { name: activeCafe.name }),
       revoked ? 'err' : 'ok'
     );
   };
@@ -107,10 +116,10 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
       <div>
         <h2 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
           <ShieldCheck className="w-5 h-5 text-amber-600" />
-          <span>License & Commercial Security Center</span>
+          <span>{t('admin:license.screen.title')}</span>
         </h2>
         <p className="text-xs text-slate-500 mt-0.5">
-          Cryptographic token verification, software reseller management, and anti-tamper controls
+          {t('admin:license.screen.subtitle')}
         </p>
       </div>
 
@@ -119,11 +128,11 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
           <div>
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Active Client Tenant
+              {t('admin:license.label.activeTenant')}
             </div>
             <div className="text-lg font-bold text-slate-900 mt-0.5">{license.cafeName}</div>
             <div className="text-xs text-slate-500 font-mono">
-              Tenant ID: <span className="font-semibold text-slate-700">{license.cafeId}</span>
+              {t('admin:license.label.tenantId')} <span className="font-semibold text-slate-700">{license.cafeId}</span>
             </div>
           </div>
 
@@ -146,41 +155,37 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
                     : 'bg-red-500'
                 }`}
               />
-              <span>{license.status} ({license.tier})</span>
+              <span>{t(`admin:license.status.${license.status}`)} ({TIER_NAME_KEYS[license.tier] ? t(TIER_NAME_KEYS[license.tier]) : license.tier})</span>
             </div>
           </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-5 text-xs">
           <div>
-            <div className="text-slate-400 font-medium">Valid Until</div>
+            <div className="text-slate-400 font-medium">{t('admin:license.label.validUntil')}</div>
             <div className="text-sm font-bold text-slate-900 mt-0.5">
-              {new Date(license.expiryDate).toLocaleDateString([], {
-                day: 'numeric',
-                month: 'short',
-                year: 'numeric'
-              })}
+              {formatDate(license.expiryDate, { day: 'numeric', month: 'short', year: 'numeric' })}
             </div>
           </div>
 
           <div>
-            <div className="text-slate-400 font-medium">Days Remaining</div>
+            <div className="text-slate-400 font-medium">{t('admin:license.label.daysRemaining')}</div>
             <div className="text-sm font-bold text-slate-900 mt-0.5 font-mono tabular-nums">
-              {license.daysLeft} days
+              {license.daysLeft} {t('admin:license.unit.days')}
             </div>
           </div>
 
           <div>
-            <div className="text-slate-400 font-medium">Encryption</div>
+            <div className="text-slate-400 font-medium">{t('admin:license.label.encryption')}</div>
             <div className="text-sm font-bold text-slate-900 mt-0.5 font-mono">
               HMAC-SHA256
             </div>
           </div>
 
           <div>
-            <div className="text-slate-400 font-medium">Tamper Guard</div>
+            <div className="text-slate-400 font-medium">{t('admin:license.label.tamperGuard')}</div>
             <div className="text-sm font-bold text-emerald-600 mt-0.5">
-              Hardware/ID Bound
+              {t('admin:license.value.hardwareBound')}
             </div>
           </div>
         </div>
@@ -190,10 +195,10 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
         <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 mb-2">
           <KeyRound className="w-4 h-4 text-amber-600" />
-          <span>Apply Renewal Code or Digital Certificate</span>
+          <span>{t('admin:license.section.applyCode')}</span>
         </h3>
         <p className="text-xs text-slate-500 mb-4">
-          Enter the signed activation code provided by the software vendor to extend your expiration date.
+          {t('admin:license.section.applyCodeHint')}
         </p>
 
         <div className="flex flex-col sm:flex-row gap-2.5">
@@ -201,7 +206,7 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
             type="text"
             value={codeToApply}
             onChange={e => setCodeToApply(e.target.value.toUpperCase())}
-            placeholder="e.g. 20271231-AHMAD-8E4A71B9 or BSK2-..."
+            placeholder={t('admin:license.placeholder.activationCode')}
             className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-800"
           />
           <button
@@ -209,7 +214,7 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
             disabled={isApplying || !codeToApply.trim()}
             className="h-10 px-5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-semibold text-xs rounded-xl transition-colors shadow-xs shrink-0"
           >
-            {isApplying ? 'Verifying...' : 'Redeem & Unlock'}
+            {isApplying ? t('admin:license.button.verifying') : t('admin:license.button.redeem')}
           </button>
         </div>
       </div>
@@ -221,29 +226,29 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
           <div className="flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-amber-400" />
             <h3 className="text-sm font-bold text-white">
-              SaaS Super Admin Toolkit (Vendor License Generator)
+              {t('admin:license.section.adminToolkit')}
             </h3>
           </div>
-          <span className="text-[11px] text-amber-400 font-mono">Master Mode</span>
+          <span className="text-[11px] text-amber-400 font-mono">{t('admin:license.label.masterMode')}</span>
         </div>
 
         <p className="text-xs text-slate-400 mb-4">
-          Use this panel to issue cryptographically signed license keys when selling the software to new cafes or collecting monthly subscriptions.
+          {t('admin:license.section.adminToolkitHint')}
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
           <div>
             <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-              Target Cafe Client
+              {t('admin:license.field.targetClient')}
             </label>
             <select
               value={targetTenantId}
               onChange={e => setTargetTenantId(e.target.value)}
               className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
             >
-              {tenants.map(t => (
-                <option key={t.id} value={t.id}>
-                  {t.name} ({t.id})
+              {tenants.map(tenant => (
+                <option key={tenant.id} value={tenant.id}>
+                  {tenant.name} ({tenant.id})
                 </option>
               ))}
             </select>
@@ -251,7 +256,7 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
 
           <div>
             <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-              New Expiry Date
+              {t('admin:license.field.newExpiryDate')}
             </label>
             <input
               type="date"
@@ -263,16 +268,16 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
 
           <div>
             <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-              License Tier
+              {t('admin:license.field.licenseTier')}
             </label>
             <select
               value={selectedTier}
               onChange={e => setSelectedTier(e.target.value as any)}
               className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
             >
-              <option value="Enterprise">Enterprise (All Features)</option>
-              <option value="Pro">Pro (Standard Multi-Bar)</option>
-              <option value="Starter">Starter (Single Terminal)</option>
+              <option value="Enterprise">{t('admin:license.tier.enterpriseOption')}</option>
+              <option value="Pro">{t('admin:license.tier.proOption')}</option>
+              <option value="Starter">{t('admin:license.tier.starterOption')}</option>
             </select>
           </div>
         </div>
@@ -286,7 +291,7 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
             }}
             className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded-lg text-[11px] text-slate-300"
           >
-            +30 Days (Monthly)
+            {t('admin:license.button.plus30')}
           </button>
           <button
             onClick={() => {
@@ -296,7 +301,7 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
             }}
             className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded-lg text-[11px] text-slate-300"
           >
-            +90 Days (Quarterly)
+            {t('admin:license.button.plus90')}
           </button>
           <button
             onClick={() => {
@@ -306,7 +311,7 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
             }}
             className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded-lg text-[11px] text-slate-300"
           >
-            +1 Year (Annual)
+            {t('admin:license.button.plus1Year')}
           </button>
         </div>
 
@@ -314,31 +319,31 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
           onClick={handleGenerateKey}
           className="w-full h-10 bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs rounded-xl transition-colors shadow-md shadow-amber-950/40"
         >
-          Generate Signed HMAC-SHA256 Activation Key
+          {t('admin:license.button.generateKey')}
         </button>
 
         {generatedCode && (
           <div className="mt-4 p-3.5 bg-slate-950 border border-amber-500/40 rounded-xl space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-400">Compact Mobile Key:</span>
+              <span className="text-slate-400">{t('admin:license.label.compactKey')}</span>
               <button
                 onClick={() => {
                   navigator.clipboard.writeText(generatedCode);
                   setCopiedKey(true);
                   setTimeout(() => setCopiedKey(false), 2000);
-                  onShowToast('Key copied to clipboard!', 'ok');
+                  onShowToast(t('admin:license.toast.keyCopied'), 'ok');
                 }}
                 className="text-amber-400 hover:underline flex items-center gap-1 font-semibold"
               >
                 {copiedKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedKey ? 'Copied' : 'Copy'}</span>
+                <span>{copiedKey ? t('admin:license.button.copied') : t('admin:license.button.copy')}</span>
               </button>
             </div>
             <div className="font-mono font-bold text-amber-300 text-sm tracking-wider select-all">
               {generatedCode}
             </div>
             <div className="text-[11px] text-slate-400">
-              Send this code to the cafe owner. It will unlock their terminal until {newExpiryDate}.
+              {t('admin:license.hint.sendCode', { date: newExpiryDate })}
             </div>
           </div>
         )}
@@ -346,9 +351,9 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
         {/* Remote Kill-Switch Demonstration */}
         <div className="mt-5 pt-4 border-t border-slate-800 flex items-center justify-between">
           <div>
-            <div className="text-xs font-semibold text-white">Emergency Remote Deactivation</div>
+            <div className="text-xs font-semibold text-white">{t('admin:license.section.killSwitch')}</div>
             <div className="text-[11px] text-slate-400">
-              Simulate locking this client terminal if subscription is delinquent
+              {t('admin:license.section.killSwitchHint')}
             </div>
           </div>
           <button
@@ -360,7 +365,7 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
             }`}
           >
             {license.status === 'revoked' ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-            <span>{license.status === 'revoked' ? 'Restore Access' : 'Deactivate Terminal'}</span>
+            <span>{license.status === 'revoked' ? t('admin:license.button.restoreAccess') : t('admin:license.button.deactivateTerminal')}</span>
           </button>
         </div>
       </div>
@@ -373,10 +378,10 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
             <Smartphone className="w-5 h-5 text-amber-600" />
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Progressive Web App (PWA) &amp; Offline IndexedDB Engine
+                {t('admin:license.section.pwa')}
               </h3>
               <p className="text-xs text-slate-500">
-                Install BarStock Pro as an offline-first desktop or mobile app with zero latency
+                {t('admin:license.section.pwaHint')}
               </p>
             </div>
           </div>
@@ -387,59 +392,32 @@ export const LicenseScreen: React.FC<LicenseScreenProps> = ({
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100 space-y-1">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
               <Database className="w-4 h-4 text-amber-600" />
-              <span>High-Capacity IndexedDB</span>
+              <span>{t('admin:license.pwa.indexedDb')}</span>
             </div>
             <p className="text-[11px] text-slate-500">
-              Stores all stock catalogs, dispensing logs, waste logs, and audit counts in transactional client storage.
+              {t('admin:license.pwa.indexedDbHint')}
             </p>
           </div>
 
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100 space-y-1">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
               <Wifi className="w-4 h-4 text-emerald-600" />
-              <span>Automatic Background Sync</span>
+              <span>{t('admin:license.pwa.backgroundSync')}</span>
             </div>
             <p className="text-[11px] text-slate-500">
-              Actions taken in walk-in coolers or basements queue offline and auto-reconcile with cloud when reconnected.
+              {t('admin:license.pwa.backgroundSyncHint')}
             </p>
           </div>
 
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100 space-y-1">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
               <Layers className="w-4 h-4 text-blue-600" />
-              <span>Service Worker Precaching</span>
+              <span>{t('admin:license.pwa.precaching')}</span>
             </div>
             <p className="text-[11px] text-slate-500">
-              Full application shell, icons, and fonts precached for instant launch without network dependencies.
+              {t('admin:license.pwa.precachingHint')}
             </p>
           </div>
-        </div>
-      </div>
-
-      {/* 5. NileLink White-Label Architecture & Cloudflare Deployment */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
-        <div className="flex items-center gap-2">
-          <Globe className="w-5 h-5 text-emerald-600" />
-          <h3 className="text-sm font-bold text-slate-900">
-            NileLink Stock: Cloudflare Edge &amp; Anti-Tamper Security Architecture
-          </h3>
-        </div>
-
-        <div className="bg-emerald-50 border border-emerald-200/60 rounded-xl p-4 text-xs text-emerald-950 space-y-2">
-          <p className="font-bold">
-            Why NileLink Stock eliminates the &ldquo;This application was created by a Google Apps Script user&rdquo; banner permanently:
-          </p>
-          <ul className="list-disc ps-4 space-y-1.5 text-emerald-900">
-            <li>
-              <strong>Elimination of Google Iframe Banner:</strong> The mandatory warning banner is injected strictly by <code>script.google.com</code> into web apps hosted inside Google. By deploying NileLink Stock to <strong>Cloudflare Pages</strong> or custom domains (e.g. <code>stock.yourcafe.com</code>), the Google banner is 100% eliminated.
-            </li>
-            <li>
-              <strong>Obfuscated Security &amp; Anti-Tamper:</strong> Digital licenses are cryptographically verified using salted HMAC-SHA256 signatures with tenant hardware/ID binding. API credentials and access secrets are kept isolated from client devtools.
-            </li>
-            <li>
-              <strong>Instant Edge Performance:</strong> Running on Cloudflare Pages guarantees sub-20ms global edge latency with offline service capabilities so baristas can record transactions even during peak hours without network slowdowns.
-            </li>
-          </ul>
         </div>
       </div>
     </div>

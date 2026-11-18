@@ -1,0 +1,16 @@
+{
+  "beta": "Beta",
+  "comingSoon": "Coming soon",
+  "days": "{count} days",
+  "hours": "{count} hours",
+  "itemsCount": "{count} items",
+  "licenseTier": "License tier",
+  "minutes": "{count} minutes",
+  "newFeature": "New",
+  "offlineBanner": "You are offline. Changes are saved on this device and will sync later.",
+  "ofTotal": "{value} of {total}",
+  "onlineRestored": "Back online. Syncing your changes…",
+  "optional": "Optional",
+  "percent": "{value}%",
+  "pieces": "{count} pcs"
+}

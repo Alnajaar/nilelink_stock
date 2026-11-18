@@ -1,4 +1,5 @@
 import { StockItem, Employee, Supplier, CafeTenant, SubscriptionPlan, StockOutLog, Entitlements } from '../types/stock';
+import { getBusinessType } from '../businessTypes';
 
 const starterEntitlements: Entitlements = {
   features: {
@@ -135,6 +136,7 @@ export const INITIAL_TENANTS: CafeTenant[] = [
     adminEmail: 'management@example.com',
     adminPhone: '+1 202-555-0101',
     city: 'Flagship Roastery',
+    businessType: 'coffee_shop',
     plan: 'Multi-Branch & Chain Enterprise',
     planId: 'plan-enterprise',
     accessCode: 'DEMO-ENTERPRISE-01',
@@ -152,6 +154,7 @@ export const INITIAL_TENANTS: CafeTenant[] = [
     adminEmail: 'branch2@example.com',
     adminPhone: '+1 202-555-0102',
     city: 'Downtown Plaza',
+    businessType: 'coffee_shop',
     plan: 'Multi-Branch & Chain Enterprise',
     planId: 'plan-enterprise',
     accessCode: 'DEMO-ENTERPRISE-02',
@@ -169,6 +172,7 @@ export const INITIAL_TENANTS: CafeTenant[] = [
     adminEmail: 'owner@example.com',
     adminPhone: '+1 202-555-0103',
     city: 'Harbor Marina',
+    businessType: 'coffee_shop',
     plan: 'Espresso Solo / Starter',
     planId: 'plan-starter',
     accessCode: 'DEMO-STARTER-01',
@@ -823,6 +827,10 @@ export const CALIBRATED_ITEMS: StockItem[] = INITIAL_STOCK_ITEMS.map((it, idx) =
   }
   return { ...it, barcode, sku };
 });
+
+export function getDevelopmentStockFallback(businessType?: string | null): StockItem[] {
+  return getBusinessType(businessType) === 'supermarket' ? [] : CALIBRATED_ITEMS;
+}
 
 export function generateInitialStockOutLogs(): StockOutLog[] {
   const logs: StockOutLog[] = [];

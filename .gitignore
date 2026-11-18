@@ -5,6 +5,7 @@ dev-dist/
 coverage/
 .wrangler/
 .DS_Store
+locales/.staging/
 *.log
 .env*
 !.env.example
@@ -16,4 +17,3 @@ test-results/
 .vscode/
 .kilo/
 .kombai/
-locales/
