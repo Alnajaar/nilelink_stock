@@ -37,6 +37,8 @@ interface LandingPageProps {
   onLaunchStore: (tenant: CafeTenant, user?: Employee) => void;
   onOwnerLogin: () => void;
   onNewTenantRegistered: (tenant: CafeTenant) => void;
+  initialGoogleData?: { email: string; name: string; googleId: string } | null;
+  initialRegisterOpen?: boolean;
 }
 
 export const LandingPage: React.FC<LandingPageProps> = ({
@@ -45,10 +47,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   publicContent,
   onLaunchStore,
   onOwnerLogin,
-  onNewTenantRegistered
+  onNewTenantRegistered,
+  initialGoogleData,
+  initialRegisterOpen = false
 }) => {
   const [calcBranches, setCalcBranches] = useState<number>(1);
-  const [isRegisterOpen, setIsRegisterOpen] = useState(false);
+  const [isRegisterOpen, setIsRegisterOpen] = useState(initialRegisterOpen || Boolean(initialGoogleData));
   const [selectedPlanId, setSelectedPlanId] = useState<string>('plan-pro');
   const [logoFailed, setLogoFailed] = useState(false);
   const featureIcons = [Brain, ShieldAlert, BellRing, FileSpreadsheet, WifiOff, Globe];
@@ -56,6 +60,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   useEffect(() => {
     setLogoFailed(false);
   }, [publicContent.logoUrl]);
+
+  useEffect(() => {
+    if (initialGoogleData) {
+      setIsRegisterOpen(true);
+    }
+  }, [initialGoogleData]);
 
   // Find recommended plan for calculator
   const recommendedPlan = calcBranches === 1 ? plans[0] : calcBranches <= 2 ? plans[1] : plans[2];
@@ -664,6 +674,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         onClose={() => setIsRegisterOpen(false)}
         plans={plans}
         defaultPlanId={selectedPlanId}
+        initialGoogleData={initialGoogleData}
         onComplete={(newTenant, ownerUser) => {
           onNewTenantRegistered(newTenant);
           onLaunchStore(newTenant, ownerUser);

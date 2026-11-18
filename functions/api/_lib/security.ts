@@ -30,6 +30,8 @@ export interface AuthEnv {
   RESEND_API_KEY?: string;
   MAIL_FROM?: string;
   APP_BASE_URL?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
 }
 
 export interface AuthenticatedUser {

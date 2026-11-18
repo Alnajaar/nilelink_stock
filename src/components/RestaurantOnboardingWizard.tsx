@@ -34,6 +34,7 @@ interface RestaurantOnboardingWizardProps {
   plans: SubscriptionPlan[];
   onComplete: (tenant: CafeTenant, ownerUser: Employee) => void;
   defaultPlanId?: string;
+  initialGoogleData?: { email: string; name: string; googleId: string } | null;
 }
 
 export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProps> = ({
@@ -41,17 +42,25 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
   onClose,
   plans,
   onComplete,
-  defaultPlanId = 'plan-pro'
+  defaultPlanId = 'plan-pro',
+  initialGoogleData
 }) => {
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1);
 
   // Step 1: Profile & Identity
   const [businessName, setBusinessName] = useState('');
   const [businessType, setBusinessType] = useState('Specialty Coffee & Roastery');
-  const [ownerName, setOwnerName] = useState('');
-  const [adminEmail, setAdminEmail] = useState('');
+  const [ownerName, setOwnerName] = useState(initialGoogleData?.name || '');
+  const [adminEmail, setAdminEmail] = useState(initialGoogleData?.email || '');
   const [password, setPassword] = useState('');
   const [adminPhone, setAdminPhone] = useState('');
+
+  React.useEffect(() => {
+    if (initialGoogleData) {
+      if (initialGoogleData.name) setOwnerName(initialGoogleData.name);
+      if (initialGoogleData.email) setAdminEmail(initialGoogleData.email);
+    }
+  }, [initialGoogleData]);
   const [city, setCity] = useState('');
   const [currency, setCurrency] = useState('$');
 
@@ -154,6 +163,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
         adminPhone: adminPhone.trim(),
         city: city.trim() || undefined,
         planId: selectedPlanId,
+        googleId: initialGoogleData?.googleId,
         currency: currency === '$' ? 'USD' : currency === '€' ? 'EUR' : currency === '£' ? 'GBP' :
           currency === 'AED' ? 'AED' : currency === 'SAR' ? 'SAR' :
           currency === 'CAD $' ? 'CAD' : currency === 'AUD $' ? 'AUD' : 'USD'

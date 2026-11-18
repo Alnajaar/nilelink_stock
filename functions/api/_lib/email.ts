@@ -149,6 +149,46 @@ export async function sendVerificationEmail(
   });
 }
 
+export async function sendPasswordResetEmail(
+  env: AuthEnv,
+  input: { to: string; name: string; link: string; businessName?: string }
+): Promise<EmailResult> {
+  const greeting = input.name ? `Hi ${input.name},` : 'Hi,';
+  const text = [
+    greeting,
+    '',
+    'We received a request to reset your password on NileLink Stock.',
+    '',
+    `Reset your password: ${input.link}`,
+    '',
+    'This link expires in 1 hour. If you did not request this, you can ignore this email — your password will remain unchanged.'
+  ].join('\n');
+  const html = `<!doctype html>
+<html><body style="margin:0;background:#0f172a;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#e2e8f0">
+  <div style="max-width:560px;margin:0 auto;padding:32px 24px">
+    <div style="font-size:20px;font-weight:800;color:#f59e0b;letter-spacing:-0.02em">NileLink Stock</div>
+    <h1 style="font-size:20px;margin:24px 0 8px">Reset your password</h1>
+    <p style="font-size:14px;line-height:1.6;color:#94a3b8">${escapeHtml(greeting)}</p>
+    <p style="font-size:14px;line-height:1.6;color:#cbd5e1">
+      We received a request to reset your password${input.businessName ? ` for <strong style="color:#e2e8f0">${escapeHtml(input.businessName)}</strong>` : ''}.
+      Click the button below to choose a new password.
+    </p>
+    <p style="margin:28px 0">
+      <a href="${escapeHtml(input.link)}" style="display:inline-block;background:#f59e0b;color:#0f172a;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:12px">Reset my password</a>
+    </p>
+    <p style="font-size:12px;line-height:1.6;color:#64748b">Or paste this link into your browser:<br>${escapeHtml(input.link)}</p>
+    <p style="font-size:12px;line-height:1.6;color:#64748b">This link expires in 1 hour. If you did not request a password reset, you can safely ignore this email.</p>
+  </div>
+</body></html>`;
+
+  return sendTransactionalEmail(env, {
+    to: input.to,
+    subject: 'Reset your NileLink Stock password',
+    html,
+    text
+  });
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')

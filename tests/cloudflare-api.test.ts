@@ -892,20 +892,12 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
 test('registration defers trial activation until the email link is verified', async () => {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON;');
-  for (const file of [
-    '0001_core.sql',
-    '0002_public_site_controls.sql',
-    '0003_editable_landing_details.sql',
-    '0004_editable_public_page_labels.sql',
-    '0005_time_entry_compensation_snapshot.sql',
-    '0006_email_verification.sql',
-    '0007_rebrand_nilelink_stock.sql',
-    '0008_plan_presentation_fields.sql',
-    '0009_tenant_welcome.sql',
-    '0010_shift_overtime.sql',
-    '0011_entitlements_trial_invites.sql'
-  ]) {
-    sqlite.exec(await import('node:fs').then(fs => fs.readFileSync(`migrations/${file}`, 'utf8')));
+  const fs = await import('node:fs');
+  const migrationFiles = fs.readdirSync('migrations')
+    .filter(name => name.endsWith('.sql'))
+    .sort();
+  for (const file of migrationFiles) {
+    sqlite.exec(fs.readFileSync(`migrations/${file}`, 'utf8'));
   }
 
   const db = new SqliteD1(sqlite);
@@ -1015,20 +1007,12 @@ test('registration defers trial activation until the email link is verified', as
 test('entitlements, invite links, PIN lockout, and expired-trial read-only mode work on SQLite', async () => {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON;');
-  for (const file of [
-    '0001_core.sql',
-    '0002_public_site_controls.sql',
-    '0003_editable_landing_details.sql',
-    '0004_editable_public_page_labels.sql',
-    '0005_time_entry_compensation_snapshot.sql',
-    '0006_email_verification.sql',
-    '0007_rebrand_nilelink_stock.sql',
-    '0008_plan_presentation_fields.sql',
-    '0009_tenant_welcome.sql',
-    '0010_shift_overtime.sql',
-    '0011_entitlements_trial_invites.sql'
-  ]) {
-    sqlite.exec(await import('node:fs').then(fs => fs.readFileSync(`migrations/${file}`, 'utf8')));
+  const fs = await import('node:fs');
+  const migrationFiles = fs.readdirSync('migrations')
+    .filter(name => name.endsWith('.sql'))
+    .sort();
+  for (const file of migrationFiles) {
+    sqlite.exec(fs.readFileSync(`migrations/${file}`, 'utf8'));
   }
 
   const db = new SqliteD1(sqlite);

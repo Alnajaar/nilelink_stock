@@ -178,16 +178,20 @@ export class NotificationService {
     try {
       // 1. Try Service Worker showNotification (preferred for background/PWA)
       if (this.swRegistration && 'showNotification' in this.swRegistration) {
-        await (this.swRegistration as any).showNotification(title, {
-          body,
-          icon: '/favicon.ico',
-          badge: '/favicon.ico',
-          vibrate: [200, 100, 200, 100, 200],
-          tag: 'barstock-critical-alert',
-          requireInteraction: true,
-          data: data || {}
-        });
-        return true;
+        try {
+          await (this.swRegistration as any).showNotification(title, {
+            body,
+            icon: '/favicon.ico',
+            badge: '/favicon.ico',
+            vibrate: [200, 100, 200, 100, 200],
+            tag: 'barstock-critical-alert',
+            requireInteraction: true,
+            data: data || {}
+          });
+          return true;
+        } catch {
+          // Service worker persistence may fail in some environments; fall through to window Notification
+        }
       }
 
       // 2. Fallback to native window Notification if granted

@@ -22,7 +22,7 @@ import {
   verifySuperAdminPin
 } from './security';
 import { can } from '../../../shared/permissions';
-import { appBaseUrl, emailDeliveryConfigured, sendVerificationEmail } from './email';
+import { appBaseUrl, emailDeliveryConfigured, sendVerificationEmail, sendPasswordResetEmail } from './email';
 
 interface LoginBody {
   email?: unknown;
@@ -40,6 +40,7 @@ interface RegisterBody extends LoginBody {
   turnstileToken?: unknown;
   currency?: unknown;
   timezone?: unknown;
+  googleId?: unknown;
 }
 
 interface StoredUser {
@@ -110,7 +111,8 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
   if (request.method === 'GET' && pathname === '/api/auth/config') {
     return json({
       turnstileSiteKey: env.TURNSTILE_SITE_KEY || null,
-      emailVerificationEnabled: emailDeliveryConfigured(env)
+      emailVerificationEnabled: emailDeliveryConfigured(env),
+      googleClientId: env.GOOGLE_CLIENT_ID || null
     });
   }
 
@@ -221,6 +223,147 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       throw new HttpError(409, 'Password could not be changed. Please sign in again.');
     }
     return createSession(db, env, asSessionUser(authenticated));
+  }
+
+  if (request.method === 'POST' && pathname === '/api/auth/forgot-password') {
+    const body = await readJson<{ email?: unknown }>(request);
+    const email = validateEmail(body.email);
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    await enforceLoginRateLimit(db, `forgot:${ip}:${email}`);
+    try {
+      await enforceSendRateLimit(db, `password-reset:${email}`, 3, 3600);
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 429) {
+        // Still return success to not reveal account existence
+        return json({ success: true });
+      }
+      throw error;
+    }
+
+    const user = await db.prepare(
+      `SELECT id, email, name, tenant_id AS tenantId FROM users WHERE email = ? COLLATE NOCASE AND active = 1`
+    ).bind(email).first<{ id: string; email: string; name: string; tenantId: string | null }>();
+
+    // Always return success regardless of whether user exists (prevent enumeration)
+    if (!user) {
+      return json({ success: true });
+    }
+
+    const token = randomToken();
+    const tokenHash = await sha256(token);
+    const now = new Date();
+    const expires = new Date(now.getTime() + 60 * 60 * 1000).toISOString(); // 1 hour
+
+    await db.batch([
+      db.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').bind(user.id),
+      db.prepare(
+        'INSERT INTO password_reset_tokens (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
+      ).bind(tokenHash, user.id, now.toISOString(), expires)
+    ]);
+
+    const tenant = user.tenantId
+      ? await db.prepare('SELECT name FROM tenants WHERE id = ?').bind(user.tenantId).first<{ name: string }>()
+      : null;
+    const link = `${appBaseUrl(env, request)}/?reset-token=${encodeURIComponent(token)}`;
+
+    if (emailDeliveryConfigured(env)) {
+      await sendPasswordResetEmail(env, {
+        to: user.email,
+        name: user.name,
+        link,
+        businessName: tenant?.name
+      });
+    } else {
+      console.log(`\n========================================\n🔑 [PASSWORD RESET LINK]\nUser: ${user.email}\nLink: ${link}\n========================================\n`);
+    }
+
+    return json({ success: true });
+  }
+
+  if (request.method === 'POST' && pathname === '/api/auth/reset-password') {
+    const body = await readJson<{ token?: unknown; newPassword?: unknown }>(request);
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    await enforceLoginRateLimit(db, `reset:${ip}`);
+
+    if (typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 256) {
+      throw new HttpError(400, 'This reset link is invalid or has expired.');
+    }
+    const tokenHash = await sha256(body.token);
+    const resetRow = await db.prepare(
+      `SELECT user_id AS userId, expires_at AS expiresAt FROM password_reset_tokens WHERE token_hash = ?`
+    ).bind(tokenHash).first<{ userId: string; expiresAt: string }>();
+
+    if (!resetRow) throw new HttpError(400, 'This reset link is invalid or has expired.');
+    if (resetRow.expiresAt < new Date().toISOString()) {
+      await db.prepare('DELETE FROM password_reset_tokens WHERE token_hash = ?').bind(tokenHash).run();
+      throw new HttpError(400, 'This reset link has expired. Please request a new one.');
+    }
+
+    const newPassword = validatePassword(body.newPassword);
+    const credentials = await hashPassword(newPassword);
+    const now = new Date().toISOString();
+
+    await db.batch([
+      db.prepare(
+        'UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?'
+      ).bind(credentials.hash, credentials.salt, resetRow.userId),
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(resetRow.userId),
+      db.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').bind(resetRow.userId),
+      db.prepare(
+        `INSERT INTO audit_events (id, tenant_id, actor_id, action, entity_type, entity_id, created_at)
+         SELECT ?, u.tenant_id, ?, 'auth.password_reset', 'user', ?, ?
+         FROM users u WHERE u.id = ?`
+      ).bind(id(), resetRow.userId, resetRow.userId, now, resetRow.userId)
+    ]);
+
+    return json({ success: true });
+  }
+
+  if (request.method === 'POST' && pathname === '/api/auth/google') {
+    const body = await readJson<{ credential?: unknown }>(request);
+    if (typeof body.credential !== 'string' || body.credential.length < 100) {
+      throw new HttpError(400, 'A valid Google credential is required.');
+    }
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    await enforceLoginRateLimit(db, `google:${ip}`);
+
+    const { verifyGoogleIdToken } = await import('./google');
+    const googlePayload = await verifyGoogleIdToken(body.credential, env);
+
+    // 1. Look up by google_id
+    const byGoogleId = await db.prepare(
+      `SELECT id, email, name, password_hash AS passwordHash, password_salt AS passwordSalt,
+              role, tenant_id AS tenantId, employee_id AS employeeId, email_verified AS emailVerified
+       FROM users WHERE google_id = ? AND active = 1`
+    ).bind(googlePayload.sub).first<StoredUser>();
+
+    if (byGoogleId) {
+      return createSession(db, env, asSessionUser(byGoogleId));
+    }
+
+    // 2. Look up by email — link Google account on first sign-in
+    const byEmail = await db.prepare(
+      `SELECT id, email, name, password_hash AS passwordHash, password_salt AS passwordSalt,
+              role, tenant_id AS tenantId, employee_id AS employeeId, email_verified AS emailVerified
+       FROM users WHERE email = ? COLLATE NOCASE AND active = 1`
+    ).bind(googlePayload.email).first<StoredUser>();
+
+    if (byEmail) {
+      // Link Google account and mark email as verified (Google already verified it)
+      await db.prepare(
+        'UPDATE users SET google_id = ?, email_verified = 1 WHERE id = ?'
+      ).bind(googlePayload.sub, byEmail.id).run();
+      return createSession(db, env, { ...asSessionUser(byEmail), emailVerified: true });
+    }
+
+    // 3. No account found — tell frontend to redirect to registration
+    return json({
+      success: false,
+      needsRegistration: true,
+      email: googlePayload.email,
+      name: googlePayload.name,
+      googleId: googlePayload.sub
+    });
   }
 
   if (request.method === 'POST' && pathname === '/api/auth/setup') {
@@ -348,7 +491,9 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const credentials = await hashPassword(password);
     const pinCredentials = await hashPassword(body.pin);
     const pinLookupHash = await hmacSha256(env.EMPLOYEE_PIN_PEPPER, `${tenantId}:${body.pin}`);
-    const verificationRequired = emailDeliveryConfigured(env);
+    const googleId = typeof body.googleId === 'string' && body.googleId.length > 0 ? body.googleId : null;
+    // Skip email verification when registering via Google (email already verified by Google)
+    const verificationRequired = googleId ? false : emailDeliveryConfigured(env);
     const verificationToken = verificationRequired ? randomToken() : null;
     const verificationHash = verificationToken ? await sha256(verificationToken) : null;
     const verificationExpires = verificationToken
@@ -367,12 +512,12 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
         db.prepare(
           `INSERT INTO users
            (id, email, name, password_hash, password_salt, role, tenant_id, active, employee_id, created_at,
-            email_verified, verification_token_hash, verification_expires_at, verification_sent_at)
-           VALUES (?, ?, ?, ?, ?, 'owner', ?, 1, ?, ?, ?, ?, ?, ?)`
+            email_verified, verification_token_hash, verification_expires_at, verification_sent_at, google_id)
+           VALUES (?, ?, ?, ?, ?, 'owner', ?, 1, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           userId, email, ownerName, credentials.hash, credentials.salt, tenantId, employeeId, now.toISOString(),
           verificationRequired ? 0 : 1, verificationHash, verificationExpires,
-          verificationToken ? now.toISOString() : null
+          verificationToken ? now.toISOString() : null, googleId
         ),
         db.prepare(
           `INSERT INTO employees

@@ -50,6 +50,7 @@ import type { SessionUser } from './services/apiService';
 import { SuperAdminLogin } from './components/SuperAdminLogin';
 import { DEFAULT_PUBLIC_SITE_CONTENT, PublicSiteContent } from './types/content';
 import { OwnerLogin } from './components/OwnerLogin';
+import { ResetPassword } from './components/ResetPassword';
 import { WorkforceScreen } from './components/WorkforceScreen';
 import { ManageScreen } from './components/ManageScreen';
 import { ShiftControl } from './components/ShiftControl';
@@ -97,6 +98,12 @@ export default function App() {
   const [entitlements, setEntitlements] = useState<TenantEntitlements | null>(null);
   const [isUpgradeOpen, setIsUpgradeOpen] = useState(false);
   const [inviteToken, setInviteToken] = useState<string | null>(null);
+  const [resetToken, setResetToken] = useState<string | null>(() => {
+    const url = new URL(window.location.href);
+    return url.searchParams.get('reset-token') || url.searchParams.get('reset_token') || null;
+  });
+  const [googleClientId, setGoogleClientId] = useState<string | null>(null);
+  const [googleSignupData, setGoogleSignupData] = useState<{ email: string; name: string; googleId: string } | null>(null);
 
   // Active Tab & Prefill
   const [currentTab, setCurrentTab] = useState<TabId>('take');
@@ -277,6 +284,21 @@ export default function App() {
     NotificationService.init();
     StorageService.initAutoSync();
 
+    // Fetch auth config (Google Client ID, Turnstile, etc.)
+    ApiService.getAuthConfig().then(cfg => {
+      if (cfg.googleClientId) {
+        setGoogleClientId(cfg.googleClientId);
+        if (!document.getElementById('google-jssdk')) {
+          const script = document.createElement('script');
+          script.id = 'google-jssdk';
+          script.src = 'https://accounts.google.com/gsi/client';
+          script.async = true;
+          script.defer = true;
+          document.body.appendChild(script);
+        }
+      }
+    }).catch(() => {});
+
     ApiService.getSession().then(user => {
       if (user?.role === 'platform_admin') {
         setCurrentUser({
@@ -452,6 +474,45 @@ export default function App() {
     setCurrentTab('overview');
     void refreshEntitlements(tenant.id);
     setAppMode('store');
+  };
+
+  const handleGoogleCredential = async (credential: string) => {
+    try {
+      const result = await ApiService.signInWithGoogle(credential);
+      if ('needsRegistration' in result && result.needsRegistration) {
+        setGoogleSignupData({ email: result.email, name: result.name, googleId: result.googleId });
+        setAppMode('landing');
+        showToast('Please complete registration to activate your business.', 'ok');
+        return;
+      }
+      const user = result as SessionUser;
+      if (!user.tenantId || !['owner', 'admin'].includes(user.role)) {
+        await ApiService.signOut();
+        throw new Error('This account cannot access a business workspace.');
+      }
+      const accountTenants = await ApiService.getTenants();
+      const tenant = accountTenants.find(entry => entry.id === user.tenantId);
+      if (!tenant) {
+        await ApiService.signOut();
+        throw new Error('No business workspace is available for this account.');
+      }
+      setTenants(accountTenants);
+      setActiveCafe(tenant);
+      setLicense(LicenseManager.getLicenseStatus(tenant.id, tenant.name));
+      loadTenantData(tenant.id);
+      void loadInventoryFromServer(tenant.id);
+      ApiService.getEmployees(tenant.id).then(setEmployees).catch(error => {
+        showToast(error instanceof Error ? error.message : 'Could not load team members.', 'err');
+      });
+      setCurrentUser({ id: user.id, name: user.name, pin: '', role: 'admin', active: true });
+      setEmailVerificationRequired(user.emailVerified === false);
+      setCurrentTab('overview');
+      void refreshEntitlements(tenant.id);
+      setAppMode('store');
+      showToast(`Welcome back, ${user.name}!`, 'ok');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Google sign-in failed.', 'err');
+    }
   };
 
   const handleInviteAuthenticated = async (user: SessionUser) => {
@@ -942,6 +1003,23 @@ export default function App() {
 
   const reorderCount = metrics.needToOrder;
 
+  // Password Reset view (from email link)
+  if (resetToken) {
+    return (
+      <ResetPassword
+        token={resetToken}
+        onBackToLogin={() => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('reset-token');
+          url.searchParams.delete('reset_token');
+          window.history.replaceState({}, '', url.toString());
+          setResetToken(null);
+          setAppMode('ownerLogin');
+        }}
+      />
+    );
+  }
+
   // 1. PUBLIC VISITOR SAAS LANDING PAGE (First visit / home)
   if (appMode === 'landing') {
     return (
@@ -950,6 +1028,7 @@ export default function App() {
           tenants={tenants}
           plans={plans}
           publicContent={publicContent}
+          initialGoogleData={googleSignupData}
           onLaunchStore={(tenant, user) => {
             setActiveCafe(tenant);
             loadTenantData(tenant.id);
@@ -978,7 +1057,14 @@ export default function App() {
   }
 
   if (appMode === 'ownerLogin') {
-    return <OwnerLogin onSubmit={handleOwnerLogin} onBack={() => setAppMode('landing')} />;
+    return (
+      <OwnerLogin
+        onSubmit={handleOwnerLogin}
+        onBack={() => setAppMode('landing')}
+        googleClientId={googleClientId}
+        onGoogleCredential={handleGoogleCredential}
+      />
+    );
   }
 
   // 2. Super Admin authentication precedes the private console.

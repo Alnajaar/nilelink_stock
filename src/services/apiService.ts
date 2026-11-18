@@ -457,6 +457,50 @@ export class ApiService {
     return data.turnstileSiteKey;
   }
 
+  public static async getAuthConfig(): Promise<{ turnstileSiteKey: string | null; googleClientId: string | null }> {
+    const response = await fetch(`${this.baseUrl}/auth/config`);
+    return this.readResponse<{ turnstileSiteKey: string | null; googleClientId: string | null }>(response);
+  }
+
+  public static async forgotPassword(email: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ email })
+    });
+    await this.readResponse(response);
+  }
+
+  public static async resetPassword(token: string, newPassword: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ token, newPassword })
+    });
+    await this.readResponse(response);
+  }
+
+  public static async signInWithGoogle(credential: string): Promise<
+    SessionUser | { needsRegistration: true; email: string; name: string; googleId: string }
+  > {
+    const response = await fetch(`${this.baseUrl}/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ credential })
+    });
+    const data = await this.readResponse<
+      { user: SessionUser; needsRegistration?: false } |
+      { needsRegistration: true; email: string; name: string; googleId: string }
+    >(response);
+    if ('needsRegistration' in data && data.needsRegistration) {
+      return { needsRegistration: true, email: data.email, name: data.name, googleId: data.googleId };
+    }
+    return (data as { user: SessionUser }).user;
+  }
+
   public static async getPlans(): Promise<SubscriptionPlan[]> {
     const response = await fetch(`${this.baseUrl}/plans`);
     const data = await this.readResponse<{ plans: SubscriptionPlan[] }>(response);
@@ -593,6 +637,7 @@ export class ApiService {
     city?: string;
     planId: string;
     currency?: string;
+    googleId?: string;
   }): Promise<{
     success: true;
     requiresVerification: boolean;

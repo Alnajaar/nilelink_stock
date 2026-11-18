@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
-    "test": "node --import tsx --test tests/security.test.ts tests/cloudflare-api.test.ts tests/geofence-shift.test.ts",
+    "test": "node --import tsx --test tests/security.test.ts tests/cloudflare-api.test.ts tests/geofence-shift.test.ts tests/auth-flows.test.ts",
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",

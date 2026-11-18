@@ -23,5 +23,6 @@
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  "include": ["src/**/*", "functions/**/*", "shared/**/*", "tests/**/*", "server.ts", "vite.config.ts"]
 }

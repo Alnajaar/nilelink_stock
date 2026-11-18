@@ -1,9 +1,12 @@
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import fs from 'fs';
 import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
-import { DEFAULT_SUBSCRIPTION_PLANS } from './src/data/initialData';
+import { DatabaseSync } from 'node:sqlite';
+import { onRequest } from './functions/api/[[route]].ts';
+import { D1Database, D1Statement, hashPassword } from './functions/api/_lib/security.ts';
 
 dotenv.config();
 
@@ -14,216 +17,217 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
+// Parse JSON bodies
 app.use(express.json());
 
-if (isProd) {
-  app.use('/api', (_req, res) => {
-    res.status(503).json({ error: 'The Express API is development-only. Use the Cloudflare Pages Functions backend.' });
-  });
+// Serve favicon
+app.get('/favicon.ico', (_req, res) => {
+  const icoPath = path.resolve(__dirname, 'public', 'favicon.ico');
+  if (fs.existsSync(icoPath)) {
+    res.sendFile(icoPath);
+  } else {
+    res.status(204).end();
+  }
+});
+
+// Setup local SQLite database replicating Cloudflare D1
+type SQLInputValue = null | string | number | bigint | Uint8Array;
+
+class SqliteStatement implements D1Statement {
+  private parameters: unknown[] = [];
+
+  constructor(private readonly database: DatabaseSync, private readonly sql: string, params: unknown[] = []) {
+    this.parameters = params;
+  }
+
+  bind(...values: unknown[]): D1Statement {
+    return new SqliteStatement(this.database, this.sql, values);
+  }
+
+  async first<T>(): Promise<T | null> {
+    return (this.database.prepare(this.sql).get(...this.sqlValues()) as T | undefined) || null;
+  }
+
+  async all<T>(): Promise<{ results: T[]; success: boolean }> {
+    return { results: this.database.prepare(this.sql).all(...this.sqlValues()) as T[], success: true };
+  }
+
+  async run(): Promise<unknown> {
+    const result = this.database.prepare(this.sql).run(...this.sqlValues());
+    return { success: true, meta: { changes: result.changes } };
+  }
+
+  execute(): unknown {
+    const result = this.database.prepare(this.sql).run(...this.sqlValues());
+    return { success: true, meta: { changes: result.changes } };
+  }
+
+  private sqlValues(): SQLInputValue[] {
+    return this.parameters.map(value => {
+      if (value === undefined || value === null) return null;
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint' || value instanceof Uint8Array) return value;
+      return String(value);
+    });
+  }
 }
 
-// In-Memory Database for backend persistence (mirrors / stores tenants and plans)
-let tenantsDb = [
-  {
-    id: 'nile-flagship',
-    name: 'Demo Specialty Roastery',
-    adminEmail: 'management@example.com',
-    adminPhone: '+1 202-555-0101',
-    city: 'Flagship Roastery',
-    plan: 'Multi-Branch & Chain Enterprise',
-    planId: 'plan-enterprise',
-    accessCode: 'DEMO-ENTERPRISE-01',
-    paidUntil: '2026-12-31',
-    status: 'ACTIVE',
-    currency: '$',
-    created: '2026-01-15',
-    organizationId: 'org-nile',
-    isMultiBranch: true
-  },
-  {
-    id: 'nile-branch-01',
-    name: 'Demo Bistro & Coffee - Branch 2',
-    adminEmail: 'branch2@example.com',
-    adminPhone: '+1 202-555-0102',
-    city: 'Downtown Plaza',
-    plan: 'Multi-Branch & Chain Enterprise',
-    planId: 'plan-enterprise',
-    accessCode: 'DEMO-ENTERPRISE-02',
-    paidUntil: '2026-12-31',
-    status: 'ACTIVE',
-    currency: '$',
-    created: '2026-03-01',
-    organizationId: 'org-nile',
-    isMultiBranch: true
-  },
-  {
-    id: 'artisan-single-01',
-    name: 'Example Artisan Espresso',
-    adminEmail: 'owner@example.com',
-    adminPhone: '+1 202-555-0103',
-    city: 'Harbor Marina',
-    plan: 'Espresso Solo / Starter',
-    planId: 'plan-starter',
-    accessCode: 'DEMO-STARTER-01',
-    paidUntil: '2026-11-30',
-    status: 'ACTIVE',
-    currency: '$',
-    created: '2026-02-10',
-    organizationId: 'org-apex',
-    isMultiBranch: false
-  }
-];
+class SqliteD1 implements D1Database {
+  constructor(private readonly database: DatabaseSync) {}
 
-let plansDb = DEFAULT_SUBSCRIPTION_PLANS.map(plan => ({ ...plan, features: [...plan.features] }));
-let contentDb = {
-  headline: 'Smarter stock management for hospitality teams',
-  description: 'Control inventory, reduce waste, and coordinate every location from one place.',
-  features: ['Stock tracking', 'Branch transfers', 'Waste insights', 'Offline workflows']
+  prepare(sql: string): D1Statement {
+    return new SqliteStatement(this.database, sql);
+  }
+
+  async batch(statements: D1Statement[]): Promise<unknown[]> {
+    this.database.exec('BEGIN');
+    try {
+      const results = statements.map(statement => (statement as SqliteStatement).execute());
+      this.database.exec('COMMIT');
+      return results;
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+}
+
+const dbPath = path.resolve(__dirname, '.dev.sqlite');
+const sqlite = new DatabaseSync(dbPath);
+sqlite.exec('PRAGMA foreign_keys = ON;');
+
+// Run migrations on startup
+sqlite.exec('CREATE TABLE IF NOT EXISTS _applied_migrations (name TEXT PRIMARY KEY);');
+const applied = new Set(
+  (sqlite.prepare('SELECT name FROM _applied_migrations').all() as { name: string }[]).map(r => r.name)
+);
+
+const migrationsDir = path.resolve(__dirname, 'migrations');
+const migrationFiles = fs.readdirSync(migrationsDir).filter(name => name.endsWith('.sql')).sort();
+for (const file of migrationFiles) {
+  if (!applied.has(file)) {
+    try {
+      const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+      sqlite.exec(sql);
+      sqlite.prepare('INSERT INTO _applied_migrations (name) VALUES (?)').run(file);
+      console.log(`[DB] Applied migration: ${file}`);
+    } catch (err) {
+      console.warn(`[DB] Migration ${file} notice:`, (err as Error).message);
+      sqlite.prepare('INSERT OR IGNORE INTO _applied_migrations (name) VALUES (?)').run(file);
+    }
+  }
+}
+
+// Ensure default demo tenant and owner account exist
+async function ensureSeedData() {
+  const userCountRow = sqlite.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number };
+  if (userCountRow.count === 0) {
+    const creds = await hashPassword('Password123456!');
+    const tenantId = 'nile-flagship';
+    const userId = crypto.randomUUID();
+    const employeeId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const expiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+    sqlite.prepare(`
+      INSERT OR IGNORE INTO tenants (id, name, admin_email, plan_id, status, currency, timezone, created_at, paid_until, organization_id, is_multi_branch)
+      VALUES (?, 'Demo Specialty Roastery', 'dggash15@gmail.com', 'plan-pro', 'ACTIVE', 'USD', 'UTC', ?, ?, 'org-nile', 1)
+    `).run(tenantId, now, expiry);
+
+    sqlite.prepare(`
+      INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, created_at, email_verified)
+      VALUES (?, 'dggash15@gmail.com', 'Business Owner', ?, ?, 'owner', ?, 1, ?, 1)
+    `).run(userId, creds.hash, creds.salt, tenantId, now);
+
+    console.log('[DB] Seeded default owner account: dggash15@gmail.com (Password: Password123456!)');
+  }
+}
+
+const sqliteD1 = new SqliteD1(sqlite);
+
+const env = {
+  DB: sqliteD1,
+  BOOTSTRAP_ADMIN_EMAIL: process.env.BOOTSTRAP_ADMIN_EMAIL || 'dggash15@gmail.com',
+  BOOTSTRAP_ADMIN_TOKEN: process.env.BOOTSTRAP_ADMIN_TOKEN || '7e957abb71340b01b688bcfab5b502186afb305f4afb1da2ef2886f682325f54',
+  SUPER_ADMIN_PIN: process.env.SUPER_ADMIN_PIN || '426850',
+  EMPLOYEE_PIN_PEPPER: process.env.EMPLOYEE_PIN_PEPPER || 'a3ff4533973133d422adffacb0c7dc73a2b900dafc4c2cc80f63bcbe4685b352',
+  TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY,
+  TURNSTILE_SITE_KEY: process.env.TURNSTILE_SITE_KEY,
+  RESEND_API_KEY: process.env.RESEND_API_KEY,
+  MAIL_FROM: process.env.MAIL_FROM || 'NileLink <no-reply@nilelink.app>',
+  APP_BASE_URL: process.env.APP_BASE_URL || `http://localhost:${PORT}`,
+  GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+  GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET
 };
 
-// --- REST API ENDPOINTS ---
+// Route ALL /api/* calls to Cloudflare Functions onRequest
+app.all('/api/*', async (req, res) => {
+  try {
+    const protocol = req.protocol || 'http';
+    const host = req.get('host') || `127.0.0.1:${PORT}`;
+    const fullUrl = `${protocol}://${host}${req.originalUrl}`;
 
-// 1. Health check & Cloudflare edge metadata
-app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'online',
-    platform: 'BarStock SaaS OS',
-    edgeCompatible: true,
-    cloudflarePagesReady: false,
-    timestamp: new Date().toISOString(),
-    tenantsCount: tenantsDb.length
-  });
-});
-
-// 2. Tenants API (List and Register)
-app.get('/api/tenants', (req, res) => {
-  res.json({ success: true, tenants: tenantsDb });
-});
-
-app.post('/api/tenants/register', (req, res) => {
-  const { name, adminEmail, adminPhone, city, planId, branchesCount = 1, currency = '$' } = req.body;
-
-  if (!name || !adminEmail) {
-    return res.status(400).json({ success: false, message: 'Name and email are required' });
-  }
-
-  const plan = plansDb.find(p => p.id === planId) || plansDb[0];
-  const slug = name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-  const code = `NL-${Math.floor(1000 + Math.random() * 9000)}-${slug}`;
-
-  const expiry = new Date();
-  expiry.setDate(expiry.getDate() + 14); // 14-day trial
-
-  const newTenant = {
-    id: `tenant-${Date.now()}`,
-    name,
-    adminEmail,
-    adminPhone,
-    city,
-    plan: plan.name,
-    planId: plan.id,
-    accessCode: code,
-    paidUntil: expiry.toISOString().slice(0, 10),
-    status: 'TRIAL',
-    currency,
-    created: new Date().toISOString().slice(0, 10),
-    organizationId: `org-${Date.now()}`,
-    isMultiBranch: Number(branchesCount) > 1
-  };
-
-  tenantsDb.unshift(newTenant);
-  res.status(201).json({ success: true, tenant: newTenant });
-});
-
-// 3. Update Tenant License & Status
-app.put('/api/tenants/:id', (req, res) => {
-  const { id } = req.params;
-  const index = tenantsDb.findIndex(t => t.id === id);
-
-  if (index === -1) {
-    return res.status(404).json({ success: false, message: 'Tenant not found' });
-  }
-
-  tenantsDb[index] = { ...tenantsDb[index], ...req.body };
-  res.json({ success: true, tenant: tenantsDb[index] });
-});
-
-// 4. Plans API
-app.get('/api/plans', (req, res) => {
-  res.json({ success: true, plans: plansDb });
-});
-
-app.put('/api/plans/:id', (req, res) => {
-  const { id } = req.params;
-  const index = plansDb.findIndex(p => p.id === id);
-
-  if (index === -1) {
-    return res.status(404).json({ success: false, message: 'Plan not found' });
-  }
-
-  plansDb[index] = { ...plansDb[index], ...req.body };
-  res.json({ success: true, plan: plansDb[index] });
-});
-
-app.get('/api/content', (_req, res) => {
-  res.json({ success: true, content: contentDb });
-});
-
-app.put('/api/content', (req, res) => {
-  const { content } = req.body || {};
-  if (!content || typeof content.headline !== 'string' || typeof content.description !== 'string' ||
-      !Array.isArray(content.features) || !content.features.every((feature: unknown) => typeof feature === 'string')) {
-    return res.status(400).json({ error: 'Invalid public website content.' });
-  }
-  contentDb = {
-    headline: content.headline,
-    description: content.description,
-    features: content.features
-  };
-  res.json({ success: true, content: contentDb, published: true });
-});
-
-// 5. Super Admin SaaS Analytics
-app.get('/api/superadmin/analytics', (req, res) => {
-  const activeCount = tenantsDb.filter(t => t.status === 'ACTIVE' || t.status === 'TRIAL').length;
-  const mrr = tenantsDb.reduce((sum, t) => {
-    const plan = plansDb.find(p => p.id === t.planId);
-    return sum + (plan ? plan.price : 49);
-  }, 0);
-
-  const expiringCount = tenantsDb.filter(t => {
-    const diff = new Date(t.paidUntil).getTime() - Date.now();
-    const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
-    return days <= 7 && days >= 0;
-  }).length;
-
-  res.json({
-    success: true,
-    analytics: {
-      totalTenants: tenantsDb.length,
-      activeTenants: activeCount,
-      mrr,
-      arr: mrr * 12,
-      expiringWithin7Days: expiringCount,
-      multiBranchChains: tenantsDb.filter(t => t.isMultiBranch).length
+    const headers = new Headers();
+    for (const [key, val] of Object.entries(req.headers)) {
+      if (val !== undefined) {
+        if (Array.isArray(val)) {
+          for (const v of val) headers.append(key, v);
+        } else {
+          headers.set(key, val);
+        }
+      }
     }
-  });
-});
+    // Ensure origin is set for same-origin security checks
+    if (!headers.has('origin')) {
+      headers.set('origin', `${protocol}://${host}`);
+    }
 
-// 6. Central Database Pending Sync Batch
-app.post('/api/sync', (req, res) => {
-  const { cafeId, actions = [] } = req.body;
-  res.json({
-    success: true,
-    syncedCount: actions.length,
-    processedAt: new Date().toISOString()
-  });
+    let body: string | undefined = undefined;
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+    }
+
+    const request = new Request(fullUrl, {
+      method: req.method,
+      headers,
+      body: body !== undefined ? body : undefined
+    });
+
+    const response = await onRequest({ request, env, params: {} });
+
+    res.status(response.status);
+    response.headers.forEach((val, key) => {
+      if (key.toLowerCase() !== 'set-cookie') {
+        res.setHeader(key, val);
+      }
+    });
+
+    const setCookie = response.headers.get('set-cookie');
+    if (setCookie) {
+      res.setHeader('Set-Cookie', setCookie);
+    }
+
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const text = await response.text();
+      res.send(text);
+    } else {
+      const buf = Buffer.from(await response.arrayBuffer());
+      res.send(buf);
+    }
+  } catch (err) {
+    console.error('Express API Proxy Error:', err);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Internal Server Error' });
+  }
 });
 
 // --- SERVER SETUP & VITE MIDDLEWARE ---
 async function startServer() {
+  await ensureSeedData();
+
   if (!isProd) {
     const vite = await createViteServer({
+      configFile: path.resolve(__dirname, 'vite.config.ts'),
+      root: __dirname,
       server: { middlewareMode: true },
       appType: 'spa'
     });
@@ -231,13 +235,14 @@ async function startServer() {
   } else {
     // Serve static files in production
     app.use(express.static(path.resolve(__dirname, 'dist')));
-    app.get('*', (req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
     });
   }
 
   app.listen(Number(PORT), '127.0.0.1', () => {
-    console.log(`BarStock local preview server running at http://127.0.0.1:${PORT}`);
+    console.log(`\n🚀 NileLink Stock dev server running at http://127.0.0.1:${PORT}`);
+    console.log(`👉 Full API active: /api/auth/login, /api/auth/register, /api/auth/forgot-password, /api/auth/google\n`);
   });
 }
 

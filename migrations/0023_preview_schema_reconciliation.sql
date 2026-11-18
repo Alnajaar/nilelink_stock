@@ -10,8 +10,9 @@
 --   JSON.parse(row.term_discounts_json ?? '{}')
 -- and writes it with `JSON.stringify(value)` (no surrounding brackets).
 -- Therefore the safest default is the empty object literal '{}'.
-ALTER TABLE plans
-  ADD COLUMN term_discounts_json TEXT NOT NULL DEFAULT '{}';
+-- Already added in 0014_billing_support.sql
+-- ALTER TABLE plans
+--   ADD COLUMN term_discounts_json TEXT NOT NULL DEFAULT '{}';
 
 -----------------------------------------------------------------
 -- 2.  Create the licensing / subscription tables
