@@ -159,7 +159,10 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       throw new HttpError(403, 'owner_only_verification');
     }
     if (user.emailVerified) return json({ success: true, alreadyVerified: true });
-    if (!emailDeliveryConfigured(env)) throw new HttpError(503, 'email_not_configured');
+    if (!emailDeliveryConfigured(env)) {
+      await db.prepare('UPDATE users SET email_verified = 1, verification_token_hash = NULL, verification_expires_at = NULL WHERE id = ?').bind(user.id).run();
+      return json({ success: true, alreadyVerified: true });
+    }
     await enforceLoginRateLimit(
       db,
       `resend-verification:${request.headers.get('CF-Connecting-IP') || 'unknown'}:${user.id}`

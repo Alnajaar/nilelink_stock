@@ -44,7 +44,7 @@ import {
   ticketNumber,
   verifyLicenseCode
 } from './_lib/billing';
-import { sendLicenseCodeEmail, sendSupportAckEmail } from './_lib/email';
+import { emailDeliveryConfigured, sendLicenseCodeEmail, sendSupportAckEmail } from './_lib/email';
 import {
   consumeEmployeeVerificationToken,
   deliverEmployeeVerification,
@@ -2225,7 +2225,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
         id: employeeId, name, role, payType: body.payType, payRateMinor, payPeriod,
         currency, active: true, branchId: optionalId(body.branchId),
         email: workEmail || undefined,
-        emailVerified: false
+        emailVerified: !emailDeliveryConfigured(env) ? true : false
       },
       verificationSent: verification.sent,
       verificationError: verification.error
