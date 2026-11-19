@@ -195,6 +195,7 @@ export function matchApiRouteRule(method: string, pathname: string): ApiRouteRul
 
 export type ViewId =
   | 'take'
+  | 'pos'
   | 'history'
   | 'count'
   | 'stockin'
@@ -217,6 +218,7 @@ export type ViewId =
 
 export const VIEW_PERMISSIONS: Record<ViewId, Permission> = {
   take: 'stock.take',
+  pos: 'pos.sale',
   history: 'history.view',
   count: 'stock.count',
   stockin: 'stock.in',

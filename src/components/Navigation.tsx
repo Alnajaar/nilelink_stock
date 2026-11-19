@@ -109,8 +109,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   // Visibility comes from the shared permission matrix, never from a local copy
   // of the role rules.
   const accessibleItems = ALL_NAV_ITEMS.filter(item =>
-    (item.id === 'pos' ? can(userRole, 'pos.sale') : canAccessView(userRole, item.id, businessType)) &&
-    isViewAllowedForBusinessType(businessType, item.id) &&
+    canAccessView(userRole, item.id, businessType) &&
     // Plan-gated screens disappear when the tenant's entitlement is off. Until
     // entitlements load we keep the menu stable instead of flashing items.
     (!entitlements || !featureForView(item.id) || featureEnabled(entitlements.entitlements, featureForView(item.id)!)) &&

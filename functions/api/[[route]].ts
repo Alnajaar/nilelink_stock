@@ -102,6 +102,7 @@ interface TenantRow {
   locationLng?: number | null;
   geofenceRadiusMeters?: number | null;
   requireLocationForShift?: number | null;
+  businessType?: string | null;
 }
 
 const PLAN_SELECT = `SELECT p.id, p.name, p.price_minor AS priceMinor, p.currency,
@@ -118,7 +119,8 @@ const TENANT_SELECT = `SELECT t.id, t.name, t.admin_email AS adminEmail,
   t.welcome_json AS welcomeJson, t.trial_start AS trialStart, t.trial_end AS trialEnd,
   t.location_lat AS locationLat, t.location_lng AS locationLng,
   t.geofence_radius_meters AS geofenceRadiusMeters,
-  t.require_location_for_shift AS requireLocationForShift
+  t.require_location_for_shift AS requireLocationForShift,
+  t.business_type AS businessType
   FROM tenants t JOIN plans p ON p.id = t.plan_id`;
 
 export async function onRequest(context: {
@@ -1090,7 +1092,8 @@ function publicTenant(row: TenantRow) {
     locationLat: row.locationLat ?? undefined,
     locationLng: row.locationLng ?? undefined,
     geofenceRadiusMeters: row.geofenceRadiusMeters ?? 100,
-    requireLocationForShift: Boolean(row.requireLocationForShift)
+    requireLocationForShift: Boolean(row.requireLocationForShift),
+    businessType: row.businessType || 'coffee_shop'
   };
 }
 
@@ -1120,7 +1123,8 @@ function redactedTenant(row: TenantRow) {
     locationLat: undefined,
     locationLng: undefined,
     geofenceRadiusMeters: row.geofenceRadiusMeters ?? 100,
-    requireLocationForShift: Boolean(row.requireLocationForShift)
+    requireLocationForShift: Boolean(row.requireLocationForShift),
+    businessType: row.businessType || 'coffee_shop'
   };
 }
 
@@ -1132,8 +1136,8 @@ async function updateTenant(
 ): Promise<Response> {
   const body = await readJson<Record<string, unknown>>(request, 1_000_000);
   const allowed = actor.role === 'platform_admin'
-    ? ['name', 'adminEmail', 'adminPhone', 'city', 'planId', 'paidUntil', 'status', 'currency', 'welcome', 'locationLat', 'locationLng', 'geofenceRadiusMeters', 'requireLocationForShift']
-    : ['name', 'adminPhone', 'city', 'currency', 'welcome', 'locationLat', 'locationLng', 'geofenceRadiusMeters', 'requireLocationForShift'];
+    ? ['name', 'adminEmail', 'adminPhone', 'city', 'planId', 'paidUntil', 'status', 'currency', 'welcome', 'locationLat', 'locationLng', 'geofenceRadiusMeters', 'requireLocationForShift', 'businessType']
+    : ['name', 'adminPhone', 'city', 'currency', 'welcome', 'locationLat', 'locationLng', 'geofenceRadiusMeters', 'requireLocationForShift', 'businessType'];
   const keys = Object.keys(body);
   if (keys.length === 0 || keys.some(key => !allowed.includes(key))) {
     throw new HttpError(400, 'unsupported_tenant_fields');
@@ -1145,10 +1149,20 @@ async function updateTenant(
     city: 'city', planId: 'plan_id', paidUntil: 'paid_until', status: 'status',
     currency: 'currency', welcome: 'welcome_json',
     locationLat: 'location_lat', locationLng: 'location_lng',
-    geofenceRadiusMeters: 'geofence_radius_meters', requireLocationForShift: 'require_location_for_shift'
+    geofenceRadiusMeters: 'geofence_radius_meters', requireLocationForShift: 'require_location_for_shift',
+    businessType: 'business_type'
   };
   for (const key of keys) {
     const value = body[key];
+    if (key === 'businessType') {
+      const VALID_BUSINESS_TYPES = ['coffee_shop', 'restaurant', 'supermarket'];
+      if (typeof value !== 'string' || !VALID_BUSINESS_TYPES.includes(value)) {
+        throw new HttpError(400, 'invalid_business_type');
+      }
+      fields.push('business_type = ?');
+      values.push(value);
+      continue;
+    }
     if (key === 'welcome') {
       if (value !== null && (typeof value !== 'object' || Array.isArray(value))) {
         throw new HttpError(400, 'invalid_welcome_content');

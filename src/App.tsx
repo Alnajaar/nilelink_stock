@@ -223,7 +223,7 @@ export default function App() {
       }
       return;
     }
-    if (tab === 'pos' ? !can(currentUser?.role, 'pos.sale') : !canAccessView(currentUser?.role, tab, activeCafe?.businessType)) {
+    if (!canAccessView(currentUser?.role, tab, activeCafe?.businessType)) {
       setForbiddenView(tab);
       return;
     }
@@ -644,9 +644,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
    * frame. The API enforces the same rule server-side.
    */
   const canSeeCurrentTab = currentUser
-    ? !forbiddenView && (currentTab === 'pos'
-      ? can(currentUser.role, 'pos.sale') && isViewAllowedForBusinessType(activeCafe?.businessType, 'pos')
-      : canAccessView(currentUser.role, currentTab, activeCafe?.businessType))
+    ? !forbiddenView && canAccessView(currentUser.role, currentTab, activeCafe?.businessType)
     : false;
 
   // Apply a view that was requested through the URL once the role and plan are known.
@@ -654,7 +652,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
     if (!currentUser) return;
     const requested = requestedViewRef.current;
     if (!requested) return;
-    if (!isViewId(requested) && requested !== 'pos') {
+    if (!isViewId(requested)) {
       requestedViewRef.current = null;
       const fallbackView = blockedViewFallbackForBusinessType(activeCafe?.businessType);
       if (fallbackView) {
@@ -674,10 +672,10 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
       }
       return;
     }
-    const requiredFeature = requested === 'pos' ? undefined : featureForView(requested);
+    const requiredFeature = featureForView(requested);
     if (requiredFeature && !entitlements) return;
     requestedViewRef.current = null;
-    if (requested === 'pos' ? !can(currentUser.role, 'pos.sale') : !canAccessView(currentUser.role, requested, activeCafe?.businessType)) {
+    if (!canAccessView(currentUser.role, requested, activeCafe?.businessType)) {
       setForbiddenView(requested);
       return;
     }

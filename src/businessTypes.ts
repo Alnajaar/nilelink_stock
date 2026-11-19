@@ -169,3 +169,8 @@ export function blockedViewFallbackForBusinessType(businessType: string | null |
 export function getBusinessTypeOptions() {
   return Object.values(BUSINESS_TYPE_REGISTRY);
 }
+
+/** POS view is exclusive to supermarkets. */
+export function isPosViewAllowed(businessType: string | null | undefined): boolean {
+  return getBusinessType(businessType) === 'supermarket';
+}

@@ -43,6 +43,7 @@ interface RegisterBody extends LoginBody {
   currency?: unknown;
   timezone?: unknown;
   googleId?: unknown;
+  businessType?: unknown;
 }
 
 interface StoredUser {
@@ -495,6 +496,10 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     }
     const adminPhone = optionalProfileValue(body.adminPhone, 'phone', 40);
     const city = optionalProfileValue(body.city, 'city', 120);
+    const VALID_BUSINESS_TYPES = ['coffee_shop', 'restaurant', 'supermarket'];
+    const businessType = typeof body.businessType === 'string' && VALID_BUSINESS_TYPES.includes(body.businessType)
+      ? body.businessType
+      : 'coffee_shop';
     if (typeof body.planId !== 'string' || !/^[a-z0-9-]{1,64}$/.test(body.planId)) {
       throw new HttpError(400, 'plan_required');
     }
@@ -526,11 +531,11 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       await db.batch([
         db.prepare(
           `INSERT INTO tenants
-           (id, name, admin_email, admin_phone, city, plan_id, status, currency, timezone, created_at, paid_until, organization_id, is_multi_branch, trial_start, trial_end)
-           VALUES (?, ?, ?, ?, ?, ?, 'TRIAL', ?, ?, ?, ?, ?, 0, ?, ?)`
+           (id, name, admin_email, admin_phone, city, plan_id, status, currency, timezone, created_at, paid_until, organization_id, is_multi_branch, trial_start, trial_end, business_type)
+           VALUES (?, ?, ?, ?, ?, ?, 'TRIAL', ?, ?, ?, ?, ?, 0, ?, ?, ?)`
         ).bind(
           tenantId, name, email, adminPhone, city, plan.id, validCurrency(body.currency), validTimezone(body.timezone),
-          now.toISOString(), expiry, organizationId, now.toISOString(), expiry
+          now.toISOString(), expiry, organizationId, now.toISOString(), expiry, businessType
         ),
         db.prepare(
           `INSERT INTO users
@@ -576,7 +581,8 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       currency: validCurrency(body.currency),
       created: now.toISOString().slice(0, 10),
       organizationId,
-      isMultiBranch: false
+      isMultiBranch: false,
+      businessType
     };
 
     let deliverySent = false;
