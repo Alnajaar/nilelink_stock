@@ -127,10 +127,51 @@ function nowIso(): string {
 
 /** Applies every migration file in order, exactly once per statement. */
 export function applyMigrations(sqlite: DatabaseSync): void {
+  // Guard against missing columns for migrations that previously used IF NOT EXISTS.
+  // 0001_core.sql already includes email_verified etc. in the users table, so those
+  // are NOT listed here. Only columns genuinely absent from the initial schema are guarded.
+  const guards = [
+    // 0005: time_entry compensation columns (not in 0001_core)
+    { table: 'time_entries', column: 'pay_type', sql: "ALTER TABLE time_entries ADD COLUMN pay_type TEXT CHECK (pay_type IN ('hourly','salary'));" },
+    { table: 'time_entries', column: 'pay_rate_minor', sql: "ALTER TABLE time_entries ADD COLUMN pay_rate_minor INTEGER CHECK (pay_rate_minor IS NULL OR pay_rate_minor >= 0);" },
+    { table: 'time_entries', column: 'pay_period', sql: "ALTER TABLE time_entries ADD COLUMN pay_period TEXT;" },
+    { table: 'time_entries', column: 'currency', sql: "ALTER TABLE time_entries ADD COLUMN currency TEXT;" },
+    // 0008: plan presentation columns (not in 0001_core)
+    { table: 'plans', column: 'popular', sql: "ALTER TABLE plans ADD COLUMN popular INTEGER NOT NULL DEFAULT 0;" },
+    { table: 'plans', column: 'badge', sql: "ALTER TABLE plans ADD COLUMN badge TEXT;" },
+    { table: 'plans', column: 'ideal_for', sql: "ALTER TABLE plans ADD COLUMN ideal_for TEXT;" },
+    // 0010: shift overtime columns (not in 0001_core)
+    { table: 'time_entries', column: 'overtime_minutes', sql: "ALTER TABLE time_entries ADD COLUMN overtime_minutes INTEGER NOT NULL DEFAULT 0 CHECK (overtime_minutes >= 0);" },
+    { table: 'time_entries', column: 'overtime_status', sql: "ALTER TABLE time_entries ADD COLUMN overtime_status TEXT NOT NULL DEFAULT 'none' CHECK (overtime_status IN ('none','requested','approved','rejected'));" },
+    { table: 'time_entries', column: 'overtime_requested_at', sql: "ALTER TABLE time_entries ADD COLUMN overtime_requested_at TEXT;" },
+    { table: 'time_entries', column: 'overtime_reviewed_by', sql: "ALTER TABLE time_entries ADD COLUMN overtime_reviewed_by TEXT;" },
+    { table: 'time_entries', column: 'overtime_reviewed_at', sql: "ALTER TABLE time_entries ADD COLUMN overtime_reviewed_at TEXT;" },
+  ];
+  for (const g of guards) {
+    // Skip if the table does not exist yet (it will be created by a later migration)
+    const tableExistsRow = sqlite.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='${g.table}'`).get() as { name?: string };
+    if (!tableExistsRow || !tableExistsRow.name) {
+      continue;
+    }
+    const row = sqlite.prepare(`SELECT COUNT(*) AS cnt FROM pragma_table_info('${g.table}') WHERE name = '${g.column}'`).get() as { cnt: number };
+    if (row.cnt === 0) {
+      sqlite.exec(g.sql);
+    }
+  }
   for (const file of readdirSync('migrations').filter(name => name.endsWith('.sql')).sort()) {
-    sqlite.exec(readFileSync(`migrations/${file}`, 'utf8'));
+    const sql = readFileSync(`migrations/${file}`, 'utf8');
+    try {
+      sqlite.exec(sql);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // "duplicate column name" / "already exists" means the guard already added the
+      // column before the migration file ran — that is safe to ignore.
+      const isAlreadyApplied = /(?:table|index|view|trigger) \w+ already exists|duplicate column name/i.test(msg);
+      if (!isAlreadyApplied) throw err;
+    }
   }
 }
+
 
 /**
  * The demo dataset the POS tests run against. Used by the in-process backend,

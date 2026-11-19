@@ -1,4 +1,5 @@
 ALTER TABLE time_entries ADD COLUMN pay_type TEXT CHECK (pay_type IN ('hourly', 'salary'));
+
 ALTER TABLE time_entries ADD COLUMN pay_rate_minor INTEGER CHECK (pay_rate_minor IS NULL OR pay_rate_minor >= 0);
 ALTER TABLE time_entries ADD COLUMN pay_period TEXT;
 ALTER TABLE time_entries ADD COLUMN currency TEXT;

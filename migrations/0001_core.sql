@@ -40,6 +40,10 @@ CREATE TABLE users (
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
   employee_id TEXT,
   created_at TEXT NOT NULL,
+  email_verified INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0, 1)),
+  verification_token_hash TEXT,
+  verification_expires_at TEXT,
+  verification_sent_at TEXT,
   CHECK ((role = 'platform_admin' AND tenant_id IS NULL) OR (role != 'platform_admin' AND tenant_id IS NOT NULL))
 );
 
