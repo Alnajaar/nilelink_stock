@@ -186,7 +186,7 @@ export const OwnerLogin: React.FC<OwnerLoginProps> = ({ onSubmit, onBack, google
           <>
             <div className="flex items-center gap-3 text-xs text-slate-500">
               <div className="flex-1 border-t border-slate-700" />
-              <span>or</span>
+              <span>{t('auth:or')}</span>
               <div className="flex-1 border-t border-slate-700" />
             </div>
             <div ref={googleButtonRef} className="flex justify-center" />
