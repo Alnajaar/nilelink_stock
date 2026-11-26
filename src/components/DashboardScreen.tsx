@@ -24,7 +24,8 @@ import { ExcelService } from '../services/excelService';
 import { useI18n } from '../i18n/I18nProvider';
 import { translateCategory, translateUnit } from '../i18n/lookup';
 import { SchedulePlanner } from './SchedulePlanner';
-import { getBusinessTypeCopyKey } from '../businessTypes';
+import { SupermarketDashboard } from './SupermarketDashboard';
+import { getBusinessType, getBusinessTypeCopyKey } from '../businessTypes';
 
 interface DashboardScreenProps {
   cafe: CafeTenant;
@@ -48,6 +49,7 @@ interface DashboardScreenProps {
   employees: Employee[];
   onSaveSchedules: (schedules: ShiftSchedule[]) => void;
   onShowToast: (msg: string, type?: 'ok' | 'err') => void;
+  userRole?: string | null;
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
@@ -62,9 +64,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   schedules,
   employees,
   onSaveSchedules,
-  onShowToast
+  onShowToast,
+  userRole
 }) => {
   const { t, formatNumber, formatCurrency } = useI18n();
+  if (getBusinessType(cafe.businessType) === 'supermarket') {
+    return <SupermarketDashboard cafe={cafe} userRole={userRole} onNavigateTab={onNavigateTab} />;
+  }
   const lowStockItems = items
     .filter(i => i.currentStock <= i.minLevel)
     .sort((a, b) => (a.currentStock - a.minLevel) - (b.currentStock - b.minLevel));

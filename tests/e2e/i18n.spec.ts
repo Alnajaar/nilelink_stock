@@ -50,7 +50,7 @@ const LATIN_ALLOW_LIST = new Set([
   'io', 'test', 'example', 'indexeddb', 'localstorage', 'service', 'worker',
   'offline', 'demo', 'mode', 'debug', 'dev',
   'microsoft', 'apple', 'numbers', 'cafiza', 'libreoffice', 'sheets', 'google',
-  'hmac', 'sha256', 'en', 'ar'
+  'hmac', 'sha256', 'en', 'ar', 'core', 'ewma'
 ]);
 
 const LATIN_ALLOW_PATTERNS = [
@@ -213,7 +213,12 @@ async function auditPage(page: Page): Promise<PageAudit> {
       if (parent && visible(parent)) {
         const text = (node.textContent || '').trim();
         if (text) {
-          for (const match of text.matchAll(/[A-Za-z][A-Za-z0-9'-]*/g)) {
+          // Email addresses and URLs contain Latin brand/local-part words that
+          // are data, not untranslated interface copy.
+          const latinSource = text
+            .replace(/[\w.+-]+@[\w.-]+\.\w{2,}/g, ' ')
+            .replace(/https?:\/\/\S+/g, ' ');
+          for (const match of latinSource.matchAll(/[A-Za-z][A-Za-z0-9'-]*/g)) {
             latinWords.add(match[0]);
             totalLetters += match[0].length;
           }

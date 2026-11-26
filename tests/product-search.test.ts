@@ -51,6 +51,29 @@ test('search matches bilingual names, category, brand, SKU and multiple barcodes
   }
 });
 
+test('lookupCode resolves SKUs, barcodes and ids in constant time', () => {
+  const product = item('juice', { sku: 'JUICE-01', barcode: '6900000000001', barcodes: ['6900000000002'] });
+  const index = new ProductSearchIndex([product]);
+
+  assert.equal(index.lookupCode('JUICE-01')?.id, 'juice');
+  assert.equal(index.lookupCode('juice-01')?.id, 'juice');
+  assert.equal(index.lookupCode('6900000000002')?.id, 'juice');
+  assert.equal(index.lookupCode('juice')?.id, 'juice');
+  assert.equal(index.lookupCode('unknown'), null);
+});
+
+test('category filtering applies before the result limit', () => {
+  const products = [
+    ...Array.from({ length: 60 }, (_, position) => item(`bakery-${position}`, { category: 'Bakery' })),
+    ...Array.from({ length: 5 }, (_, position) => item(`drinks-${position}`, { category: 'Drinks' }))
+  ];
+  const index = new ProductSearchIndex(products);
+  const drinks = index.search('', 60, product => product.category === 'Drinks');
+
+  assert.equal(drinks.length, 5);
+  assert.deepEqual(drinks.every(result => result.item.category === 'Drinks'), true);
+});
+
 test('archived products are omitted and add/remove updates the index', () => {
   const index = new ProductSearchIndex([item('active', { name: 'Green Tea' }), item('archived', {
     name: 'Old Tea', archived: true

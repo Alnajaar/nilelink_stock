@@ -40,7 +40,7 @@ declare const self: WorkerScope;
 
 export {};
 
-const CACHE_VERSION = 'nilelink-pwa-v4.0.0';
+const CACHE_VERSION = 'nilelink-pwa-v4.1.0';
 const STATIC_CACHE = `static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `runtime-${CACHE_VERSION}`;
 const IMAGE_CACHE = `images-${CACHE_VERSION}`;
@@ -174,15 +174,19 @@ self.addEventListener('fetch', (event: any) => {
 
 // --- BACKGROUND SYNC: drain the offline queue when connectivity returns ---
 self.addEventListener('sync', (event: any) => {
-  if (event.tag === 'sync-stock-queue' || event.tag === 'nilelink-sync') {
-    event.waitUntil(
-      self.clients.matchAll({ includeUncontrolled: true, type: 'window' }).then(clients => {
-        clients.forEach(client => {
-          client.postMessage({ type: 'TRIGGER_BACKGROUND_SYNC', timestamp: Date.now() });
+  const isStockSync = event.tag === 'sync-stock-queue' || event.tag === 'nilelink-sync';
+  const isPosSync = event.tag === 'sync-pos-queue';
+  if (!isStockSync && !isPosSync) return;
+  event.waitUntil(
+    self.clients.matchAll({ includeUncontrolled: true, type: 'window' }).then(clients => {
+      clients.forEach(client => {
+        client.postMessage({
+          type: isPosSync ? 'TRIGGER_POS_SYNC' : 'TRIGGER_BACKGROUND_SYNC',
+          timestamp: Date.now()
         });
-      })
-    );
-  }
+      });
+    })
+  );
 });
 
 // --- WEB PUSH NOTIFICATIONS ---

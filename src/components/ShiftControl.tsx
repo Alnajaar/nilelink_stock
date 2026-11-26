@@ -5,12 +5,14 @@ import { ApiService, WorkforceTimeEntry } from '../services/apiService';
 import { NotificationService } from '../services/notificationService';
 import { detectShift, shiftEndInstant } from '../services/shiftService';
 import { useI18n } from '../i18n/I18nProvider';
+import { isBusinessTypeEnabled } from '../businessTypes';
 
 interface ShiftControlProps {
   tenantId: string;
   user: Employee;
   cafeName?: string;
   schedules?: ShiftSchedule[];
+  businessType?: string | null;
   onOpenShift: () => void;
   onShowToast: (message: string, type?: 'ok' | 'err') => void;
 }
@@ -20,10 +22,12 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
   user,
   cafeName,
   schedules = [],
+  businessType = null,
   onOpenShift,
   onShowToast
 }) => {
   const { t, formatTime } = useI18n();
+  const supermarketHours = isBusinessTypeEnabled(businessType, 'workforce');
   const resolvedCafeName = cafeName ?? t('people:shift.defaultCafe');
   const canClock = user.role !== 'superadmin';
   const [entry, setEntry] = useState<WorkforceTimeEntry | null>(null);
@@ -103,7 +107,7 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
           );
         });
         const { lat, lng } = await getLocation();
-        await ApiService.recordClockAction({ tenantId, action: next, lat, lng });
+        await ApiService.recordClockAction({ tenantId, action: next, lat, lng, source: supermarketHours ? 'pos' : undefined });
       } else {
         await ApiService.recordClockAction({ tenantId, action: next });
       }
@@ -174,7 +178,7 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
   const overtimeMinutes = entry?.overtimeMinutes || 0;
 
   return (
-    <div className="bg-slate-900 text-white">
+    <div data-testid="shift-control" className="bg-slate-900 text-white">
       <div className="border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2">
           <button
@@ -194,13 +198,15 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
                     : t('people:shift.status.onShift', { label: detected.label })
                   : t('people:shift.status.offShift', { label: detected.label })}
               </span>
-              <span className="block text-[10px] text-slate-400 leading-tight truncate max-w-[190px] sm:max-w-none">
+              <span data-testid="shift-status-detail" className="block text-[10px] text-slate-400 leading-tight truncate max-w-[190px] sm:max-w-none">
                 {onShift
                     ? overtimeStatus === 'approved'
                       ? t('people:shift.status.overtimeApproved', { minutes: overtimeMinutes })
                       : overtimeStatus === 'requested'
                         ? t('people:shift.status.overtimePending', { minutes: overtimeMinutes })
-                        : t('people:shift.status.since', { time: formatTime(new Date(entry!.clockIn)) })
+                        : supermarketHours && (entry!.lateMinutes || entry!.clockSource)
+                          ? `${t('people:shift.status.since', { time: formatTime(new Date(entry!.clockIn)) })}${entry!.lateMinutes ? ` · ${t('people:shift.status.late', { minutes: entry!.lateMinutes })}` : ''}${entry!.clockSource ? ` · ${t(`people:shift.source.${entry!.clockSource}` as `people:shift.source.${string}`)}` : ''}`
+                          : t('people:shift.status.since', { time: formatTime(new Date(entry!.clockIn)) })
                     : t('people:shift.welcome', { name: user.name.split(' ')[0] })}
               </span>
             </span>
@@ -215,7 +221,7 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
                 onClick={() => void action('clock_in')}
                 className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold flex items-center gap-1 transition-colors disabled:opacity-50 shadow-sm"
               >
-                <LogIn className="w-3.5 h-3.5" /> {t('people:shift.button.startShift', { phase: detected.phase })}
+                <LogIn className="w-3.5 h-3.5" /> {t('people:shift.button.startShift', { phase: detected.label })}
               </button>
             ) : (
               <>

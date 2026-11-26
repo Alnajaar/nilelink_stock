@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
-import { Truck, Phone, Mail, Calendar, CreditCard, ExternalLink, Plus, Pencil, Trash2, X } from 'lucide-react';
-import { Supplier } from '../types/stock';
+import React, { useMemo, useState } from 'react';
+import { Truck, Phone, Mail, Calendar, CreditCard, ExternalLink, Plus, Pencil, Trash2, X, Search } from 'lucide-react';
+import { StockItem, Supplier } from '../types/stock';
 import { useI18n } from '../i18n/I18nProvider';
+import { getBusinessTypeCopyKey, isRetailSupplierDirectoryEnabled } from '../businessTypes';
 
 interface SuppliersScreenProps {
   suppliers: Supplier[];
+  items?: StockItem[];
+  businessType?: string | null;
   canManage?: boolean;
   onSaveSupplier?: (supplier: Supplier) => void;
   onDeleteSupplier?: (supplierId: string) => void;
@@ -23,6 +26,8 @@ const EMPTY_FORM: Omit<Supplier, 'id'> = {
 
 export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
   suppliers,
+  items = [],
+  businessType,
   canManage = false,
   onSaveSupplier,
   onDeleteSupplier
@@ -31,6 +36,30 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<Omit<Supplier, 'id'>>(EMPTY_FORM);
+  const [query, setQuery] = useState('');
+  const isRetail = isRetailSupplierDirectoryEnabled(businessType);
+
+  const linkedItems = useMemo(() => {
+    const grouped = new Map<string, StockItem[]>();
+    items.forEach(item => {
+      if (!item.supplierId) return;
+      const list = grouped.get(item.supplierId) ?? [];
+      list.push(item);
+      grouped.set(item.supplierId, list);
+    });
+    return grouped;
+  }, [items]);
+
+  const visibleSuppliers = useMemo(() => {
+    if (!isRetail || !query.trim()) return suppliers;
+    const needle = query.trim().toLowerCase();
+    return suppliers.filter(supplier => {
+      const names = [supplier.name, supplier.category, supplier.contactPerson, supplier.email]
+        .filter(Boolean).join(' ').toLowerCase();
+      const assigned = (linkedItems.get(supplier.id) ?? []).map(item => item.name).join(' ').toLowerCase();
+      return names.includes(needle) || assigned.includes(needle);
+    });
+  }, [isRetail, linkedItems, query, suppliers]);
 
   const openAdd = () => {
     setEditingId(null);
@@ -73,13 +102,18 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
             <span>{t('admin:suppliers.screen.title')}</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            {t('admin:suppliers.screen.subtitle')}
+            {isRetail
+              ? t(getBusinessTypeCopyKey(businessType, 'suppliers.screenSubtitle'))
+              : t('admin:suppliers.screen.subtitle')}
           </p>
         </div>
         {canManage && (
           <button
             onClick={openAdd}
-            className="h-9 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            data-testid="supplier-add-button"
+            className={`${isRetail
+              ? 'retail-primary'
+              : 'h-9 rounded-lg bg-slate-900 hover:bg-slate-800 text-white'} px-3.5 text-xs font-semibold flex items-center gap-1.5 transition-colors`}
           >
             <Plus className="w-3.5 h-3.5 text-amber-400" />
             <span>{t('admin:suppliers.button.add')}</span>
@@ -87,10 +121,28 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
         )}
       </div>
 
-      {suppliers.length === 0 ? (
+      {isRetail && (
+        <div className="relative">
+          <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            data-testid="retail-supplier-search"
+            placeholder={t(getBusinessTypeCopyKey(businessType, 'suppliers.searchPlaceholder'))}
+            className="retail-input w-full ps-9 pe-3 text-xs"
+          />
+        </div>
+      )}
+
+      {visibleSuppliers.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
           <Truck className="w-8 h-8 text-slate-300 mx-auto mb-3" />
-          <p className="text-sm font-semibold text-slate-700">{t('admin:suppliers.empty.title')}</p>
+          <p className="text-sm font-semibold text-slate-700">
+            {isRetail && query.trim()
+              ? t(getBusinessTypeCopyKey(businessType, 'suppliers.noMatches'), { query: query.trim() })
+              : t('admin:suppliers.empty.title')}
+          </p>
           <p className="text-xs text-slate-500 mt-1">
             {canManage ? t('admin:suppliers.empty.manageHint') : t('admin:suppliers.empty.readOnlyHint')}
           </p>
@@ -105,16 +157,31 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {suppliers.map(sup => (
+          {visibleSuppliers.map(sup => {
+            const assigned = linkedItems.get(sup.id) ?? [];
+            return (
             <div
               key={sup.id}
-              className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 transition-colors"
+              data-testid={`supplier-card-${sup.id}`}
+              className={isRetail
+                ? 'retail-card p-5 shadow-xs flex flex-col justify-between'
+                : 'bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 transition-colors'}
             >
               <div>
                 <div className="flex items-start justify-between gap-2 mb-2">
                   <div className="min-w-0">
                     <h3 className="text-base font-bold text-slate-900 truncate">{sup.name}</h3>
-                    <div className="text-xs font-medium text-amber-600">{sup.category}</div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-medium text-amber-600">{sup.category}</span>
+                      {isRetail && (
+                        <span
+                          data-testid={`supplier-linked-count-${sup.id}`}
+                          className="retail-chip"
+                        >
+                          {t('admin:suppliers.retail.linkedCount', { count: assigned.length })}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     {canManage && (
@@ -189,6 +256,36 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
                 </div>
               </div>
 
+              {isRetail && (
+                <div
+                  data-testid={`supplier-linked-items-${sup.id}`}
+                  className="mt-4 rounded-xl border border-slate-100 bg-slate-50/70 p-3"
+                >
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    {t('admin:suppliers.retail.linkedItems')}
+                  </p>
+                  {assigned.length === 0 ? (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {t('admin:suppliers.retail.noLinkedItems')}
+                    </p>
+                  ) : (
+                    <ul className="mt-2 space-y-1">
+                      {assigned.slice(0, 5).map(item => (
+                        <li key={item.id} className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="truncate font-medium text-slate-800">{item.name}</span>
+                          <span className="shrink-0 font-mono text-slate-500">{item.currentStock} {item.unit}</span>
+                        </li>
+                      ))}
+                      {assigned.length > 5 && (
+                        <li className="text-[11px] text-slate-500">
+                          {t('admin:suppliers.retail.moreItems', { count: assigned.length - 5 })}
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                </div>
+              )}
+
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-2">
                 <a
                   href={`tel:${sup.phone}`}
@@ -208,7 +305,8 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
                 </a>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -238,6 +336,7 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
                     type="text"
                     value={form.name}
                     onChange={e => setField('name', e.target.value)}
+                    data-testid="supplier-name-input"
                     placeholder={t('admin:suppliers.placeholder.name')}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                     required
@@ -249,6 +348,7 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
                     type="text"
                     value={form.category}
                     onChange={e => setField('category', e.target.value)}
+                    data-testid="supplier-category-input"
                     placeholder={t('admin:suppliers.placeholder.category')}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
                   />
@@ -333,6 +433,7 @@ export const SuppliersScreen: React.FC<SuppliersScreenProps> = ({
                 </button>
                 <button
                   type="submit"
+                  data-testid="supplier-submit"
                   className="h-10 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5 text-amber-400" />

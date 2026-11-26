@@ -9,7 +9,9 @@ import {
   defaultViewForBusinessType,
   blockedViewFallbackForBusinessType,
   isBusinessTypeEnabled,
-  isViewAllowedForBusinessType
+  isViewAllowedForBusinessType,
+  isRetailSupplierDirectoryEnabled,
+  isRetailPosTeamEnabled
 } from '../src/businessTypes';
 import { canAccessView } from '../src/services/permissions';
 import { createSupermarketDemoProducts, getCatalogCategories, SUPERMARKET_CATEGORIES } from '../src/data/supermarketSeed';
@@ -49,6 +51,19 @@ test('supermarket view allow-list blocks cafe-only views and keeps retail views'
   assert.equal(isViewAllowedForBusinessType('supermarket', 'stock'), true);
   assert.equal(canAccessView('staff', 'take', 'supermarket'), false);
   assert.equal(canAccessView('staff', 'stock', 'supermarket'), true);
+});
+
+test('retail supplier directory and POS team copy stay supermarket-only', () => {
+  assert.equal(isRetailSupplierDirectoryEnabled('supermarket'), true);
+  assert.equal(isRetailSupplierDirectoryEnabled('retail'), true);
+  assert.equal(isRetailSupplierDirectoryEnabled('coffee_shop'), false);
+  assert.equal(isRetailSupplierDirectoryEnabled('restaurant'), false);
+  assert.equal(isRetailSupplierDirectoryEnabled(undefined), false);
+
+  assert.equal(isRetailPosTeamEnabled('supermarket'), true);
+  assert.equal(isRetailPosTeamEnabled('coffee_shop'), false);
+  assert.equal(isRetailPosTeamEnabled('restaurant'), false);
+  assert.equal(isRetailPosTeamEnabled(undefined), false);
 });
 
 test('cafe and legacy tenants retain cafe view access', () => {

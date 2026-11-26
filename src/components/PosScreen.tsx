@@ -42,9 +42,35 @@ import { PosReceipt } from './PosReceipt';
 import { PosSettingsPanel, type PosSettingsDraft } from './PosSettingsPanel';
 import { PosCashDrawerPanel } from './PosCashDrawerPanel';
 import { PosZReport } from './PosZReport';
-import type { ReceiptPaper, ReceiptSnapshot, ZReport, ZReportPaper } from '../types/pos';
+import type {
+  PosOfflineCache,
+  PosOutboxAuthMeta,
+  PosOutboxEntry,
+  PosOutboxPriceSnapshot,
+  ReceiptPaper,
+  ReceiptSnapshot,
+  ZReport,
+  ZReportPaper
+} from '../types/pos';
+import type { StockItem } from '../types/stock';
+import { IndexedDBService } from '../services/indexedDBService';
+import {
+  POS_OUTBOX_TAG,
+  POS_SYNC_MESSAGE,
+  classifyPosSyncError,
+  isSessionUsableForOutbox,
+  loadPosOutbox,
+  migrateLegacyPosOutbox,
+  posOutboxScope,
+  posOutboxStoragePrefix,
+  savePosOutbox,
+  sortPosOutboxEntries
+} from '../services/posOutbox';
 import { clearReceiptPaper, loadReceiptPaper, saveReceiptPaper } from '../services/receiptSettings';
 import { normalizeRole } from '../services/permissions';
+import { pinRoleLabelKey } from '../../shared/pinRoles';
+import { getBusinessType, getBusinessTypeCopyKey } from '../businessTypes';
+import { isSafeItemImageUrl } from '../../shared/itemImage';
 import { localizedProductName, translateCategory, translateUnit } from '../i18n/lookup';
 
 type PaymentMethod = 'cash' | 'card' | 'other' | 'store_credit';
@@ -104,24 +130,10 @@ interface VoidedLine {
   reason: string;
   by: string;
   at: string;
+  unitPriceMinor: number;
 }
 
-interface PendingPosSale {
-  id: string;
-  clientSaleId: string;
-  deviceId: string;
-  deviceSequence: number;
-  tenantId: string;
-  branchId: string;
-  registerSessionId: string;
-  input: PosSalePostInput;
-  timestamp: string;
-  status: 'pending' | 'syncing' | 'failed';
-  error?: string;
-  retryCount: number;
-}
-
-const OFFLINE_QUEUE_KEY = 'nilelink.pos.offline_queue';
+type PendingPosSale = PosOutboxEntry;
 
 /** Parses "1", "0.5" or "0,25" into integer milli-quantities without floats. */
 function parseQuantityMilli(value: string): number | null {
@@ -137,6 +149,33 @@ function displayQuantity(milli: number): string {
   const fraction = milli % 1_000;
   if (fraction === 0) return String(whole);
   return `${whole}.${String(fraction).padStart(3, '0').replace(/0+$/, '')}`;
+}
+
+/** Barcode/SKU strings get exact-only handling; plain names keep fuzzy add. */
+function isLikelyProductCode(value: string): boolean {
+  const compact = value.replace(/[\s-]+/g, '');
+  return /^\d{4,}$/.test(compact) || /^(?=.*\d)[A-Za-z0-9][A-Za-z0-9._/]{2,}$/.test(compact);
+}
+
+/** Converts a server-resolved inventory item into the minimal till catalog shape. */
+function posItemFromStockItem(item: StockItem): PosCatalogItem {
+  return {
+    id: item.id,
+    name: item.name,
+    nameEn: item.nameEn,
+    nameAr: item.nameAr,
+    brand: item.brand,
+    imageUrl: item.imageUrl,
+    category: item.category || '',
+    unit: item.unit || 'piece',
+    currentStock: item.currentStock,
+    sku: item.sku,
+    barcode: item.barcode,
+    barcodes: item.barcodes,
+    sellPriceMinor: Number.isSafeInteger(item.sellPriceMinor) ? item.sellPriceMinor as number : null,
+    taxRateBps: Number.isSafeInteger(item.taxRateBps) ? item.taxRateBps as number : 0,
+    taxInclusive: item.taxInclusive === true
+  };
 }
 
 /** Client-side estimate of a refund, matching the server's breakdown maths. */
@@ -175,6 +214,23 @@ function getDeviceId(tenantId: string, branchId: string): string {
   }
 }
 
+type PosTileSize = 'compact' | 'comfortable' | 'large';
+
+const POS_TILE_SIZES: readonly PosTileSize[] = ['compact', 'comfortable', 'large'];
+
+function posTileSizeKey(tenantId: string): string {
+  return `nilelink.pos.tileSize.${tenantId}`;
+}
+
+function loadPosTileSize(tenantId: string): PosTileSize {
+  try {
+    const raw = window.localStorage.getItem(posTileSizeKey(tenantId));
+    return POS_TILE_SIZES.find(size => size === raw) ?? 'comfortable';
+  } catch {
+    return 'comfortable';
+  }
+}
+
 export interface PosScreenProps {
   cafeName: string;
   tenantId: string;
@@ -185,6 +241,10 @@ export interface PosScreenProps {
   onCreateProduct?: (barcode: string) => void;
   onShowToast?: (message: string, type?: 'ok' | 'err') => void;
   userRole?: string | null;
+  businessType?: string | null;
+  /** Sales-history refund entry point: opens the existing PIN-approved refund flow. */
+  initialRefundSaleId?: string | null;
+  onInitialRefundConsumed?: () => void;
   /** Reports the active PIN session so the shell can lock to that cashier. */
   onSessionRoleChange?: (role: string | null) => void;
 }
@@ -199,11 +259,21 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   onCreateProduct,
   onShowToast,
   userRole,
+  businessType = 'coffee_shop',
+  initialRefundSaleId,
+  onInitialRefundConsumed,
   onSessionRoleChange
 }) => {
   const { t, language, formatCurrencyMinor } = useI18n();
+  const isSupermarket = getBusinessType(businessType) === 'supermarket';
+  const [tileSize, setTileSize] = useState<PosTileSize>(() => loadPosTileSize(tenantId));
   const searchRef = useRef<HTMLInputElement>(null);
   const scannerInputRef = useRef<HTMLInputElement>(null);
+  const catalogRefreshTimerRef = useRef<number | null>(null);
+  const catalogRefreshGenerationRef = useRef(0);
+  const sessionRef = useRef<PosCashierSession | null>(null);
+  const registerSessionIdRef = useRef('');
+  const syncOfflineSalesRef = useRef<() => Promise<void>>(async () => undefined);
 
   // Auth / session state
   const [pin, setPin] = useState('');
@@ -213,9 +283,12 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
   // Catalog & cart
   const [catalog, setCatalog] = useState<PosCatalogItem[]>([]);
+  /** Items resolved from the server after the register opened but missing from its snapshot. */
+  const [scannedItems, setScannedItems] = useState<PosCatalogItem[]>([]);
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [customer, setCustomer] = useState('');
   const [heldSales, setHeldSales] = useState<HeldSale[]>([]);
   const [unknownBarcode, setUnknownBarcode] = useState('');
 
@@ -280,6 +353,20 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [deviceId] = useState(() => getDeviceId(tenantId, branchId));
   const [deviceSequence, setDeviceSequence] = useState(0);
+  const outboxScope = useMemo(
+    () => posOutboxScope(tenantId, branchId, deviceId),
+    [tenantId, branchId, deviceId]
+  );
+  const outboxStoragePrefix = useMemo(
+    () => posOutboxStoragePrefix(tenantId, branchId, deviceId),
+    [tenantId, branchId, deviceId]
+  );
+  const posCacheKey = useMemo(
+    () => `nilelink.pos.cache.${tenantId}.${branchId}.${deviceId}`,
+    [tenantId, branchId, deviceId]
+  );
+  sessionRef.current = session;
+  registerSessionIdRef.current = registerSessionId;
   const [qtyModal, setQtyModal] = useState<{ open: boolean; item: PosCatalogItem | null; qty: string }>({ open: false, item: null, qty: '1' });
   const [weightModal, setWeightModal] = useState<{ open: boolean; item: PosCatalogItem | null; weight: string }>({ open: false, item: null, weight: '' });
 
@@ -323,6 +410,31 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     document.addEventListener('fullscreenchange', updateFullscreen);
     return () => document.removeEventListener('fullscreenchange', updateFullscreen);
   }, []);
+
+  useEffect(() => {
+    setTileSize(loadPosTileSize(tenantId));
+  }, [tenantId]);
+
+  const selectTileSize = (next: PosTileSize) => {
+    setTileSize(next);
+    try {
+      window.localStorage.setItem(posTileSizeKey(tenantId), next);
+    } catch {
+      // Storage can be disabled; the in-memory choice still applies.
+    }
+  };
+
+  useEffect(() => () => {
+    if (catalogRefreshTimerRef.current !== null) window.clearTimeout(catalogRefreshTimerRef.current);
+  }, []);
+
+  // A pending refresh must never repopulate the till after a cashier switch or
+  // register change with the previous session's catalog.
+  useEffect(() => {
+    if (catalogRefreshTimerRef.current !== null) window.clearTimeout(catalogRefreshTimerRef.current);
+    catalogRefreshTimerRef.current = null;
+    catalogRefreshGenerationRef.current += 1;
+  }, [session?.token, registerSessionId]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -371,113 +483,217 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [session, registerSessionId, cart, isPaymentOpen, isRefundOpen, scannerOpen]);
 
+  const authMetaFromSession = (
+    activeSession: PosCashierSession | null
+  ): PosOutboxAuthMeta | null => {
+    if (!activeSession) return null;
+    return {
+      cashierId: activeSession.user.id,
+      cashierName: activeSession.user.name,
+      role: activeSession.user.role,
+      tokenExpiresAt: activeSession.expiresAt
+    };
+  };
+
   useEffect(() => {
     const handleOnline = () => {
       setIsOffline(false);
-      void syncOfflineSales();
+      void syncOfflineSalesRef.current();
     };
     const handleOffline = () => setIsOffline(true);
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    const loadQueue = () => {
-      try {
-        const raw = window.localStorage.getItem(OFFLINE_QUEUE_KEY);
-        if (raw) setOfflineSales(JSON.parse(raw));
-        else setOfflineSales([]);
-      } catch {
-        setOfflineSales([]);
+    const loadQueue = async () => {
+      const existing = await loadPosOutbox(outboxScope, outboxStoragePrefix);
+      const byId = new Map(existing.map(entry => [entry.id, entry]));
+      const legacy = migrateLegacyPosOutbox(authMetaFromSession(sessionRef.current), deviceId);
+      let changed = false;
+      for (const entry of legacy) {
+        if (byId.has(entry.id)) continue;
+        byId.set(entry.id, entry);
+        changed = true;
       }
+      if (changed) {
+        await savePosOutbox(outboxScope, outboxStoragePrefix, [...byId.values()]);
+      }
+      setOfflineSales(sortPosOutboxEntries([...byId.values()]));
     };
-    loadQueue();
+    void loadQueue();
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
+  }, [deviceId, outboxScope, outboxStoragePrefix]);
 
-  const readOfflineQueue = (): PendingPosSale[] => {
-    try {
-      const raw = window.localStorage.getItem(OFFLINE_QUEUE_KEY);
-      if (!raw) return [];
-      return JSON.parse(raw);
-    } catch {
-      return [];
-    }
-  };
+  const registerPosBackgroundSync = useCallback(() => {
+    if (!isSupermarket || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    void navigator.serviceWorker.getRegistration().then(registration => {
+      const worker = registration as ServiceWorkerRegistration & {
+        sync?: { register: (tag: string) => Promise<void> };
+      };
+      if (worker?.sync) void worker.sync.register(POS_OUTBOX_TAG).catch(() => undefined);
+    }).catch(() => undefined);
+  }, [isSupermarket]);
 
-  const writeOfflineQueue = (queue: PendingPosSale[]): void => {
-    try {
-      window.localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
-    } catch {
-      // Storage is unavailable (private mode or quota); keep the queue in memory.
-    }
-    setOfflineSales(queue);
-  };
+  const readOfflineQueue = useCallback(async (): Promise<PendingPosSale[]> => {
+    return sortPosOutboxEntries(await loadPosOutbox(outboxScope, outboxStoragePrefix));
+  }, [outboxScope, outboxStoragePrefix]);
 
-  const syncOfflineSales = async (): Promise<void> => {
-    if (!session || !registerSessionId) return;
+  const writeOfflineQueue = useCallback(async (queue: PendingPosSale[]): Promise<void> => {
+    const sorted = sortPosOutboxEntries(queue);
+    await savePosOutbox(outboxScope, outboxStoragePrefix, sorted);
+    setOfflineSales(sorted);
+  }, [outboxScope, outboxStoragePrefix]);
+
+  const markNeedsReauth = useCallback(async (
+    activeSession: PosCashierSession | null,
+    activeRegisterSessionId: string
+  ): Promise<void> => {
+    const queue = await readOfflineQueue();
+    let changed = false;
+    const next = queue.map(sale => {
+      if (isSessionUsableForOutbox(activeSession, activeRegisterSessionId, sale)) return sale;
+      if (sale.status !== 'pending' && sale.status !== 'failed' && sale.status !== 'syncing') return sale;
+      changed = true;
+      return {
+        ...sale,
+        status: 'needs_reauth' as const,
+        errorCode: 'pos_reauth_required',
+        error: t('app:pos.offlineReauthRequired', {
+          name: sale.auth.cashierName || t('app:pos.cashier')
+        })
+      };
+    });
+    if (changed) await writeOfflineQueue(next);
+  }, [readOfflineQueue, writeOfflineQueue, t]);
+
+  const syncOfflineSales = async (
+    activeSession: PosCashierSession | null = sessionRef.current,
+    activeRegisterSessionId: string = registerSessionIdRef.current
+  ): Promise<void> => {
     if (syncingOffline) return;
+    if (!StorageService.isOnline()) {
+      setIsOffline(true);
+      return;
+    }
+    const initialQueue = await readOfflineQueue();
+    if (initialQueue.length === 0) return;
+
     setSyncingOffline(true);
     try {
-      let queue = readOfflineQueue();
-      const pending = queue.filter(s => s.status === 'pending' || s.status === 'failed');
-      if (pending.length === 0) return;
+      for (const sale of initialQueue) {
+        const queue = await readOfflineQueue();
+        const current = queue.find(entry => entry.id === sale.id);
+        if (!current) continue;
+        if (current.status === 'needs_review') break;
 
-      for (const sale of pending) {
-        queue = readOfflineQueue();
-        const current = queue.find(s => s.id === sale.id);
-        if (!current || (current.status !== 'pending' && current.status !== 'failed')) continue;
+        if (!activeSession || !isSessionUsableForOutbox(activeSession, activeRegisterSessionId, current)) {
+          await markNeedsReauth(activeSession, activeRegisterSessionId);
+          break;
+        }
 
-        const updating: PendingPosSale = { ...current, status: 'syncing', error: undefined };
-        writeOfflineQueue(queue.map(s => s.id === current.id ? updating : s));
+        // Short-lived manager approval tokens are intentionally not persisted.
+        if (current.approval?.requiresReapprovalOnReconnect) {
+          await writeOfflineQueue(queue.map(entry => entry.id === current.id ? {
+            ...entry,
+            status: 'needs_review',
+            errorCode: 'pos_offline_approval_required',
+            error: t('app:pos.offlineApprovalRequired')
+          } : entry));
+          break;
+        }
+
+        const updating: PendingPosSale = {
+          ...current,
+          status: 'syncing',
+          error: undefined,
+          errorCode: undefined
+        };
+        await writeOfflineQueue(queue.map(entry => entry.id === current.id ? updating : entry));
 
         try {
-          await ApiService.postPosSale(session.token, {
-            ...current.input,
-            saleId: current.clientSaleId,
-            deviceSequence: current.deviceSequence
-          });
-          queue = readOfflineQueue();
-          writeOfflineQueue(queue.filter(s => s.id !== current.id));
+          await ApiService.postPosSale(activeSession.token, current.input);
+          const afterSuccess = await readOfflineQueue();
+          await writeOfflineQueue(afterSuccess.filter(entry => entry.id !== current.id));
           onShowToast?.(t('app:pos.saleSynced'), 'ok');
         } catch (reason) {
-          const msg = reason instanceof Error ? reason.message : t('app:pos.syncFailed');
-          queue = readOfflineQueue();
-          writeOfflineQueue(queue.map(s => s.id === current.id
-            ? { ...s, status: 'failed', error: msg, retryCount: (s.retryCount || 0) + 1 }
-            : s));
+          const failure = classifyPosSyncError(reason);
+          const message = failure.status === 'needs_reauth'
+            ? t('app:pos.offlineReauthRequired', { name: current.auth.cashierName || t('app:pos.cashier') })
+            : failure.status === 'needs_review'
+              ? t('app:pos.offlineNeedsReview')
+              : reason instanceof Error ? reason.message : t('app:pos.syncFailed');
+          const afterFailure = await readOfflineQueue();
+          await writeOfflineQueue(afterFailure.map(entry => entry.id === current.id ? {
+            ...entry,
+            status: failure.status,
+            errorCode: failure.code,
+            error: message,
+            retryCount: failure.retryable ? entry.retryCount + 1 : entry.retryCount
+          } : entry));
+          // Device sequence is strictly monotonic: never let a later sale pass
+          // an earlier one that the ledger rejected.
+          if (!failure.retryable || !StorageService.isOnline()) break;
         }
       }
     } finally {
       setSyncingOffline(false);
     }
   };
+  syncOfflineSalesRef.current = syncOfflineSales;
 
-  const retryOfflineSale = (saleId: string) => {
-    void syncOfflineSales();
+  useEffect(() => {
+    if (!isSupermarket || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data?.type === POS_SYNC_MESSAGE) void syncOfflineSalesRef.current();
+    };
+    navigator.serviceWorker.addEventListener('message', handleMessage);
+    registerPosBackgroundSync();
+    return () => navigator.serviceWorker.removeEventListener('message', handleMessage);
+  }, [isSupermarket, registerPosBackgroundSync]);
+
+  const retryOfflineSale = async (saleId: string) => {
+    const queue = await readOfflineQueue();
+    const next = queue.map(sale => sale.id === saleId && sale.status !== 'needs_review' ? {
+      ...sale,
+      status: 'pending' as const,
+      error: undefined,
+      errorCode: undefined
+    } : sale);
+    await writeOfflineQueue(next);
+    await syncOfflineSales();
   };
 
-  const discardOfflineSale = (saleId: string) => {
-    const queue = readOfflineQueue();
-    writeOfflineQueue(queue.filter(s => s.id !== saleId));
+  const discardOfflineSale = async (saleId: string) => {
+    const queue = await readOfflineQueue();
+    await writeOfflineQueue(queue.filter(sale => sale.id !== saleId));
   };
 
   const searchIndex = useMemo(() => new ProductSearchIndex(catalog), [catalog]);
   const filteredItems = useMemo(
-    () => searchIndex.search(query, 60).map(result => result.item).filter(item => !activeCategory || item.category === activeCategory),
+    () => searchIndex.search(query, 60, item => !activeCategory || item.category === activeCategory)
+      .map(result => result.item),
     [query, searchIndex, activeCategory]
   );
 
+  // Map lookup keeps cart totals O(lines) even with a 50,000-product catalog.
+  const catalogById = useMemo(() => {
+    const byId = new Map<string, PosCatalogItem>();
+    for (const item of catalog) byId.set(item.id, item);
+    for (const item of scannedItems) byId.set(item.id, item);
+    return byId;
+  }, [catalog, scannedItems]);
+
   // Cart math (server computes authoritative totals; client shows draft only)
   const cartLines = useMemo(() => cart.map(line => {
-    const item = catalog.find(product => product.id === line.itemId);
+    const item = catalogById.get(line.itemId);
     if (!item || item.sellPriceMinor == null || !Number.isSafeInteger(item.sellPriceMinor)) return null;
     const basePrice = line.priceOverrideMinor ?? item.sellPriceMinor;
     return { item, line, basePrice };
-  }).filter((x): x is { item: PosCatalogItem; line: CartLine; basePrice: number } => x !== null), [cart, catalog]);
+  }).filter((x): x is { item: PosCatalogItem; line: CartLine; basePrice: number } => x !== null), [cart, catalogById]);
 
   const lineTotals = useMemo(() => cartLines.map(entry => ({
     ...calculateSaleLineTotals(
@@ -558,6 +774,68 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   }, [paymentLines, totals.totalMinor]);
 
   const money = (minor: number) => formatCurrencyMinor(minor, currency);
+  const customerLabel = t(getBusinessTypeCopyKey(businessType, 'history.sales.pos.customer'));
+  const customerPlaceholder = t(getBusinessTypeCopyKey(businessType, 'history.sales.pos.customerPlaceholder'));
+
+  // A full 50k catalog refresh is useful but must not sit between a sale and
+  // the next scan. Coalesce refreshes and run them after the till is interactive.
+  const scheduleCatalogRefresh = useCallback(() => {
+    if (!session || !registerSessionId) return;
+    const generation = ++catalogRefreshGenerationRef.current;
+    if (catalogRefreshTimerRef.current !== null) window.clearTimeout(catalogRefreshTimerRef.current);
+    catalogRefreshTimerRef.current = window.setTimeout(() => {
+      catalogRefreshTimerRef.current = null;
+      void ApiService.getPosCatalog(session.token, tenantId, branchId, registerSessionId)
+        .then(products => {
+          if (generation === catalogRefreshGenerationRef.current) setCatalog(products);
+        })
+        .catch(() => undefined);
+    }, 800);
+  }, [session, registerSessionId, tenantId, branchId]);
+
+  /** Exact normalized code first, then the server's indexed code table. */
+  const resolveScannedCode = useCallback(async (code: string): Promise<PosCatalogItem | null> => {
+    const local = searchIndex.lookupCode(code);
+    if (local) return local;
+    if (!isSupermarket || !session || !StorageService.isOnline()) return null;
+    try {
+      const serverItem = await ApiService.lookupInventoryCode(tenantId, code, session.token);
+      if (!serverItem) return null;
+      const posItem = posItemFromStockItem(serverItem);
+      if (!catalogById.has(posItem.id)) {
+        setScannedItems(current => current.some(item => item.id === posItem.id) ? current : [...current, posItem]);
+      }
+      return posItem;
+    } catch {
+      return null;
+    }
+  }, [searchIndex, isSupermarket, session, tenantId, catalogById]);
+
+  const handleSearchEnter = async (event: React.KeyboardEvent<HTMLInputElement>): Promise<void> => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const scanned = query.trim();
+    if (!scanned) return;
+    setUnknownBarcode('');
+    const match = await resolveScannedCode(scanned);
+    if (match) {
+      addItem(match);
+      return;
+    }
+    // Never add a fuzzy first result for something that looks like a barcode;
+    // that silently charges the wrong product when a scan is misread.
+    if (isLikelyProductCode(scanned)) {
+      setUnknownBarcode(scanned);
+      setError(t('app:pos.unknownBarcode'));
+      return;
+    }
+    const fuzzyMatch = filteredItems[0];
+    if (fuzzyMatch) addItem(fuzzyMatch);
+    else {
+      setUnknownBarcode(scanned);
+      setError(t('app:pos.unknownBarcode'));
+    }
+  };
 
   // Permissions follow the POS cashier session, not the owner signed in to the
   // back office: an owner can hand the till to a cashier with a PIN.
@@ -583,12 +861,30 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
   // ---- Session / register ----
 
-  const loadPosSettings = async (token: string) => {
+  const loadPosSettings = async (token: string): Promise<PosSettings | null> => {
     try {
-      setSettings(await ApiService.getPosSettings(token, tenantId, branchId));
+      const loaded = await ApiService.getPosSettings(token, tenantId, branchId);
+      setSettings(loaded);
+      return loaded;
     } catch {
       // Keep the built-in 10% ceiling when the settings call is unavailable.
+      return null;
     }
+  };
+
+  const cachePosSnapshot = async (
+    snapshotRegisterSessionId: string,
+    products: PosCatalogItem[],
+    loadedSettings: PosSettings | null
+  ) => {
+    if (!isSupermarket || !snapshotRegisterSessionId) return;
+    const snapshot: PosOfflineCache = {
+      registerSessionId: snapshotRegisterSessionId,
+      catalog: products,
+      settings: loadedSettings,
+      capturedAt: new Date().toISOString()
+    };
+    await IndexedDBService.savePosCache(posCacheKey, snapshot);
   };
 
   const loadRegisters = async (activeSession: PosCashierSession) => {
@@ -599,16 +895,34 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       const active = available.find(register => register.open && register.registerSessionId);
       if (active?.registerSessionId) {
         setRegisterSessionId(active.registerSessionId);
+        registerSessionIdRef.current = active.registerSessionId;
         const products = await ApiService.getPosCatalog(
           activeSession.token, tenantId, branchId, active.registerSessionId
         );
         setCatalog(products);
-        await loadPosSettings(activeSession.token);
+        const loadedSettings = await loadPosSettings(activeSession.token);
+        await cachePosSnapshot(active.registerSessionId, products, loadedSettings);
+        void syncOfflineSales(activeSession, active.registerSessionId);
       } else {
         setRegisterSessionId('');
+        registerSessionIdRef.current = '';
         setCatalog([]);
+        setScannedItems([]);
       }
     } catch (reason) {
+      const cached = isSupermarket
+        ? await IndexedDBService.getPosCache<PosOfflineCache>(posCacheKey)
+        : null;
+      if (cached?.catalog.length) {
+        setRegisterSessionId(cached.registerSessionId);
+        registerSessionIdRef.current = cached.registerSessionId;
+        setCatalog(cached.catalog as PosCatalogItem[]);
+        setScannedItems([]);
+        if (cached.settings) setSettings(cached.settings);
+        setError(t('app:pos.offlineUsingCachedCatalog'));
+        void syncOfflineSales(activeSession, cached.registerSessionId);
+        return;
+      }
       setError(reason instanceof Error ? reason.message : t('app:pos.loadFailed'));
     }
   };
@@ -648,9 +962,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         tenantId, branchId, openingFloatMinor
       });
       setRegisterSessionId(opened.id);
+      registerSessionIdRef.current = opened.id;
       setRegisters(await ApiService.listPosRegisters(session.token, tenantId, branchId));
-      setCatalog(await ApiService.getPosCatalog(session.token, tenantId, branchId, opened.id));
-      await loadPosSettings(session.token);
+      const products = await ApiService.getPosCatalog(session.token, tenantId, branchId, opened.id);
+      setCatalog(products);
+      const loadedSettings = await loadPosSettings(session.token);
+      await cachePosSnapshot(opened.id, products, loadedSettings);
+      void syncOfflineSales(session, opened.id);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t('app:pos.registerOpenFailed'));
     } finally {
@@ -663,6 +981,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     blindCount: boolean
   ): Promise<boolean> => {
     if (!session) return false;
+    const pendingForRegister = offlineSales.filter(
+      sale => sale.registerSessionId === registerSessionId && sale.status !== 'syncing'
+    );
+    if (pendingForRegister.length > 0) {
+      setDrawerError(t('app:pos.closeBlockedPendingSales'));
+      return false;
+    }
     setDrawerBusy(true);
     setDrawerError('');
     try {
@@ -731,14 +1056,16 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       onShowToast?.(t('app:pos.negativeStockWarning', { item: localizedProductName(item, language) }), 'err');
     }
     setError('');
-    const existing = cart.find(line => line.itemId === item.id);
-    if (existing) {
-      setCart(current => current.map(line =>
-        line.itemId === item.id ? { ...line, quantityMilli: line.quantityMilli + 1_000 } : line
-      ));
-    } else {
-      setCart([...cart, { id: crypto.randomUUID(), itemId: item.id, quantityMilli: 1_000, priceOverrideMinor: null, note: null }]);
-    }
+    // Functional updates keep rapid wedge/camera scans from overwriting each other.
+    setCart(current => {
+      const existing = current.some(line => line.itemId === item.id);
+      if (existing) {
+        return current.map(line =>
+          line.itemId === item.id ? { ...line, quantityMilli: line.quantityMilli + 1_000 } : line
+        );
+      }
+      return [...current, { id: crypto.randomUUID(), itemId: item.id, quantityMilli: 1_000, priceOverrideMinor: null, note: null }];
+    });
     setQuery('');
     requestAnimationFrame(() => searchRef.current?.focus());
   };
@@ -750,14 +1077,15 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     }
     if (qtyMilli <= 0) return;
     setError('');
-    const existing = cart.find(line => line.itemId === item.id);
-    if (existing) {
-      setCart(current => current.map(line =>
-        line.itemId === item.id ? { ...line, quantityMilli: line.quantityMilli + qtyMilli } : line
-      ));
-    } else {
-      setCart([...cart, { id: crypto.randomUUID(), itemId: item.id, quantityMilli: qtyMilli, priceOverrideMinor: null, note: null }]);
-    }
+    setCart(current => {
+      const existing = current.some(line => line.itemId === item.id);
+      if (existing) {
+        return current.map(line =>
+          line.itemId === item.id ? { ...line, quantityMilli: line.quantityMilli + qtyMilli } : line
+        );
+      }
+      return [...current, { id: crypto.randomUUID(), itemId: item.id, quantityMilli: qtyMilli, priceOverrideMinor: null, note: null }];
+    });
     setQuery('');
     requestAnimationFrame(() => searchRef.current?.focus());
   };
@@ -916,6 +1244,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         itemName: entry.item.name,
         quantityMilli: entry.line.quantityMilli,
         reason,
+        unitPriceMinor: entry.item.sellPriceMinor ?? 0,
         by: session?.user.name ?? '',
         at: new Date().toISOString()
       }, ...current]);
@@ -953,16 +1282,75 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     if (!session || !registerSessionId || cart.length === 0 || totals.totalMinor <= 0) return;
     setIsBusy(true);
     setError('');
+    const seqKey = `nilelink.pos.sequence.${tenantId}.${branchId}.${deviceId}`;
+    let sequence = 0;
+    let clientSaleId = '';
+    let input: PosSalePostInput | null = null;
+
+    const queueOfflineSale = async (): Promise<boolean> => {
+      if (!input || !session) return false;
+      const auth = authMetaFromSession(session);
+      if (!auth) return false;
+      const pricing: PosOutboxPriceSnapshot[] = cart.map(line => {
+        const item = catalogById.get(line.itemId);
+        return {
+          itemId: line.itemId,
+          sellPriceMinor: item?.sellPriceMinor ?? null,
+          taxRateBps: item?.taxRateBps ?? 0,
+          taxInclusive: item?.taxInclusive ?? false
+        };
+      });
+      const pending: PendingPosSale = {
+        schemaVersion: 1,
+        id: crypto.randomUUID(),
+        clientSaleId,
+        tenantId,
+        branchId,
+        registerId: registers.find(register => register.registerSessionId === registerSessionId)?.id ?? '',
+        registerSessionId,
+        deviceId,
+        deviceSequence: sequence,
+        input,
+        createdAt: new Date().toISOString(),
+        status: 'pending',
+        retryCount: 0,
+        auth,
+        ...(cartDiscount?.overrideToken ? {
+          approval: {
+            permission: 'pos.discount' as const,
+            reason: cartDiscount.reason,
+            ...(cartDiscount.approvedByName ? { approvedByName: cartDiscount.approvedByName } : {}),
+            requiresReapprovalOnReconnect: true as const
+          }
+        } : {}),
+        pricing
+      };
+      const queue = await readOfflineQueue();
+      await writeOfflineQueue([...queue, pending]);
+      window.localStorage.setItem(seqKey, String(sequence));
+      registerPosBackgroundSync();
+      setDeviceSequence(sequence);
+      setCart([]);
+      setCustomer('');
+      setCartDiscount(null);
+      setVoidedLines([]);
+      setPaymentLines([{ id: crypto.randomUUID(), method: 'cash', amount: '' }]);
+      setCardConfirmed(false);
+      setIsPaymentOpen(false);
+      onShowToast?.(t('app:pos.saleSavedOffline'), 'ok');
+      return true;
+    };
+
     try {
-      const seqKey = `nilelink.pos.sequence.${tenantId}.${branchId}.${deviceId}`;
-      const sequence = Number(window.localStorage.getItem(seqKey) || 0) + 1;
-      const clientSaleId = crypto.randomUUID();
-      const input: PosSalePostInput = {
+      sequence = Number(window.localStorage.getItem(seqKey) || 0) + 1;
+      clientSaleId = crypto.randomUUID();
+      input = {
         tenantId, branchId, registerSessionId,
         saleId: clientSaleId,
         deviceId,
         deviceSequence: sequence,
         expectedTotalMinor: totals.totalMinor,
+        ...(isSupermarket && customer.trim() ? { customer: customer.trim() } : {}),
         lines: cart.map(line => ({ itemId: line.itemId, quantityMilli: line.quantityMilli })),
         payments: paymentDraft.payments,
         ...(cartDiscount ? {
@@ -978,34 +1366,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             itemId: voided.itemId,
             itemName: voided.itemName,
             quantityMilli: voided.quantityMilli,
-            reason: voided.reason
+            reason: voided.reason,
+            unitPriceMinor: voided.unitPriceMinor
           }))
         } : {})
       };
 
       if (!StorageService.isOnline()) {
-        window.localStorage.setItem(seqKey, String(sequence));
-        const pending: PendingPosSale = {
-          id: crypto.randomUUID(),
-          clientSaleId,
-          deviceId,
-          deviceSequence: sequence,
-          tenantId,
-          branchId,
-          registerSessionId,
-          input,
-          timestamp: new Date().toISOString(),
-          status: 'pending',
-          retryCount: 0
-        };
-        const queue = readOfflineQueue();
-        writeOfflineQueue([...queue, pending]);
-        setDeviceSequence(sequence);
-        setCart([]);
-        setPaymentLines([{ id: crypto.randomUUID(), method: 'cash', amount: '' }]);
-        setCardConfirmed(false);
-        setIsPaymentOpen(false);
-        onShowToast?.(t('app:pos.saleSavedOffline'), 'ok');
+        await queueOfflineSale();
         return;
       }
 
@@ -1045,15 +1413,19 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         voidedLines
       });
       setCart([]);
+      setCustomer('');
       setCartDiscount(null);
       setVoidedLines([]);
       setPaymentLines([{ id: crypto.randomUUID(), method: 'cash', amount: '' }]);
       setCardConfirmed(false);
       setIsPaymentOpen(false);
-      const products = await ApiService.getPosCatalog(session.token, tenantId, branchId, registerSessionId);
-      setCatalog(products);
+      scheduleCatalogRefresh();
       onShowToast?.(t('app:pos.saleComplete'), 'ok');
     } catch (reason) {
+      const failure = classifyPosSyncError(reason);
+      // A dropped response after the server accepted the sale replays safely
+      // because the outbox keeps the exact original body and sale id.
+      if (failure.code === 'pos_network_error' && await queueOfflineSale()) return;
       setError(reason instanceof Error ? reason.message : t('app:pos.saleFailed'));
     } finally {
       setIsBusy(false);
@@ -1092,6 +1464,45 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       setIsBusy(false);
     }
   };
+
+  // Sales-history "Refund" hands the receipt id to the same PIN-approved flow.
+  useEffect(() => {
+    if (!initialRefundSaleId || !session || !registerSessionId) return;
+    let active = true;
+    const saleId = initialRefundSaleId;
+    setIsBusy(true);
+    setError('');
+    ApiService.getPosSale(session.token, saleId, tenantId, branchId, registerSessionId)
+      .then(sale => {
+        if (!active) return;
+        setRefundSaleId(saleId);
+        setRefundLines(sale.lines.map(line => ({
+          saleItemId: line.id,
+          itemName: line.itemName,
+          availableMilli: line.quantityMilli,
+          quantityMilli: 0,
+          restock: true,
+          lineTotalMinor: line.totalMinor,
+          lineTaxMinor: line.taxMinor
+        })));
+        setRefundReason('');
+        setOverridePin('');
+        setIsRefundOpen(true);
+        // Clearing the prop only after the modal is open avoids cancelling the
+        // in-flight lookup through this effect's cleanup.
+        onInitialRefundConsumed?.();
+      })
+      .catch(reason => {
+        if (active) {
+          setError(reason instanceof Error ? reason.message : t('app:pos.saleNotFound'));
+          onInitialRefundConsumed?.();
+        }
+      })
+      .finally(() => {
+        if (active) setIsBusy(false);
+      });
+    return () => { active = false; };
+  }, [initialRefundSaleId, session, registerSessionId, tenantId, branchId, onInitialRefundConsumed, t]);
 
   const setRefundQuantity = (index: number, quantityMilli: number, restock: boolean) => {
     setRefundLines(current => current.map((line, i) =>
@@ -1145,8 +1556,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       setRefundReason('');
       setOverridePin('');
       setIsRefundOpen(false);
-      const products = await ApiService.getPosCatalog(session.token, tenantId, branchId, registerSessionId);
-      setCatalog(products);
+      scheduleCatalogRefresh();
       onShowToast?.(t('app:pos.refundComplete'), 'ok');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t('app:pos.refundFailed'));
@@ -1185,13 +1595,19 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
   const handleScanItem = (item: PosCatalogItem) => {
     addItem(item);
-    setScannerOpen(false);
+    // Supermarket tills keep the camera/session alive for rapid multi-item scans.
+    if (!isSupermarket) setScannerOpen(false);
   };
 
   const handleUnknownBarcode = (code: string) => {
-    setScannerOpen(false);
+    if (!isSupermarket) setScannerOpen(false);
     setUnknownBarcode(code);
     setError(t('app:pos.unknownBarcode'));
+  };
+
+  const resolveScannerCode = async (code: string): Promise<StockItem | null> => {
+    const item = await resolveScannedCode(code);
+    return item as unknown as StockItem | null;
   };
 
   // ---- Render ----
@@ -1205,19 +1621,24 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     setShowZReport(false);
     setRegisterSessionId('');
     setCatalog([]);
+    setScannedItems([]);
   };
 
   if (!session) {
     return (
       <div className="min-h-[70vh] grid place-items-center px-4">
-        <form onSubmit={signIn} className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <form onSubmit={signIn} className="w-full max-w-sm space-y-4 retail-card retail-card-link p-6 shadow-sm">
           <div>
             <p className="text-xs font-semibold uppercase text-slate-500">{t('app:pos.title')}</p>
             <h1 className="mt-1 text-xl font-bold text-slate-900">{cafeName}</h1>
           </div>
           <label className="block text-sm font-semibold text-slate-700" htmlFor="pos-pin">{t('app:pos.pinLabel')}</label>
+          {isSupermarket && (
+            <p data-testid="pos-role-pin-hint" className="-mt-2 text-xs text-slate-500">{t('app:pos.rolePinHint')}</p>
+          )}
           <input
             id="pos-pin"
+            data-testid="pos-pin-input"
             type="password"
             inputMode="numeric"
             autoComplete="off"
@@ -1226,7 +1647,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-center font-mono text-xl tracking-[0.4em]"
             ref={scannerInputRef}
           />
-          <button disabled={isBusy || pin.length < 6} className="h-12 w-full rounded-xl bg-slate-900 font-semibold text-white disabled:opacity-50">
+          <button data-testid="pos-login-submit" disabled={isBusy || pin.length < 6} className="h-12 w-full rounded-xl bg-slate-900 font-semibold text-white disabled:opacity-50">
             {isBusy ? t('app:pos.signingIn') : t('app:pos.signIn')}
           </button>
           {onExit && <button type="button" onClick={onExit} className="w-full py-2 text-sm text-slate-500">{t('app:pos.exit')}</button>}
@@ -1239,7 +1660,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     const canOpenRegister = isManagerOrAbove();
     return (
       <div className="min-h-[70vh] grid place-items-center px-4">
-        <section className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <section className="w-full max-w-lg space-y-4 retail-card retail-card-link p-6 shadow-sm">
           <div>
             <p className="text-xs font-semibold uppercase text-slate-500">{t('app:pos.registerSetup')}</p>
             <h1 className="mt-1 text-xl font-bold text-slate-900">{cafeName}</h1>
@@ -1259,11 +1680,34 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             </button>
           </> : <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">{t('app:pos.managerRequired')}</p>}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-          <button onClick={() => { setSession(null); setCart([]); onSessionRoleChange?.(null); }} className="w-full py-2 text-sm text-slate-500">{t('app:pos.switchCashier')}</button>
+          <button onClick={() => { setSession(null); setCart([]); setScannedItems([]); onSessionRoleChange?.(null); }} className="w-full py-2 text-sm text-slate-500">{t('app:pos.switchCashier')}</button>
         </section>
       </div>
     );
   }
+
+  const tileGridClass = tileSize === 'compact'
+    ? 'grid grid-cols-3 gap-2 sm:grid-cols-5 xl:grid-cols-6 auto-rows-fr'
+    : tileSize === 'large'
+      ? 'grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 auto-rows-fr'
+      : 'grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4 auto-rows-fr';
+  const tileClass = tileSize === 'compact'
+    ? 'min-h-[136px] retail-card retail-card-link p-2.5 text-start shadow-sm transition hover:border-slate-400 disabled:opacity-55 flex flex-col gap-1.5 relative overflow-hidden'
+    : tileSize === 'large'
+      ? 'min-h-[196px] retail-card retail-card-link p-4 text-start shadow-sm transition hover:border-slate-400 disabled:opacity-55 flex flex-col gap-3 relative overflow-hidden'
+      : 'min-h-[164px] retail-card retail-card-link p-3 text-start shadow-sm transition hover:border-slate-400 disabled:opacity-55 flex flex-col gap-2 relative overflow-hidden';
+  const tileMediaClass = tileSize === 'compact' ? 'h-9 w-9 rounded-lg text-xs'
+    : tileSize === 'large' ? 'h-16 w-16 rounded-2xl text-lg'
+      : 'h-11 w-11 rounded-xl text-sm';
+  const tileMetaClass = tileSize === 'compact' ? 'text-[10px]'
+    : tileSize === 'large' ? 'text-xs'
+      : 'text-[11px]';
+  const tileNameClass = tileSize === 'compact' ? 'line-clamp-2 text-xs'
+    : tileSize === 'large' ? 'line-clamp-3 text-base'
+      : 'line-clamp-2 text-sm';
+  const tilePriceClass = tileSize === 'compact' ? 'text-lg'
+    : tileSize === 'large' ? 'text-3xl'
+      : 'text-2xl';
 
   return (
     <div className="space-y-0 min-h-screen overflow-x-hidden bg-slate-50 text-slate-900">
@@ -1273,11 +1717,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           <h1 className="text-xl font-bold text-slate-900">{cafeName}</h1>
         </div>
         <div className="flex items-center gap-2">
+          <span data-testid="pos-session-role" className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700">
+            {t(pinRoleLabelKey(session.user.role))}
+          </span>
           <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">
             {registers.find(register => register.registerSessionId === registerSessionId)?.name || t('app:pos.registerOpen')}
           </span>
           {isOffline && (
-            <span className="rounded-full bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800" title={t('app:pos.offline')}>
+            <span data-testid="pos-offline-indicator" className="rounded-full bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800" title={t('app:pos.offline')}>
               <span className="mr-1">â—</span>{t('app:pos.offline')}
             </span>
           )}
@@ -1310,7 +1757,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               <span className="hidden sm:inline">{t('app:pos.settings')}</span>
             </button>
           )}
-          <button type="button" onClick={() => { setSession(null); setCart([]); onSessionRoleChange?.(null); }} className="h-10 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700">
+          <button type="button" onClick={() => { setSession(null); setCart([]); setScannedItems([]); onSessionRoleChange?.(null); }} className="h-10 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700">
             {session.user.name} Â· {t('app:pos.switchCashier')}
           </button>
           <button type="button" onClick={() => void toggleFullscreen()} title={t(isFullscreen ? 'app:pos.exitFullscreen' : 'app:pos.enterFullscreen')} className="grid h-10 w-10 place-items-center rounded-xl border border-slate-300 text-slate-700">
@@ -1332,23 +1779,9 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               autoFocus
               value={query}
               onChange={event => { setQuery(event.target.value); setUnknownBarcode(''); }}
-              onKeyDown={event => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  const scanned = query.trim();
-                  if (!scanned) return;
-                  const normalized = scanned.toLocaleLowerCase();
-                  const barcodeMatch = catalog.find(item =>
-                    item.barcode?.toLocaleLowerCase() === normalized ||
-                    item.barcodes?.some(code => code.toLocaleLowerCase() === normalized) ||
-                    item.sku?.toLocaleLowerCase() === normalized
-                  );
-                  const match = barcodeMatch || filteredItems[0];
-                  if (match) addItem(match);
-                  else { setUnknownBarcode(scanned); setError(t('app:pos.unknownBarcode')); }
-                }
-              }}
+              onKeyDown={event => { void handleSearchEnter(event); }}
               placeholder={t('app:pos.search')}
+              data-testid="pos-search"
               className="h-12 w-full rounded-xl border border-slate-300 bg-white ps-11 pe-3 text-base outline-none focus:border-slate-700"
             />
           </div>
@@ -1358,13 +1791,30 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               <button key={cat} type="button" onClick={() => setActiveCategory(cat)} className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${activeCategory === cat ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>{translateCategory(t, cat)}</button>
             ))}
           </div>
-          {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+          {isSupermarket && (
+            <div className="flex items-center gap-2" role="group" aria-label={t('app:pos.tileSize')}>
+              <span className="hidden text-[11px] font-semibold text-slate-500 sm:inline">{t('app:pos.tileSize')}:</span>
+              {POS_TILE_SIZES.map(size => (
+                <button
+                  key={size}
+                  type="button"
+                  data-testid={`pos-tile-size-${size}`}
+                  aria-pressed={tileSize === size}
+                  onClick={() => selectTileSize(size)}
+                  className={`h-7 rounded-full px-3 text-[11px] font-semibold ${tileSize === size ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}
+                >
+                  {t(`app:pos.tileSize.${size}`)}
+                </button>
+              ))}
+            </div>
+          )}
+          {error && <p role="alert" data-testid="pos-error" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
           {unknownBarcode && canCreateProduct && (
-            <button onClick={() => onCreateProduct?.(unknownBarcode)} className="text-sm font-semibold text-amber-800 underline">
+            <button data-testid="pos-unknown-code" onClick={() => onCreateProduct?.(unknownBarcode)} className="text-sm font-semibold text-amber-800 underline">
               {t('app:pos.createProduct', { barcode: unknownBarcode })}
             </button>
           )}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+          <div className={tileGridClass} data-testid="pos-product-grid">
             {filteredItems.length === 0 && (
               <p className="col-span-full text-center text-sm text-slate-500 py-8">{t('app:pos.noResults')}</p>
             )}
@@ -1374,10 +1824,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               const outOfStock = item.currentStock <= 0;
               const displayName = localizedProductName(item, language);
               const initials = displayName.split(' ').slice(0, 2).map(w => w.charAt(0)).join('').toUpperCase();
+              const hasImage = isSafeItemImageUrl(item.imageUrl);
               return (
               <button
                 key={item.id}
                 type="button"
+                data-testid="pos-product"
+                data-product-id={item.id}
                 disabled={item.sellPriceMinor == null || !Number.isSafeInteger(item.sellPriceMinor) ||
                   (outOfStock && settings?.allowNegativeStock !== true)}
                 onClick={() => {
@@ -1391,17 +1844,31 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   e.preventDefault();
                   if (!outOfStock && item.sellPriceMinor != null) openQtyModal(item);
                 }}
-                className="min-h-[160px] rounded-2xl border border-slate-200 bg-white p-3 text-start shadow-sm transition hover:border-slate-400 disabled:opacity-55 flex flex-col gap-2 relative"
+                className={tileClass}
               >
-                <div className="flex items-center gap-2">
-                  <div className="grid h-10 w-10 place-items-center rounded-xl bg-amber-100 text-amber-800 font-bold text-sm">{initials || '?'}</div>
-                  <span className={`ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full ${outOfStock ? 'bg-red-100 text-red-700' : lowStock ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                <div className="flex items-start gap-2">
+                  <div className={`relative grid shrink-0 place-items-center overflow-hidden bg-amber-100 text-amber-800 font-bold ${tileMediaClass}`}>
+                    <span>{initials || '?'}</span>
+                    {hasImage && (
+                      <img
+                        src={item.imageUrl}
+                        alt={t('app:pos.itemImageAlt', { name: displayName })}
+                        data-testid="pos-item-image"
+                        loading="lazy"
+                        decoding="async"
+                        className="absolute inset-0 h-full w-full object-cover"
+                      />
+                    )}
+                  </div>
+                  <span className={`ms-auto text-[10px] font-bold px-2 py-0.5 rounded-full ${outOfStock ? 'bg-red-100 text-red-700' : lowStock ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
                     {outOfStock ? t('app:pos.outOfStock') : lowStock ? t('app:pos.lowStock') : t('app:pos.inStock')}
                   </span>
                 </div>
-                <span className="text-[11px] font-semibold text-slate-500 truncate">{translateCategory(t, item.category)} Â· {translateUnit(t, item.unit)}</span>
-                <span className="block line-clamp-2 text-sm font-semibold text-slate-900">{displayName}</span>
-                <span className="mt-auto text-2xl font-bold text-slate-900 tabular-nums">
+                <span className={`${tileMetaClass} font-semibold text-slate-500 truncate`}>
+                  {[item.brand, translateCategory(t, item.category), translateUnit(t, item.unit)].filter(Boolean).join(' · ')}
+                </span>
+                <span className={`block font-semibold text-slate-900 ${tileNameClass}`}>{displayName}</span>
+                <span className={`mt-auto font-bold text-slate-900 tabular-nums ${tilePriceClass}`}>
                   {item.sellPriceMinor != null && Number.isSafeInteger(item.sellPriceMinor)
                     ? money(item.sellPriceMinor)
                     : t('app:pos.priceMissing')}
@@ -1411,7 +1878,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             })}
           </div>
           <div className="flex gap-2 mt-4">
-            <button type="button" onClick={() => setScannerOpen(true)} className="flex-1 h-11 rounded-xl border border-slate-300 flex items-center justify-center gap-2 text-sm font-semibold text-slate-700">
+            <button type="button" data-testid="pos-scan" onClick={() => setScannerOpen(true)} className="flex-1 h-11 rounded-xl border border-slate-300 flex items-center justify-center gap-2 text-sm font-semibold text-slate-700">
               <ScanLine className="h-4 w-4" /> {t('app:pos.scan')}
             </button>
             <button type="button" onClick={holdSale} disabled={cart.length === 0} className="h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700">
@@ -1539,7 +2006,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   <Ticket className="h-4 w-4" /> {t('app:pos.cartDiscount')}
                 </button>
               )}
-              <button type="button" onClick={openPayment} disabled={isBusy} className="sticky bottom-0 w-full flex min-h-12 items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-base font-bold text-amber-950 shadow-sm disabled:opacity-50">
+              <button type="button" onClick={openPayment} disabled={isBusy} data-testid="pos-charge" className="retail-primary sticky bottom-0 w-full flex items-center justify-center gap-2 px-4 py-3 text-base shadow-sm disabled:opacity-50">
                 <ShoppingCart className="h-5 w-5" />{t('app:pos.charge')}
               </button>
               <button type="button" onClick={holdSale} data-testid="hold-cart" className="w-full h-11 rounded-xl border border-slate-300 flex items-center justify-center gap-2 text-sm font-semibold text-slate-700">
@@ -1582,31 +2049,41 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
           {/* Pending offline sales */}
           {offlineSales.length > 0 && (
-            <section className="mt-4 border-t border-amber-200 pt-3 space-y-2">
+            <section data-testid="pos-offline-queue" className="mt-4 border-t border-amber-200 pt-3 space-y-2">
               <h3 className="text-xs font-semibold text-amber-700 uppercase mb-2">{t('app:pos.pendingSales')}</h3>
-              {offlineSales.map(sale => (
-                <div key={sale.id} className="border border-amber-200 rounded-xl p-3">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-semibold text-slate-900">{t('app:pos.pendingSale')}</span>
-                    <div className="flex gap-1">
-                      <button type="button" onClick={() => retryOfflineSale(sale.id)} disabled={syncingOffline} className="h-7 w-7 rounded bg-amber-100 text-amber-800 text-xs font-bold hover:bg-amber-200 disabled:opacity-50">{t('app:pos.retrySale')}</button>
-                      <button type="button" onClick={() => discardOfflineSale(sale.id)} className="h-7 w-7 rounded text-slate-400 hover:text-red-600"><X className="h-3.5 w-3.5" /></button>
+              {offlineSales.map(sale => {
+                const needsAttention = sale.status === 'failed' || sale.status === 'needs_review' || sale.status === 'needs_reauth';
+                const statusLabel = sale.status === 'failed'
+                  ? t('app:pos.syncFailed')
+                  : sale.status === 'needs_review'
+                    ? t('app:pos.needsReview')
+                    : sale.status === 'needs_reauth'
+                      ? t('app:pos.needsReauth')
+                      : t('app:pos.pending');
+                return (
+                  <div key={sale.id} data-testid="pos-offline-sale" className="border border-amber-200 rounded-xl p-3">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-sm font-semibold text-slate-900">{t('app:pos.pendingSale')}</span>
+                      <div className="flex gap-1">
+                        <button type="button" onClick={() => void retryOfflineSale(sale.id)} disabled={syncingOffline} className="h-7 w-7 rounded bg-amber-100 text-amber-800 text-xs font-bold hover:bg-amber-200 disabled:opacity-50">{t('app:pos.retrySale')}</button>
+                        <button type="button" onClick={() => void discardOfflineSale(sale.id)} className="h-7 w-7 rounded text-slate-400 hover:text-red-600"><X className="h-3.5 w-3.5" /></button>
+                      </div>
+                    </div>
+                    <div className="text-xs text-slate-500 mb-2">{new Date(sale.createdAt).toLocaleTimeString()}</div>
+                    <div className="flex justify-between text-sm font-bold text-slate-900 mb-2">
+                      <span>{t('app:pos.total')}</span>
+                      <span>{money(sale.input.expectedTotalMinor)}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded ${needsAttention ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>
+                        {statusLabel}
+                      </span>
+                      {sale.error && <span className="text-[10px] text-red-600">{sale.error}</span>}
+                      {sale.retryCount > 0 && <span className="text-[10px] text-slate-500">{t('app:pos.retryCount', { count: sale.retryCount })}</span>}
                     </div>
                   </div>
-                  <div className="text-xs text-slate-500 mb-2">{new Date(sale.timestamp).toLocaleTimeString()}</div>
-                  <div className="flex justify-between text-sm font-bold text-slate-900 mb-2">
-                    <span>{t('app:pos.total')}</span>
-                    <span>{money(sale.input.expectedTotalMinor)}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded ${sale.status === 'failed' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>
-                      {sale.status === 'failed' ? t('app:pos.syncFailed') : t('app:pos.pending')}
-                    </span>
-                    {sale.error && <span className="text-[10px] text-red-600">{sale.error}</span>}
-                    {sale.retryCount > 0 && <span className="text-[10px] text-slate-500">{t('app:pos.retryCount', { count: sale.retryCount })}</span>}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </section>
           )}
 
@@ -1863,6 +2340,18 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               <button type="button" title={t('app:pos.cancel')} onClick={() => setIsPaymentOpen(false)} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-slate-100"><X className="h-4 w-4" /></button>
             </div>
             <p className="text-3xl font-bold tabular-nums text-slate-900">{money(totals.totalMinor)}</p>
+            {isSupermarket && (
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-slate-500">{customerLabel}</span>
+                <input
+                  data-testid="pos-customer"
+                  value={customer}
+                  onChange={event => setCustomer(event.target.value)}
+                  placeholder={customerPlaceholder}
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-amber-500"
+                />
+              </label>
+            )}
             <div className="space-y-3">
               {paymentLines.map((line, index) => (
                 <div key={line.id} className="grid grid-cols-[minmax(0,1fr)_120px_40px] gap-2">
@@ -2002,6 +2491,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   <div className="space-y-2">
                     <label className="text-xs font-semibold text-slate-500">{t('app:pos.managerPin')}</label>
                     <input
+                      data-testid="refund-manager-pin"
                       type="password"
                       value={overridePin}
                       onChange={e => setOverridePin(e.target.value.replace(/\D/g, '').slice(0, 8))}
@@ -2032,6 +2522,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           items={catalog as unknown as import('../types/stock').StockItem[]}
           onScanItem={(item) => handleScanItem(item as unknown as PosCatalogItem)}
           onUnknownCode={handleUnknownBarcode}
+          onResolveCode={resolveScannerCode}
+          scanDebounceMs={isSupermarket ? 250 : undefined}
           title={t('app:pos.scanBarcode')}
         />
       )}

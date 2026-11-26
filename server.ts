@@ -150,6 +150,9 @@ const sqliteD1 = new SqliteD1(sqlite);
 
 const env = {
   DB: sqliteD1,
+  // Local dev/E2E only: no Turnstile, mail provider or authenticator here.
+  // Production workers never receive this binding.
+  ALLOW_INSECURE_AUTH: '1',
   BOOTSTRAP_ADMIN_EMAIL: process.env.BOOTSTRAP_ADMIN_EMAIL || 'dggash15@gmail.com',
   BOOTSTRAP_ADMIN_TOKEN: process.env.BOOTSTRAP_ADMIN_TOKEN || '7e957abb71340b01b688bcfab5b502186afb305f4afb1da2ef2886f682325f54',
   SUPER_ADMIN_PIN: process.env.SUPER_ADMIN_PIN || '426850',
@@ -170,16 +173,49 @@ async function startServer() {
   // The browser tests drive the real Cloudflare POS handler over HTTP against a
   // migrated SQLite database. Only E2E_MODE mounts it; production is unaffected.
   if (process.env.E2E_MODE === '1') {
-    const { createPosBackend } = await import('./scripts/e2e-pos-backend');
+    const {
+      createPosBackend,
+      POS_TENANT_ID,
+      POS_OWNER_PIN,
+      POS_MANAGER_PIN,
+      POS_TEAMLEAD_PIN,
+      POS_CASHIER_PIN,
+      POS_CASHIER_B_PIN
+    } = await import('./scripts/e2e-pos-backend');
     let backend = await createPosBackend();
+    interface E2eSchedule {
+      id: string; name: string; days: string[]; startTime: string; endTime: string;
+      employeeId: string | null; effectiveDate: string | null; active: boolean;
+    }
+    interface E2eSwap {
+      id: string; scheduleId: string; fromEmployeeId: string; toEmployeeId: string;
+      effectiveDate: string; reason: string; status: 'requested' | 'approved' | 'rejected';
+    }
+    interface E2eReview {
+      id: string; employeeId: string; employeeName: string; kind: string;
+      clockIn: string; clockOut: string; breakMinutes: number; reason: string;
+      status: 'requested' | 'approved' | 'rejected'; entryId: string | null;
+    }
+    interface E2eHoursEntry {
+      id: string; clockIn: string; clockOut: string; breakMinutes: number;
+      clockSource: string; hours: number; reviewStatus: string | null;
+    }
+    const e2eSchedules: E2eSchedule[] = [];
+    const e2eSwaps: E2eSwap[] = [];
+    const e2eReviews: E2eReview[] = [];
+    const e2eHistory: E2eHoursEntry[] = [];
     // Every browser test starts from the same seed, so a test that closes the
     // register cannot leave the next one on a closed till.
     app.post('/api/e2e/pos/reset', async (req, res) => {
       await backend.close();
       backend = await createPosBackend({ registerOpen: req.body?.registerOpen !== false });
+      e2eSchedules.length = 0;
+      e2eSwaps.length = 0;
+      e2eReviews.length = 0;
+      e2eHistory.length = 0;
       res.json({ success: true, registerOpen: req.body?.registerOpen !== false });
     });
-    app.all('/api/pos/*', async (req, res) => {
+    const proxyToBackend = async (req: express.Request, res: express.Response): Promise<void> => {
       const origin = req.get('origin') || `http://127.0.0.1:${PORT}`;
       const headers = new Headers();
       for (const [name, value] of Object.entries(req.headers)) {
@@ -204,7 +240,11 @@ async function startServer() {
       } catch (error) {
         res.status(500).json({ error: error instanceof Error ? error.message : 'pos_backend_error' });
       }
-    });
+    };
+    app.all('/api/pos/*', proxyToBackend);
+    // The inventory-scale endpoints read the same seeded tenant/session data as
+    // the POS routes so browser tests exercise the production handler end to end.
+    app.all('/api/inventory/catalog/*', proxyToBackend);
 
     const E2E_COOKIE = 'nilelink_e2e_session';
     const tenantsDb = INITIAL_TENANTS.map(t => ({ ...t }));
@@ -213,6 +253,7 @@ async function startServer() {
     const E2E_USERS: Record<string, { id: string; email: string; name: string; role: string }> = {
       owner: { id: 'e2e-owner', email: 'owner@nilelink.test', name: 'Yousef Al Amri', role: 'owner' },
       manager: { id: 'e2e-manager', email: 'manager@nilelink.test', name: 'Layla Haddad', role: 'manager' },
+      teamlead: { id: 'e2e-teamlead', email: 'teamlead@nilelink.test', name: 'Supervisor Lane', role: 'teamlead' },
       employee: { id: 'e2e-employee', email: 'staff@nilelink.test', name: 'Omar Nasser', role: 'staff' },
       platform_admin: {
         id: 'e2e-platform',
@@ -226,6 +267,42 @@ async function startServer() {
       const raw = req.cookies?.[E2E_COOKIE];
       return raw && E2E_USERS[raw] ? raw : null;
     };
+
+    // Real PIN login for the supermarket terminal matrix. The browser must be
+    // able to reach the PIN pad first, so this route does not use /e2e/session.
+    const PIN_LOGIN_ROLES: Record<string, keyof typeof E2E_USERS> = {
+      [POS_OWNER_PIN]: 'owner',
+      [POS_MANAGER_PIN]: 'manager',
+      [POS_TEAMLEAD_PIN]: 'teamlead',
+      [POS_CASHIER_PIN]: 'employee',
+      [POS_CASHIER_B_PIN]: 'employee'
+    };
+
+    app.post('/api/auth/pin', (req, res) => {
+      const tenantId = String(req.body?.tenantId ?? '');
+      const pin = String(req.body?.pin ?? '');
+      if (tenantId !== POS_TENANT_ID) {
+        res.status(400).json({ error: 'invalid_tenant' });
+        return;
+      }
+      const roleKey = PIN_LOGIN_ROLES[pin];
+      if (!roleKey) {
+        res.status(401).json({ error: 'pin_incorrect' });
+        return;
+      }
+      const user = E2E_USERS[roleKey];
+      res.cookie(E2E_COOKIE, roleKey, { httpOnly: true, sameSite: 'lax', path: '/' });
+      res.json({
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          tenantId: POS_TENANT_ID,
+          emailVerified: true
+        }
+      });
+    });
 
     app.post('/api/e2e/session', (req, res) => {
       const role = String(req.body?.role ?? '');
@@ -244,6 +321,130 @@ async function startServer() {
           tenantId: user.role === 'platform_admin' ? null : 'nile-flagship',
           emailVerified: true
         }
+      });
+    });
+
+    // Supermarket working-hours fixtures for the browser suite. The real
+    // tenant-scoped API is covered by the Cloudflare handler tests; these
+    // in-memory routes let the shared workforce UI render deterministically.
+    app.get('/api/workforce/schedules', (_req, res) => {
+      res.json({ success: true, schedules: e2eSchedules.filter(schedule => schedule.active) });
+    });
+    app.post('/api/workforce/schedules', (req, res) => {
+      const schedule: E2eSchedule = {
+        id: `schedule-${e2eSchedules.length + 1}`,
+        name: String(req.body?.name ?? 'Schedule'),
+        days: Array.isArray(req.body?.days) ? req.body.days.map(String) : [],
+        startTime: String(req.body?.startTime ?? '08:00'),
+        endTime: String(req.body?.endTime ?? '16:00'),
+        employeeId: req.body?.employeeId ? String(req.body.employeeId) : null,
+        effectiveDate: req.body?.effectiveDate ? String(req.body.effectiveDate) : null,
+        active: true
+      };
+      e2eSchedules.push(schedule);
+      res.status(201).json({ success: true, schedule });
+    });
+    app.patch('/api/workforce/schedules/:id', (req, res) => {
+      const schedule = e2eSchedules.find(entry => entry.id === req.params.id);
+      if (!schedule) { res.status(404).json({ error: 'schedule_not_found' }); return; }
+      schedule.name = String(req.body?.name ?? schedule.name);
+      schedule.active = req.body?.active !== false;
+      res.json({ success: true, schedule });
+    });
+    app.delete('/api/workforce/schedules/:id', (req, res) => {
+      const schedule = e2eSchedules.find(entry => entry.id === req.params.id);
+      if (!schedule) { res.status(404).json({ error: 'schedule_not_found' }); return; }
+      schedule.active = false;
+      res.json({ success: true });
+    });
+    app.get('/api/workforce/shift-swaps', (_req, res) => {
+      res.json({ success: true, swaps: e2eSwaps });
+    });
+    app.post('/api/workforce/shift-swaps', (req, res) => {
+      const swap: E2eSwap = {
+        id: `swap-${e2eSwaps.length + 1}`,
+        scheduleId: String(req.body?.scheduleId ?? ''),
+        fromEmployeeId: E2E_USERS[readSessionRole(req) ?? 'employee'].id,
+        toEmployeeId: String(req.body?.toEmployeeId ?? ''),
+        effectiveDate: String(req.body?.effectiveDate ?? ''),
+        reason: String(req.body?.reason ?? ''),
+        status: 'requested'
+      };
+      e2eSwaps.push(swap);
+      res.status(201).json({ success: true, swapId: swap.id });
+    });
+    app.post('/api/workforce/shift-swaps/:id/review', (req, res) => {
+      const swap = e2eSwaps.find(entry => entry.id === req.params.id);
+      if (!swap || swap.status !== 'requested') { res.status(404).json({ error: 'swap_not_found' }); return; }
+      swap.status = req.body?.decision === 'approved' ? 'approved' : 'rejected';
+      if (swap.status === 'approved') {
+        const source = e2eSchedules.find(schedule => schedule.id === swap.scheduleId);
+        if (source) e2eSchedules.push({ ...source, id: `schedule-${e2eSchedules.length + 1}`, employeeId: swap.toEmployeeId, effectiveDate: swap.effectiveDate });
+      }
+      res.json({ success: true });
+    });
+    app.get('/api/workforce/my-time-reviews', (req, res) => {
+      const employeeId = E2E_USERS[readSessionRole(req) ?? 'employee'].id;
+      res.json({ success: true, reviews: e2eReviews.filter(review => review.employeeId === employeeId) });
+    });
+    app.get('/api/workforce/time-reviews', (_req, res) => {
+      res.json({ success: true, reviews: e2eReviews });
+    });
+    app.post('/api/workforce/time-reviews', (req, res) => {
+      const role = readSessionRole(req) ?? 'employee';
+      const review: E2eReview = {
+        id: `review-${e2eReviews.length + 1}`,
+        employeeId: E2E_USERS[role].id,
+        employeeName: E2E_USERS[role].name,
+        kind: String(req.body?.kind ?? 'correction'),
+        clockIn: String(req.body?.clockIn ?? new Date().toISOString()),
+        clockOut: String(req.body?.clockOut ?? new Date().toISOString()),
+        breakMinutes: Number(req.body?.breakMinutes ?? 0),
+        reason: String(req.body?.reason ?? ''),
+        status: 'requested',
+        entryId: null
+      };
+      e2eReviews.push(review);
+      res.status(201).json({ success: true, reviewId: review.id });
+    });
+    app.post('/api/workforce/time-reviews/:id/review', (req, res) => {
+      const review = e2eReviews.find(entry => entry.id === req.params.id);
+      if (!review || review.status !== 'requested') { res.status(404).json({ error: 'time_review_not_found' }); return; }
+      review.status = req.body?.decision === 'approved' ? 'approved' : 'rejected';
+      if (review.status === 'approved') {
+        review.entryId = `entry-${e2eHistory.length + 1}`;
+        e2eHistory.push({
+          id: review.entryId,
+          clockIn: review.clockIn,
+          clockOut: review.clockOut,
+          breakMinutes: review.breakMinutes,
+          clockSource: 'missed_punch',
+          hours: 8,
+          reviewStatus: 'approved'
+        });
+      }
+      res.json({ success: true, entryId: review.entryId });
+    });
+    app.get('/api/workforce/my-time', (_req, res) => {
+      res.json({ success: true, entry: null });
+    });
+    app.get('/api/workforce/time-entries', (_req, res) => {
+      res.json({ success: true, entries: e2eHistory });
+    });
+    app.get('/api/workforce/my-time/history', (_req, res) => {
+      res.json({ success: true, entries: e2eHistory });
+    });
+    app.get('/api/workforce/time-entries/:id/audit', (req, res) => {
+      res.json({
+        success: true,
+        audit: [{
+          at: new Date().toISOString(),
+          actorId: E2E_USERS[readSessionRole(req) ?? 'employee'].id,
+          action: 'time.correction',
+          reason: 'Browser verification',
+          previous: {},
+          current: {}
+        }]
       });
     });
 
@@ -267,6 +468,12 @@ async function startServer() {
     });
 
     app.post('/api/auth/signout', (req, res) => {
+      res.clearCookie(E2E_COOKIE, { path: '/' });
+      res.json({ success: true });
+    });
+
+    // ApiService.signOut uses /auth/logout in every environment.
+    app.post('/api/auth/logout', (req, res) => {
       res.clearCookie(E2E_COOKIE, { path: '/' });
       res.json({ success: true });
     });
@@ -309,6 +516,14 @@ async function startServer() {
         return res.status(404).json({ success: false, message: 'Tenant not found' });
       }
       tenantsDb[index] = { ...tenantsDb[index], ...req.body };
+      if (typeof req.body?.businessType === 'string') {
+        backend.sqlite.prepare('UPDATE tenants SET business_type = ? WHERE id = ?')
+          .run(req.body.businessType, id);
+      }
+      if (typeof req.body?.currency === 'string') {
+        backend.sqlite.prepare('UPDATE tenants SET currency = ? WHERE id = ?')
+          .run(req.body.currency, id);
+      }
       res.json({ success: true, tenant: tenantsDb[index] });
     });
 

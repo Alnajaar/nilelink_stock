@@ -1,4 +1,7 @@
 import type { StockItem } from '../types/stock';
+import { normalizeProductSearchText } from '../../shared/productSearchText';
+
+export { normalizeProductSearchText };
 
 export interface ProductSearchResult<T extends ProductSearchItem = ProductSearchItem> {
   item: T;
@@ -25,22 +28,7 @@ interface IndexedProduct<T extends ProductSearchItem> {
   barcodes: string[];
 }
 
-const ARABIC_DIACRITICS = /[\u064B-\u065F\u0670\u06D6-\u06ED]/g;
-const SEARCH_SEPARATOR = /[^\p{L}\p{N}]+/gu;
 const TRIGRAM_SIZE = 3;
-
-export function normalizeProductSearchText(value: string): string {
-  return value
-    .normalize('NFKD')
-    .replace(ARABIC_DIACRITICS, '')
-    .replace(/\u0640/g, '')
-    .replace(/[\u0622\u0623\u0625]/g, '\u0627')
-    .replace(/[\u0649\u064A]/g, '\u064A')
-    .replace(/[\u0629\u0647]/g, '\u0647')
-    .toLocaleLowerCase('ar')
-    .replace(SEARCH_SEPARATOR, ' ')
-    .trim();
-}
 
 function trigrams(value: string): string[] {
   const unique = new Set<string>();
@@ -96,7 +84,7 @@ export class ProductSearchIndex<T extends ProductSearchItem = StockItem> {
       ids.add(item.id);
       this.trigrams.set(gram, ids);
     }
-    for (const code of [item.sku || '', ...entry.barcodes].map(normalizeProductSearchText).filter(Boolean)) {
+    for (const code of [item.id, item.sku || '', ...entry.barcodes].map(normalizeProductSearchText).filter(Boolean)) {
       const ids = this.exactCodes.get(code) || new Set<string>();
       ids.add(item.id);
       this.exactCodes.set(code, ids);
@@ -112,19 +100,38 @@ export class ProductSearchIndex<T extends ProductSearchItem = StockItem> {
       ids?.delete(itemId);
       if (ids?.size === 0) this.trigrams.delete(gram);
     }
-    for (const code of [existing.item.sku || '', ...existing.barcodes].map(normalizeProductSearchText).filter(Boolean)) {
+    for (const code of [existing.item.id, existing.item.sku || '', ...existing.barcodes].map(normalizeProductSearchText).filter(Boolean)) {
       const ids = this.exactCodes.get(code);
       ids?.delete(itemId);
       if (ids?.size === 0) this.exactCodes.delete(code);
     }
   }
 
-  search(query: string, limit = 50): ProductSearchResult<T>[] {
+  /** O(1) lookup for scanned SKUs, barcodes and product ids. */
+  lookupCode(code: string): T | null {
+    const normalized = normalizeProductSearchText(code);
+    if (!normalized) return null;
+    const ids = this.exactCodes.get(normalized);
+    if (!ids) return null;
+    for (const itemId of ids) {
+      const entry = this.products.get(itemId);
+      if (entry) return entry.item;
+    }
+    return null;
+  }
+
+  search(query: string, limit = 50, accept?: (item: T) => boolean): ProductSearchResult<T>[] {
     const normalized = normalizeProductSearchText(query);
     const safeLimit = Math.max(0, Math.min(500, Math.floor(limit)));
     if (!safeLimit) return [];
     if (!normalized) {
-      return [...this.products.values()].slice(0, safeLimit).map(entry => ({ item: entry.item, score: 4 }));
+      const emptyResults: ProductSearchResult<T>[] = [];
+      for (const entry of this.products.values()) {
+        if (accept && !accept(entry.item)) continue;
+        emptyResults.push({ item: entry.item, score: 4 });
+        if (emptyResults.length >= safeLimit) break;
+      }
+      return emptyResults;
     }
 
     const exactIds = this.exactCodes.get(normalized);
@@ -133,6 +140,7 @@ export class ProductSearchIndex<T extends ProductSearchItem = StockItem> {
       : this.candidateProducts(normalized);
     const results: ProductSearchResult<T>[] = [];
     for (const entry of candidates) {
+      if (accept && !accept(entry.item)) continue;
       if (!entry.searchable.includes(normalized)) continue;
       const score = exactIds?.has(entry.item.id) ? 0
         : entry.fields[0] === normalized ? 1

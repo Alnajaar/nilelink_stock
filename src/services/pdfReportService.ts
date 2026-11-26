@@ -11,6 +11,7 @@ import { i18next } from '../i18n/i18n';
 import { getActivePreferences } from '../i18n/preferences';
 import { PrintReportService } from './printReportService';
 import { getBusinessTypeCopyKey } from '../businessTypes';
+import type { PosSalesHistoryExport, PosSalesHistoryRow } from '../types/pos';
 
 function t(key: string, values?: Record<string, unknown>): string {
   return i18next.t(`documents:${key}`, values as never) as unknown as string;
@@ -55,6 +56,53 @@ function formatDateTime(value: string | number | Date): string {
 }
 
 export class PDFReportService {
+  /**
+   * Supermarket POS sales history. All rows come from the server-gated export
+   * endpoint, so a cashier payload can never be inflated in the browser.
+   */
+  public static generatePosSalesHistoryPDF(
+    exportData: PosSalesHistoryExport,
+    storeName: string,
+    labels: {
+      title: string; generated: string; receiptNo: string; date: string;
+      customer: string; cashier: string; register: string; payment: string;
+      total: string; status: string; sale: string; refunded: string; voided: string;
+    }
+  ): void {
+    const doc = new jsPDF('p', 'mm', 'a4');
+    const pageWidth = doc.internal.pageSize.getWidth();
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, pageWidth, 30, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(15);
+    doc.text(labels.title, 12, 13);
+    doc.setFontSize(9);
+    doc.text(storeName, 12, 20);
+    doc.text(`${labels.generated}: ${formatDateTime(exportData.generatedAt)}`, 12, 26);
+    doc.setTextColor(15, 23, 42);
+    autoTable(doc, {
+      startY: 36,
+      head: [[
+        labels.receiptNo, labels.date, labels.customer, labels.cashier,
+        labels.register, labels.payment, labels.total, labels.status
+      ]],
+      body: exportData.rows.map((row: PosSalesHistoryRow) => [
+        row.receiptNo,
+        formatDateTime(row.createdAt),
+        row.customer || '',
+        row.cashierName || row.cashierId,
+        row.registerName || row.registerId,
+        (row.paymentMethods || '').split(',').join(', '),
+        formatNumber(Number(row.totalMinor) / 100),
+        row.voided ? labels.voided : row.refundedMinor > 0 ? labels.refunded : labels.sale
+      ]),
+      styles: { fontSize: 8, cellPadding: 1.5 },
+      headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255] },
+      margin: { left: 10, right: 10 }
+    });
+    doc.save(`sales-history-${new Date().toISOString().slice(0, 10)}.pdf`);
+  }
+
   /**
    * Generates a formatted branded PDF for Inventory Audit & Loss Prevention
    */

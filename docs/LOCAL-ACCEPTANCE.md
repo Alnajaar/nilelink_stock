@@ -6,7 +6,7 @@ Run from the repository root in Windows PowerShell:
 npm run local:acceptance
 ```
 
-The runner applies all 22 migrations to Wrangler's local D1 under `.wrangler/local-acceptance`, seeds a supermarket, builds Pages output, starts `wrangler pages dev` with the real Functions, and waits for `/api/health` to report `ready`. It strips Cloudflare API credentials from child processes and never uses `--remote`.
+The runner applies all 30 migrations to Wrangler's local D1 under `.wrangler/local-acceptance`, seeds a supermarket, builds Pages output, starts `wrangler pages dev` with the real Functions, and waits for `/api/health` to report `ready`. It strips Cloudflare API credentials from child processes and never uses `--remote`.
 
 The runner prints the selected URL, any same-Wi-Fi LAN URLs, and these local-only PINs:
 

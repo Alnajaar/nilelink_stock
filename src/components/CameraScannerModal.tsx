@@ -14,6 +14,7 @@ import {
   ScanLine
 } from 'lucide-react';
 import { StockItem } from '../types/stock';
+import { normalizeProductCode, normalizeProductSearchText } from '../../shared/productSearchText';
 
 interface CameraScannerModalProps {
   isOpen: boolean;
@@ -24,6 +25,10 @@ interface CameraScannerModalProps {
   subtitle?: string;
   onUnknownCode?: (code: string) => void;
   onRawCode?: (code: string) => void;
+  /** Optional server-side resolver for very large catalogs. Falls back to the local items array. */
+  onResolveCode?: (code: string) => Promise<StockItem | null>;
+  /** Lower for busy supermarket tills; cafe/restaurant callers keep the safe default. */
+  scanDebounceMs?: number;
 }
 
 export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
@@ -34,7 +39,9 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   title,
   subtitle,
   onUnknownCode,
-  onRawCode
+  onRawCode,
+  onResolveCode,
+  scanDebounceMs
 }) => {
   const { t } = useI18n();
   const displayTitle = title ?? t('sales:scanner.modal.titleDefault');
@@ -92,15 +99,17 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
 
   // Match scanned code against inventory items
   const handleCodeFound = useCallback(
-    (code: string) => {
+    async (code: string) => {
       const trimmed = code.trim().toLowerCase();
       if (!trimmed) return;
 
       const now = Date.now();
-      // Debounce identical scans within 1.2 seconds to prevent accidental double-counts
+      const debounceMs = scanDebounceMs ?? 1200;
+      // Debounce repeated decode frames; supermarket tills use a shorter window
+      // so two real scans of the same item can still be counted back to back.
       if (
         lastScannedCodeRef.current.code === trimmed &&
-        now - lastScannedCodeRef.current.time < 1200
+        now - lastScannedCodeRef.current.time < debounceMs
       ) {
         return;
       }
@@ -108,18 +117,33 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
 
       onRawCode?.(code);
 
-      const matched = items.find(it => {
-        const b = (it.barcode || '').toLowerCase();
-        const s = (it.sku || '').toLowerCase();
-        const id = it.id.toLowerCase();
-        const name = it.name.toLowerCase();
-
-        return b === trimmed || s === trimmed || id === trimmed || name === trimmed;
-      });
+      let matched: StockItem | undefined;
+      if (onResolveCode) {
+        try {
+          matched = await onResolveCode(code) ?? undefined;
+        } catch {
+          matched = undefined;
+        }
+      }
+      if (!matched) {
+        const normalizedSearch = normalizeProductSearchText(trimmed);
+        const normalizedCode = normalizeProductCode(trimmed);
+        matched = items.find(it => {
+          const codes = [it.barcode || '', it.sku || '', it.id, ...(it.barcodes || [])];
+          return codes.some(code => {
+            const normalized = normalizeProductSearchText(code);
+            const codeOnly = normalizeProductCode(code);
+            return normalized === normalizedSearch || codeOnly === normalizedCode;
+          });
+        });
+      }
 
       if (matched) {
         playBeep();
         setLastScanned({ name: matched.name, time: Date.now() });
+        setManualCode('');
+        setErrorMessage('');
+        manualInputRef.current?.focus();
         onScanItem(matched);
 
         if (!continuousMode) {
@@ -137,7 +161,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
         setTimeout(() => setErrorMessage(''), 3000);
       }
     },
-    [items, onScanItem, playBeep, continuousMode, onClose, onUnknownCode, onRawCode]
+    [items, onScanItem, playBeep, continuousMode, onClose, onUnknownCode, onRawCode, onResolveCode, scanDebounceMs]
   );
 
   // Start Camera Stream
@@ -348,6 +372,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="camera-scanner-title"
+        data-testid="pos-scanner-dialog"
         className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]"
       >
         {/* Modal Header */}
@@ -374,6 +399,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
             <button
               onClick={onClose}
               aria-label={t('sales:scanner.button.close')}
+              data-testid="pos-scanner-close"
               className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-colors"
             >
               <X className="w-4 h-4" />
@@ -474,17 +500,25 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 value={manualCode}
                 onChange={e => setManualCode(e.target.value)}
                 placeholder={t('sales:scanner.input.placeholder')}
+                data-testid="pos-scanner-code"
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl ps-9 pe-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
               />
             </div>
             <button
               type="submit"
               disabled={!manualCode.trim()}
+              data-testid="pos-scanner-lookup"
               className="h-8 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-semibold text-xs transition-colors shrink-0"
             >
               {t('sales:scanner.button.lookup')}
             </button>
           </form>
+
+          {lastScanned && (
+            <div data-testid="pos-scanner-matched" className="rounded-lg bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200">
+              {t('sales:scanner.feedback.added', { name: lastScanned.name })}
+            </div>
+          )}
 
           {/* Quick Barcode Helper Pills for Testing */}
           <div className="space-y-1">
@@ -507,12 +541,13 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
               <input
                 type="checkbox"
                 checked={continuousMode}
+                data-testid="pos-scanner-keep-open"
                 onChange={e => setContinuousMode(e.target.checked)}
                 className="rounded bg-slate-800 border-slate-700 text-amber-500 focus:ring-0"
               />
               <span>{t('sales:scanner.label.keepOpen')}</span>
             </label>
-            <button onClick={onClose} className="text-slate-400 hover:text-white font-semibold">
+            <button onClick={onClose} data-testid="pos-scanner-done" className="text-slate-400 hover:text-white font-semibold">
               {t('sales:scanner.button.done')}
             </button>
           </div>

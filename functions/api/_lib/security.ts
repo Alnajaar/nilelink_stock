@@ -17,6 +17,8 @@ export interface D1Database {
 
 export interface AuthEnv {
   DB?: D1Database;
+  /** Local dev/E2E only. Never set this in preview or production. */
+  ALLOW_INSECURE_AUTH?: string;
   BOOTSTRAP_ADMIN_EMAIL?: string;
   BOOTSTRAP_ADMIN_TOKEN?: string;
   BOOTSTRAP_ADMIN_TOTP_SECRET?: string;
@@ -91,18 +93,39 @@ const encoder = new TextEncoder();
 const PBKDF2_ITERATIONS = 100_000;
 const MAX_BODY_BYTES = 32_768;
 
+const HSTS = 'max-age=31536000; includeSubDomains; preload';
+const CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-src https://challenges.cloudflare.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
+
+/** Security headers shared by API JSON and the server-rendered verification pages. */
+export function verificationHtmlHeaders(): Record<string, string> {
+  return {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+    'Strict-Transport-Security': HSTS,
+    'Content-Security-Policy': CONTENT_SECURITY_POLICY
+  };
+}
+
 export function json(data: unknown, status = 200, extraHeaders?: HeadersInit): Response {
   const headers = new Headers(extraHeaders);
   headers.set('Content-Type', 'application/json; charset=utf-8');
   headers.set('Cache-Control', 'no-store');
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Referrer-Policy', 'same-origin');
-  headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
-  headers.set(
-    'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-src https://challenges.cloudflare.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
-  );
+  headers.set('Strict-Transport-Security', HSTS);
+  headers.set('Content-Security-Policy', CONTENT_SECURITY_POLICY);
   return new Response(JSON.stringify(data), { status, headers });
+}
+
+/**
+ * Dev and E2E servers deliberately run without Turnstile, mail delivery or MFA
+ * secrets. Production must never set this, so every auth control fails closed
+ * unless the flag is explicitly enabled by a local process.
+ */
+export function devAuthBypassEnabled(env: AuthEnv): boolean {
+  return env.ALLOW_INSECURE_AUTH === '1';
 }
 
 export function requireDatabase(env: AuthEnv): D1Database {
@@ -238,12 +261,28 @@ export async function getSession(request: Request, env: AuthEnv): Promise<Authen
   return { ...row, emailVerified: Number(row.emailVerified) === 1 };
 }
 
+/** The configured PIN must match the same 6–8 digit format the verifier accepts. */
+export function superAdminPinConfigured(env: AuthEnv): boolean {
+  return typeof env.SUPER_ADMIN_PIN === 'string' && /^\d{6,8}$/.test(env.SUPER_ADMIN_PIN);
+}
+
 export function verifySuperAdminPin(env: AuthEnv, candidate: unknown): boolean {
-  if (!env.SUPER_ADMIN_PIN || env.SUPER_ADMIN_PIN.length < 4) {
+  if (!superAdminPinConfigured(env)) {
     throw new HttpError(503, 'super_admin_not_configured');
   }
   if (typeof candidate !== 'string' || !/^\d{6,8}$/.test(candidate)) return false;
-  return constantTimeEqual(candidate, env.SUPER_ADMIN_PIN);
+  return constantTimeEqual(candidate, env.SUPER_ADMIN_PIN as string);
+}
+
+/** Password and PIN are two knowledge factors; the TOTP code is the second factor. */
+export async function requireSuperAdminMfa(env: AuthEnv, candidate: unknown): Promise<void> {
+  if (devAuthBypassEnabled(env)) return;
+  if (!env.BOOTSTRAP_ADMIN_TOTP_SECRET) {
+    throw new HttpError(503, 'super_admin_mfa_not_configured');
+  }
+  if (typeof candidate !== 'string' || !(await verifyTotp(env.BOOTSTRAP_ADMIN_TOTP_SECRET, candidate))) {
+    throw new HttpError(401, 'super_admin_mfa_invalid');
+  }
 }
 
 export async function requireSession(request: Request, env: AuthEnv): Promise<AuthenticatedUser> {
@@ -362,24 +401,36 @@ function decodeBase32(secret: string): Uint8Array {
   return new Uint8Array(bytes);
 }
 
-export async function verifyTotp(secret: string, candidate: string, now = Date.now()): Promise<boolean> {
-  if (!/^\d{6}$/.test(candidate)) return false;
+async function totpKey(secret: string): Promise<CryptoKey> {
   const decodedSecret = decodeBase32(secret);
   const secretBuffer = new ArrayBuffer(decodedSecret.length);
   new Uint8Array(secretBuffer).set(decodedSecret);
-  const key = await crypto.subtle.importKey(
+  return await crypto.subtle.importKey(
     'raw', secretBuffer, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']
   );
+}
+
+async function totpForCounter(key: CryptoKey, counter: number): Promise<string> {
+  const buffer = new ArrayBuffer(8);
+  new DataView(buffer).setBigUint64(0, BigInt(counter));
+  const digest = new Uint8Array(await crypto.subtle.sign('HMAC', key, buffer));
+  const index = digest[digest.length - 1] & 0x0f;
+  const number = ((digest[index] & 0x7f) << 24) |
+    (digest[index + 1] << 16) | (digest[index + 2] << 8) | digest[index + 3];
+  return String(number % 1_000_000).padStart(6, '0');
+}
+
+/** Current authenticator code, used by setup tooling and the auth tests. */
+export async function generateTotp(secret: string, now = Date.now()): Promise<string> {
+  return await totpForCounter(await totpKey(secret), Math.floor(now / 30_000));
+}
+
+export async function verifyTotp(secret: string, candidate: string, now = Date.now()): Promise<boolean> {
+  if (!/^\d{6}$/.test(candidate)) return false;
+  const key = await totpKey(secret);
   const counter = Math.floor(now / 30_000);
   for (let offset = -1; offset <= 1; offset++) {
-    const buffer = new ArrayBuffer(8);
-    new DataView(buffer).setBigUint64(0, BigInt(counter + offset));
-    const digest = new Uint8Array(await crypto.subtle.sign('HMAC', key, buffer));
-    const index = digest[digest.length - 1] & 0x0f;
-    const number = ((digest[index] & 0x7f) << 24) |
-      (digest[index + 1] << 16) | (digest[index + 2] << 8) | digest[index + 3];
-    const code = String(number % 1_000_000).padStart(6, '0');
-    if (constantTimeEqual(code, candidate)) return true;
+    if (constantTimeEqual(await totpForCounter(key, counter + offset), candidate)) return true;
   }
   return false;
 }

@@ -11,6 +11,7 @@ import {
 } from '../types/stock';
 import { i18next } from '../i18n/i18n';
 import { getActivePreferences } from '../i18n/preferences';
+import type { PosSalesHistoryExport, PosSalesHistoryRow } from '../types/pos';
 
 /** Translates a document template key in the active language. */
 function t(key: string, values?: Record<string, unknown>): string {
@@ -289,6 +290,40 @@ export class ExcelService {
     // Trigger File Download
     const cleanFileName = `NileLink_Stock_${cafeName.replace(/[^a-zA-Z0-9؀-ۿ]/g, '_')}_${new Date().toISOString().slice(0, 10)}.xlsx`;
     XLSX.writeFile(wb, cleanFileName);
+  }
+
+  /**
+   * Supermarket POS sales history. The rows come from the server-gated export
+   * endpoint; this method only formats the authorised payload for download.
+   */
+  public static exportPosSalesHistory(
+    exportData: PosSalesHistoryExport,
+    labels: {
+      receiptNo: string; date: string; customer: string; cashier: string;
+      register: string; payment: string; total: string; status: string;
+      sale: string; refunded: string; voided: string;
+    },
+    fileName: string
+  ): void {
+    const preferences = getActivePreferences();
+    const wb = XLSX.utils.book_new();
+    wb.Workbook = { Views: [{ RTL: preferences.language === 'ar' }] } as XLSX.WorkBook['Workbook'];
+    const data = exportData.rows.map((row: PosSalesHistoryRow) => {
+      const status = row.voided ? labels.voided : row.refundedMinor > 0 ? labels.refunded : labels.sale;
+      return {
+        [labels.receiptNo]: row.receiptNo,
+        [labels.date]: row.createdAt,
+        [labels.customer]: row.customer || '',
+        [labels.cashier]: row.cashierName || row.cashierId,
+        [labels.register]: row.registerName || row.registerId,
+        [labels.payment]: (row.paymentMethods || '').split(',').join(', '),
+        [labels.total]: Number(row.totalMinor) / 100,
+        [labels.status]: status
+      };
+    });
+    const ws = XLSX.utils.json_to_sheet(data.length ? data : [{ [labels.receiptNo]: '' }]);
+    XLSX.utils.book_append_sheet(wb, ws, labels.receiptNo.slice(0, 28) || 'POS');
+    XLSX.writeFile(wb, fileName);
   }
 
   /**

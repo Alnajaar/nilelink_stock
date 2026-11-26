@@ -174,3 +174,13 @@ export function getBusinessTypeOptions() {
 export function isPosViewAllowed(businessType: string | null | undefined): boolean {
   return getBusinessType(businessType) === 'supermarket';
 }
+
+/** The linked-product supplier directory is a supermarket-only retail view. */
+export function isRetailSupplierDirectoryEnabled(businessType: string | null | undefined): boolean {
+  return getBusinessType(businessType) === 'supermarket';
+}
+
+/** Cashier PIN and register-access copy is shown on the supermarket team view only. */
+export function isRetailPosTeamEnabled(businessType: string | null | undefined): boolean {
+  return getBusinessType(businessType) === 'supermarket';
+}

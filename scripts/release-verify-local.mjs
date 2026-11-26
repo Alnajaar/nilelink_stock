@@ -13,7 +13,13 @@ const bindings = {
   EMPLOYEE_PIN_PEPPER: 'local-release-probe-employee-pin-not-a-production-secret',
   BOOTSTRAP_ADMIN_EMAIL: 'release-probe@example.invalid',
   BOOTSTRAP_ADMIN_TOKEN: 'local-release-probe-bootstrap-token-not-production',
-  SUPER_ADMIN_PIN: '582947'
+  BOOTSTRAP_ADMIN_TOTP_SECRET: 'local-release-probe-totp-secret-not-production',
+  SUPER_ADMIN_PIN: '582947',
+  LICENSE_SIGNING_SECRET: 'local-release-probe-license-signing-not-production',
+  MAIL_FROM: 'release-probe@example.invalid',
+  RESEND_API_KEY: 'local-release-probe-mail-provider-not-production',
+  TURNSTILE_SECRET_KEY: 'local-release-probe-turnstile-secret-not-production',
+  TURNSTILE_SITE_KEY: 'local-release-probe-turnstile-site-not-production'
 };
 const sensitiveBindingValues = Object.values(bindings);
 
@@ -129,14 +135,14 @@ async function main() {
     const migrationFiles = [...migrationOutput.matchAll(/\b\d{4}_[a-z0-9_]+\.sql\b/g)]
       .map(match => match[0]);
     const expectedMigrations = manifest.migrations;
-    if (!Array.isArray(expectedMigrations) ||
-        expectedMigrations.length !== 20 ||
-        expectedMigrations.some(file => !migrationFiles.includes(file))) {
-      fail(`expected all 20 manifest migrations to apply; Wrangler reported ${new Set(migrationFiles).size}.`,
+    const appliedMigrations = new Set(migrationFiles);
+    if (appliedMigrations.size !== expectedMigrations.length ||
+        expectedMigrations.some(file => !appliedMigrations.has(file))) {
+      fail(`expected all ${expectedMigrations.length} manifest migrations to apply; Wrangler reported ${appliedMigrations.size}.`,
         migrationOutput);
       return;
     }
-    console.log(`Local D1 migrations applied: ${new Set(migrationFiles).size}/20`);
+    console.log(`Local D1 migrations applied: ${appliedMigrations.size}/${expectedMigrations.length}`);
 
     const port = await availablePort();
     const baseUrl = `http://127.0.0.1:${port}`;

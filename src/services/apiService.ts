@@ -15,7 +15,16 @@ import {
 import type { BusinessType } from '../businessTypes';
 import { StorageService } from './storageService';
 import { PublicSiteContent } from '../types/content';
-import type { ReceiptPaper, ZReport } from '../types/pos';
+import type {
+  PosDashboardData,
+  PosSalesHistoryData,
+  PosSalesHistoryDetail,
+  PosSalesHistoryExport,
+  PosSalesHistoryFilters,
+  PosSalesHistoryOptions,
+  ReceiptPaper,
+  ZReport
+} from '../types/pos';
 import { LocalizedError, errorCodeFromBody } from '../i18n/errors';
 import { TranslationValues } from '../i18n/types';
 
@@ -38,6 +47,57 @@ export interface PublicInviteInfo {
   expiresAt: string;
 }
 
+export interface InventoryCatalogSearchResponse {
+  success: boolean;
+  items: StockItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  queryMs: number;
+}
+
+export interface InventoryVarianceRow {
+  id: string;
+  productId: string;
+  productName: string;
+  systemQty: number;
+  countedQty: number;
+  varianceQty: number;
+  countType: string;
+  notes: string;
+  countedBy: string;
+  createdAt: string;
+}
+
+export interface InventoryBatchRow {
+  id: string;
+  productId: string;
+  productName: string;
+  branchId: string | null;
+  batchNumber: string;
+  expiryDate: string;
+  quantity: number;
+  supplierId: string | null;
+  invoiceNo: string | null;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export interface InventoryPriceHistoryRow {
+  id: string;
+  productId: string;
+  productName: string;
+  supplierId: string | null;
+  sellPriceMinor: number | null;
+  costMinor: number | null;
+  invoiceNo: string | null;
+  effectiveDate: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export type ClockSource = 'web' | 'mobile' | 'pos' | 'kiosk' | 'qr' | 'missed_punch';
+
 export interface WorkforceTimeEntry {
   id: string;
   employeeId?: string;
@@ -59,7 +119,76 @@ export interface WorkforceTimeEntry {
   clockInLat?: number | null;
   clockInLng?: number | null;
   clockInDistanceMeters?: number | null;
+  clockSource?: ClockSource | null;
+  scheduleId?: string | null;
+  scheduledStart?: string | null;
+  scheduledEnd?: string | null;
+  lateMinutes?: number;
+  earlyMinutes?: number;
+  reviewStatus?: 'requested' | 'approved' | 'rejected' | null;
   currency?: string;
+}
+
+export interface WorkforceSchedule {
+  id: string;
+  tenantId: string;
+  branchId?: string | null;
+  employeeId?: string | null;
+  name: string;
+  days: string[];
+  startTime: string;
+  endTime: string;
+  color?: string | null;
+  active: boolean;
+  effectiveDate?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShiftSwapRequest {
+  id: string;
+  tenantId: string;
+  branchId?: string | null;
+  scheduleId: string;
+  fromEmployeeId: string;
+  toEmployeeId: string;
+  effectiveDate: string;
+  reason: string;
+  status: 'requested' | 'approved' | 'rejected';
+  requestedBy: string;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TimeReviewRequest {
+  id: string;
+  tenantId: string;
+  branchId?: string | null;
+  employeeId: string;
+  employeeName?: string | null;
+  entryId?: string | null;
+  kind: 'missed_clock_in' | 'missed_clock_out' | 'correction';
+  clockIn: string;
+  clockOut: string;
+  breakMinutes: number;
+  reason: string;
+  status: 'requested' | 'approved' | 'rejected';
+  requestedBy: string;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TimeAuditRow {
+  at: string;
+  actorId: string;
+  action: string;
+  reason: string;
+  previous: Record<string, unknown>;
+  current: Record<string, unknown>;
 }
 
 export interface SessionUser {
@@ -120,6 +249,10 @@ export interface PosCashMovement {
 export interface PosCatalogItem {
   id: string;
   name: string;
+  nameEn?: string;
+  nameAr?: string;
+  brand?: string;
+  imageUrl?: string;
   category: string;
   unit: string;
   currentStock: number;
@@ -145,6 +278,8 @@ export interface PosVoidedLineInput {
   itemName: string;
   quantityMilli: number;
   reason: string;
+  /** Integer minor units captured for the dashboard's void total. */
+  unitPriceMinor?: number;
 }
 
 export interface PosSalePostInput {
@@ -164,6 +299,7 @@ export interface PosSalePostInput {
   }>;
   discount?: PosSaleDiscountInput;
   voidedLines?: PosVoidedLineInput[];
+  customer?: string;
 }
 
 export interface PosSaleResult {
@@ -315,6 +451,104 @@ export class ApiService {
       body: JSON.stringify(input)
     });
     return this.readResponse<PosCashierSession>(response);
+  }
+
+  /** Back-office dashboard reads use the normal signed session cookie. */
+  public static async getPosDashboard(
+    tenantId: string,
+    branchId: string,
+    date?: string
+  ): Promise<PosDashboardData> {
+    const query = new URLSearchParams({ tenantId, branchId });
+    if (date) query.set('date', date);
+    const response = await fetch(`${this.baseUrl}/pos/dashboard?${query}`, {
+      credentials: 'same-origin'
+    });
+    const data = await this.readResponse<{ dashboard: PosDashboardData }>(response);
+    return data.dashboard;
+  }
+
+  private static posHistoryQuery(
+    tenantId: string,
+    branchId: string,
+    filters: PosSalesHistoryFilters = {}
+  ): string {
+    const params = new URLSearchParams({ tenantId, branchId });
+    const optional: Array<[string, string | number | boolean | undefined]> = [
+      ['from', filters.from], ['to', filters.to], ['search', filters.search],
+      ['cashierId', filters.cashierId], ['registerId', filters.registerId],
+      ['paymentMethod', filters.paymentMethod],
+      ['refunded', filters.refunded ? '1' : undefined],
+      ['voided', filters.voided ? '1' : undefined],
+      ['page', filters.page], ['pageSize', filters.pageSize]
+    ];
+    for (const [key, value] of optional) {
+      if (value !== undefined && value !== '') params.set(key, String(value));
+    }
+    return params.toString();
+  }
+
+  public static async getPosSalesHistory(
+    tenantId: string,
+    branchId: string,
+    filters: PosSalesHistoryFilters = {}
+  ): Promise<PosSalesHistoryData> {
+    const query = this.posHistoryQuery(tenantId, branchId, filters);
+    const response = await fetch(`${this.baseUrl}/pos/sales/history?${query}`, {
+      credentials: 'same-origin'
+    });
+    return this.readResponse<{ history: PosSalesHistoryData }>(response).then(data => data.history);
+  }
+
+  public static async getPosSalesHistoryOptions(
+    tenantId: string,
+    branchId: string
+  ): Promise<PosSalesHistoryOptions> {
+    const query = new URLSearchParams({ tenantId, branchId });
+    const response = await fetch(`${this.baseUrl}/pos/sales/history/options?${query}`, {
+      credentials: 'same-origin'
+    });
+    return this.readResponse<{ options: PosSalesHistoryOptions }>(response).then(data => data.options);
+  }
+
+  public static async getPosSalesHistoryExport(
+    tenantId: string,
+    branchId: string,
+    filters: PosSalesHistoryFilters = {}
+  ): Promise<PosSalesHistoryExport> {
+    const query = this.posHistoryQuery(tenantId, branchId, { ...filters, page: undefined, pageSize: undefined });
+    const response = await fetch(`${this.baseUrl}/pos/sales/history/export?${query}`, {
+      credentials: 'same-origin'
+    });
+    return this.readResponse<{ export: PosSalesHistoryExport }>(response).then(data => data.export);
+  }
+
+  public static async getPosSalesHistoryDetail(
+    tenantId: string,
+    branchId: string,
+    saleId: string
+  ): Promise<PosSalesHistoryDetail> {
+    const query = new URLSearchParams({ tenantId, branchId, saleId });
+    const response = await fetch(`${this.baseUrl}/pos/sales/history/detail?${query}`, {
+      credentials: 'same-origin'
+    });
+    return this.readResponse<{ sale: PosSalesHistoryDetail }>(response).then(data => data.sale);
+  }
+
+  public static async postPosSalesHistoryReprint(
+    tenantId: string,
+    branchId: string,
+    saleId: string,
+    reason?: string
+  ): Promise<PosSalesHistoryDetail> {
+    const query = new URLSearchParams({ tenantId, branchId });
+    const response = await fetch(`${this.baseUrl}/pos/sales/history/reprint?${query}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ saleId, ...(reason ? { reason } : {}) })
+    });
+    return this.readResponse<{ sale: PosSalesHistoryDetail }>(response).then(data => data.sale);
   }
 
   public static async listPosRegisters(
@@ -600,6 +834,7 @@ export class ApiService {
     action: 'clock_in' | 'clock_out' | 'start_break' | 'end_break';
     lat?: number;
     lng?: number;
+    source?: ClockSource;
   }): Promise<void> {
     const response = await fetch(`${this.baseUrl}/workforce/clock`, {
       method: 'POST',
@@ -608,6 +843,117 @@ export class ApiService {
       body: JSON.stringify(input)
     });
     await this.readResponse(response);
+  }
+
+  public static async getMyTimeHistory(tenantId: string, from: string, to: string): Promise<WorkforceTimeEntry[]> {
+    const query = new URLSearchParams({ tenantId, from, to });
+    const response = await fetch(`${this.baseUrl}/workforce/my-time/history?${query}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ entries: WorkforceTimeEntry[] }>(response);
+    return data.entries;
+  }
+
+  public static async getSchedules(tenantId: string, date?: string, branchId?: string): Promise<WorkforceSchedule[]> {
+    const params = new URLSearchParams({ tenantId });
+    if (date) params.set('date', date);
+    if (branchId) params.set('branchId', branchId);
+    const response = await fetch(`${this.baseUrl}/workforce/schedules?${params}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ schedules: WorkforceSchedule[] }>(response);
+    return data.schedules;
+  }
+
+  public static async createSchedule(input: {
+    tenantId: string; name: string; days: string[]; startTime: string; endTime: string;
+    employeeId?: string | null; branchId?: string | null; effectiveDate?: string | null; color?: string | null;
+  }): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/schedules`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    await this.readResponse(response);
+  }
+
+  public static async updateSchedule(input: {
+    tenantId: string; scheduleId: string; name: string; days: string[]; startTime: string; endTime: string; active: boolean;
+  }): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/schedules/${encodeURIComponent(input.scheduleId)}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    await this.readResponse(response);
+  }
+
+  public static async disableSchedule(tenantId: string, scheduleId: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/schedules/${encodeURIComponent(scheduleId)}`, {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify({ tenantId })
+    });
+    await this.readResponse(response);
+  }
+
+  public static async getShiftSwaps(tenantId: string): Promise<ShiftSwapRequest[]> {
+    const query = new URLSearchParams({ tenantId });
+    const response = await fetch(`${this.baseUrl}/workforce/shift-swaps?${query}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ swaps: ShiftSwapRequest[] }>(response);
+    return data.swaps;
+  }
+
+  public static async requestShiftSwap(input: {
+    tenantId: string; scheduleId: string; toEmployeeId: string; effectiveDate: string; reason: string;
+  }): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/shift-swaps`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    await this.readResponse(response);
+  }
+
+  public static async reviewShiftSwap(tenantId: string, swapId: string, decision: 'approved' | 'rejected'): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/shift-swaps/${encodeURIComponent(swapId)}/review`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify({ tenantId, decision })
+    });
+    await this.readResponse(response);
+  }
+
+  public static async getMyTimeReviews(tenantId: string): Promise<TimeReviewRequest[]> {
+    const query = new URLSearchParams({ tenantId });
+    const response = await fetch(`${this.baseUrl}/workforce/my-time-reviews?${query}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ reviews: TimeReviewRequest[] }>(response);
+    return data.reviews;
+  }
+
+  public static async getTimeReviews(tenantId: string, status?: string): Promise<TimeReviewRequest[]> {
+    const params = new URLSearchParams({ tenantId });
+    if (status) params.set('status', status);
+    const response = await fetch(`${this.baseUrl}/workforce/time-reviews?${params}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ reviews: TimeReviewRequest[] }>(response);
+    return data.reviews;
+  }
+
+  public static async requestTimeReview(input: {
+    tenantId: string; kind: 'missed_clock_in' | 'missed_clock_out' | 'correction';
+    clockIn: string; clockOut: string; breakMinutes: number; reason: string;
+  }): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/time-reviews`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify(input)
+    });
+    await this.readResponse(response);
+  }
+
+  public static async reviewTimeReview(tenantId: string, reviewId: string, decision: 'approved' | 'rejected'): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/workforce/time-reviews/${encodeURIComponent(reviewId)}/review`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify({ tenantId, decision })
+    });
+    await this.readResponse(response);
+  }
+
+  public static async getTimeEntryAudit(tenantId: string, entryId: string): Promise<TimeAuditRow[]> {
+    const query = new URLSearchParams({ tenantId });
+    const response = await fetch(`${this.baseUrl}/workforce/time-entries/${encodeURIComponent(entryId)}/audit?${query}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ audit: TimeAuditRow[] }>(response);
+    return data.audit;
   }
 
   public static async getTimeEntries(tenantId: string, from: string, to: string): Promise<WorkforceTimeEntry[]> {
@@ -946,13 +1292,14 @@ export class ApiService {
   public static async signIn(
     email: string,
     password: string,
-    pin?: string
+    pin?: string,
+    totp?: string
   ): Promise<SessionUser> {
     const response = await fetch(`${this.baseUrl}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ email, password, pin })
+      body: JSON.stringify({ email, password, pin, totp })
     });
     const data = await this.readResponse<{ user: SessionUser }>(response);
     return data.user;
@@ -1009,12 +1356,17 @@ export class ApiService {
     await this.readResponse(response);
   }
 
-  public static async changePassword(currentPassword: string, newPassword: string, pin: string): Promise<void> {
+  public static async changePassword(
+    currentPassword: string,
+    newPassword: string,
+    pin: string,
+    totp?: string
+  ): Promise<void> {
     const response = await fetch(`${this.baseUrl}/auth/change-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ password: currentPassword, newPassword, pin })
+      body: JSON.stringify({ password: currentPassword, newPassword, pin, totp })
     });
     await this.readResponse(response);
   }
@@ -1120,6 +1472,114 @@ export class ApiService {
     const data = await this.readResponse<{ items: StockItem[] }>(response);
     if (!Array.isArray(data.items)) throw new LocalizedError('invalid_inventory_list');
     return data.items;
+  }
+
+  public static async searchInventoryCatalog(
+    tenantId: string,
+    options: { q?: string; category?: string; brand?: string; supplierId?: string; archived?: 'active' | 'archived'; sort?: 'name' | 'sku' | 'updated' | 'stock'; page?: number; pageSize?: number } = {}
+  ): Promise<InventoryCatalogSearchResponse> {
+    const query = new URLSearchParams({ tenantId });
+    for (const [key, value] of Object.entries(options)) {
+      if (value !== undefined && value !== '') query.set(key, String(value));
+    }
+    const response = await fetch(`${this.baseUrl}/inventory/catalog/search?${query}`, { credentials: 'same-origin' });
+    return await this.readResponse<InventoryCatalogSearchResponse>(response);
+  }
+
+  public static async lookupInventoryCode(
+    tenantId: string,
+    code: string,
+    token?: string
+  ): Promise<StockItem | null> {
+    const query = new URLSearchParams({ tenantId, q: code });
+    const response = await fetch(`${this.baseUrl}/inventory/catalog/lookup?${query}`, {
+      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+      credentials: 'same-origin'
+    });
+    const data = await this.readResponse<{ success: boolean; item: StockItem | null }>(response);
+    return data.item;
+  }
+
+  public static async bulkEditInventory(
+    tenantId: string,
+    ids: string[],
+    patch: Record<string, unknown>
+  ): Promise<number> {
+    const response = await fetch(`${this.baseUrl}/inventory/catalog/bulk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ tenantId, ids, patch })
+    });
+    const data = await this.readResponse<{ success: boolean; updated: number }>(response);
+    return data.updated;
+  }
+
+  public static async recordCatalogReceiving(
+    tenantId: string,
+    payload: { branchId?: string; supplierId?: string; invoiceNo?: string; lines: Array<{ productId: string; quantity: number; batchNumber: string; expiryDate: string; sellPriceMinor?: number; costMinor?: number }> }
+  ): Promise<number> {
+    const response = await fetch(`${this.baseUrl}/inventory/catalog/receiving`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ tenantId, ...payload })
+    });
+    const data = await this.readResponse<{ success: boolean; recorded: number }>(response);
+    return data.recorded;
+  }
+
+  public static async recordCountVariance(
+    tenantId: string,
+    payload: { branchId?: string; productId: string; systemQty: number; countedQty: number; countType?: 'night' | 'week' | 'cycle'; notes?: string }
+  ): Promise<number> {
+    const response = await fetch(`${this.baseUrl}/inventory/catalog/variance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ tenantId, ...payload })
+    });
+    const data = await this.readResponse<{ success: boolean; variance: number }>(response);
+    return data.variance;
+  }
+
+  public static async getInventoryVariance(
+    tenantId: string,
+    options: { productId?: string; from?: string; to?: string; limit?: number } = {}
+  ): Promise<InventoryVarianceRow[]> {
+    const query = new URLSearchParams({ tenantId });
+    for (const [key, value] of Object.entries(options)) {
+      if (value !== undefined && value !== '') query.set(key, String(value));
+    }
+    const response = await fetch(`${this.baseUrl}/inventory/catalog/variance?${query}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ success: boolean; rows: InventoryVarianceRow[] }>(response);
+    return data.rows;
+  }
+
+  public static async getInventoryBatches(
+    tenantId: string,
+    options: { productId?: string; expiringDays?: number; limit?: number } = {}
+  ): Promise<InventoryBatchRow[]> {
+    const query = new URLSearchParams({ tenantId });
+    for (const [key, value] of Object.entries(options)) {
+      if (value !== undefined && value !== '') query.set(key, String(value));
+    }
+    const response = await fetch(`${this.baseUrl}/inventory/catalog/batches?${query}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ success: boolean; rows: InventoryBatchRow[] }>(response);
+    return data.rows;
+  }
+
+  public static async getSupplierPriceHistory(
+    tenantId: string,
+    options: { productId?: string; supplierId?: string; limit?: number } = {}
+  ): Promise<InventoryPriceHistoryRow[]> {
+    const query = new URLSearchParams({ tenantId });
+    for (const [key, value] of Object.entries(options)) {
+      if (value !== undefined && value !== '') query.set(key, String(value));
+    }
+    const response = await fetch(`${this.baseUrl}/inventory/catalog/price-history?${query}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ success: boolean; rows: InventoryPriceHistoryRow[] }>(response);
+    return data.rows;
   }
 
   public static async saveInventory(

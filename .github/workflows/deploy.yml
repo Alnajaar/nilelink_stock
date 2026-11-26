@@ -1,0 +1,114 @@
+name: Deploy to Cloudflare Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Pages branch to deploy: preview uses staging, main uses production'
+        required: true
+        type: choice
+        default: preview
+        options:
+          - preview
+          - main
+      apply_migrations:
+        description: 'Apply pending D1 migrations remotely before deployment'
+        required: false
+        type: boolean
+        default: false
+      verify_url:
+        description: 'Optional deployed HTTPS URL for the read-only route manifest check'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.workflow }}-${{ inputs.branch }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Verify and deploy ${{ inputs.branch }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.branch == 'main' && 'production' || 'preview' }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Install Chromium with system dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Validate deployment inputs
+        env:
+          DEPLOY_BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          case "$DEPLOY_BRANCH" in
+            preview|main) ;;
+            *) echo "Unsupported deployment branch."; exit 2 ;;
+          esac
+
+      - name: Run mandatory release gates
+        run: npm run predeploy
+
+      - name: Apply remote D1 migrations when explicitly requested
+        if: ${{ inputs.apply_migrations }}
+        env:
+          DEPLOY_BRANCH: ${{ inputs.branch }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          case "$DEPLOY_BRANCH" in
+            preview)
+              database='nilelink-stock-staging'
+              env_flag=(--env preview)
+              ;;
+            main)
+              database='nilelink-stock-production'
+              env_flag=()
+              ;;
+            *)
+              echo "Unsupported deployment branch."
+              exit 2
+              ;;
+          esac
+          npx wrangler d1 migrations apply "$database" --remote "${env_flag[@]}"
+
+      - name: Deploy the verified commit
+        env:
+          DEPLOY_BRANCH: ${{ inputs.branch }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npm run deploy --ignore-scripts -- --confirm "$DEPLOY_BRANCH"
+
+      - name: Verify deployed routes when a URL was supplied
+        if: ${{ inputs.verify_url != '' }}
+        env:
+          VERIFY_URL: ${{ inputs.verify_url }}
+        run: |
+          set -euo pipefail
+          npm run release:verify-url -- "$VERIFY_URL"
+
+      - name: Upload release artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-artifacts
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

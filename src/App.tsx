@@ -27,6 +27,7 @@ import { SupportScreen } from './components/SupportScreen';
 import { TakeItemsScreen } from './components/TakeItemsScreen';
 import { DashboardScreen } from './components/DashboardScreen';
 import { StockLevelsScreen } from './components/StockLevelsScreen';
+import { SupermarketInventoryScreen } from './components/SupermarketInventoryScreen';
 import { StockInScreen } from './components/StockInScreen';
 import { WasteScreen } from './components/WasteScreen';
 import { StockCountScreen } from './components/StockCountScreen';
@@ -70,7 +71,8 @@ import {
   isViewId
 } from './services/permissions';
 import { useI18n } from './i18n/I18nProvider';
-import { isViewAllowedForBusinessType, defaultViewForBusinessType, blockedViewFallbackForBusinessType } from './businessTypes';
+import { getBusinessType, isViewAllowedForBusinessType, defaultViewForBusinessType, blockedViewFallbackForBusinessType } from './businessTypes';
+import { isTerminalPinRole } from '../shared/pinRoles';
 
 export default function App() {
   // Navigation Mode: 'landing' (public SaaS visitor) | 'store' (active POS/terminal) | 'superadmin' (platform owner)
@@ -122,6 +124,7 @@ export default function App() {
   const [forbiddenView, setForbiddenView] = useState<string | null>(null);
   const requestedViewRef = useRef<string | null>(null);
   const [prefillAutoOrderItems, setPrefillAutoOrderItems] = useState<string[] | undefined>(undefined);
+  const [posRefundSaleId, setPosRefundSaleId] = useState<string | null>(null);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatusInfo>(StorageService.getSyncStatus());
@@ -252,6 +255,13 @@ export default function App() {
       /* URL sync is best effort */
     }
   }, [activeCafe, currentUser, entitlements, posSessionRole, showToast, t]);
+
+  const openHistoryRefund = useCallback((saleId: string) => {
+    setPosRefundSaleId(saleId);
+    selectTab('pos');
+  }, [selectTab]);
+
+  const clearHistoryRefund = useCallback(() => setPosRefundSaleId(null), []);
 
   // Initialize tenants and load active tenant data (support URL access code)
   useEffect(() => {
@@ -458,12 +468,16 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
   }, [activeCafe]);
 
   // Auth
+  const isSupermarketTerminal = Boolean(activeCafe && getBusinessType(activeCafe.businessType) === 'supermarket');
+
   const handleVerifyPin = async (pin: string) => {
     if (!activeCafe) return { success: false, message: t('app:errors.noCafeSelected') };
-    if (import.meta.env.DEV) return StorageService.verifyPin(activeCafe.id, pin);
+    // Cafe/restaurant keep the original local DEV PIN pad. Supermarket always
+    // resolves the employee PIN on the server so every seeded role works in E2E.
+    if (import.meta.env.DEV && !isSupermarketTerminal) return StorageService.verifyPin(activeCafe.id, pin);
     try {
       const user = await ApiService.signInWithPin(activeCafe.id, pin);
-      if (!['owner', 'admin', 'manager', 'teamlead', 'staff'].includes(user.role)) {
+      if (!isTerminalPinRole(user.role)) {
         await ApiService.signOut();
         return { success: false, message: t('app:errors.accountCannotAccessTerminal') };
       }
@@ -509,8 +523,8 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
     showToast(t('app:toast.signedOut'), 'ok');
   };
 
-  const handleSuperAdminLogin = async (email: string, password: string, pin: string) => {
-    const user = await ApiService.signIn(email, password, pin);
+  const handleSuperAdminLogin = async (email: string, password: string, pin: string, totp: string) => {
+    const user = await ApiService.signIn(email, password, pin, totp);
     if (user.role !== 'platform_admin') {
       await ApiService.signOut();
       throw new Error('This account is not authorized for platform administration.');
@@ -823,6 +837,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
       totalWaste: 0,
       unitCost: newItem.unitCost || 0,
       supplierId: newItem.supplierId,
+      imageUrl: newItem.imageUrl,
       barcode: newItem.barcode || `NL-${newItem.name?.substring(0, 4).toUpperCase() || 'ITEM'}-${Math.floor(10 + Math.random() * 90)}`,
       sku: newItem.sku || `SKU-${Math.floor(100 + Math.random() * 900)}`,
       lastUpdated: new Date().toISOString()
@@ -860,6 +875,15 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
     StorageService.saveItems(activeCafe.id, items.filter(entry => entry.id !== itemId));
     loadTenantData(activeCafe.id);
     showToast(target ? t('app:toast.catalogItemRemoved', { item: target.name }) : t('app:toast.catalogItemRemovedGeneric'), 'ok');
+  };
+
+  const handleSaveItemImage = (itemId: string, imageUrl: string | undefined) => {
+    if (!activeCafe || !can(currentUser?.role, 'stock.catalog')) return;
+    const target = items.find(entry => entry.id === itemId);
+    if (!target) return;
+    StorageService.updateItem(activeCafe.id, { ...target, imageUrl, lastUpdated: new Date().toISOString() });
+    loadTenantData(activeCafe.id);
+    showToast(t('admin:settings.toast.itemImageSaved', { item: target.name }), 'ok');
   };
 
   // Shift Schedule Actions
@@ -1218,8 +1242,8 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
               throw error;
             }
           }}
-          onChangePassword={(currentPassword, newPassword, pin) =>
-            ApiService.changePassword(currentPassword, newPassword, pin)}
+          onChangePassword={(currentPassword, newPassword, pin, totp) =>
+            ApiService.changePassword(currentPassword, newPassword, pin, totp)}
           onSaveTenants={handleSaveTenants}
           onSavePlans={handleSavePlans}
           onSelectCafe={tenant => {
@@ -1272,6 +1296,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
           onGoToLanding={() => setAppMode('landing')}
           logoUrl={publicContent.logoUrl}
           brandName={publicContent.brandName}
+          supermarketPin={isSupermarketTerminal}
         />
         {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
       </>
@@ -1280,8 +1305,13 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
 
   // 4. AUTHENTICATED STORE WORKSPACE
   const isPosMode = currentTab === 'pos';
+  const useInventoryScale = getBusinessType(activeCafe.businessType) === 'supermarket';
   return (
-    <div className={`min-h-screen font-sans flex flex-col transition-colors duration-300 ${
+    <div
+      data-testid="store-workspace"
+      data-user-role={currentUser.role}
+      data-business-type={useInventoryScale ? 'supermarket' : undefined}
+      className={`min-h-screen font-sans flex flex-col transition-colors duration-300 ${
       !syncStatus.isOnline
         ? 'bg-amber-50/40 text-slate-900'
         : 'bg-slate-50 text-slate-900'
@@ -1373,6 +1403,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
         user={currentUser}
         cafeName={activeCafe.name}
         schedules={shiftSchedules.filter(schedule => !schedule.employeeId || schedule.employeeId === currentUser.id)}
+        businessType={activeCafe.businessType}
         onOpenShift={() => selectTab('workforce')}
         onShowToast={showToast}
       />
@@ -1416,6 +1447,9 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             onCreateProduct={openAddItemWithBarcode}
             onShowToast={showToast}
             userRole={currentUser.role}
+            businessType={activeCafe.businessType}
+            initialRefundSaleId={posRefundSaleId}
+            onInitialRefundConsumed={clearHistoryRefund}
             onSessionRoleChange={setPosSessionRole}
           />
         )}
@@ -1434,10 +1468,26 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             employees={employees}
             onSaveSchedules={handleSaveShiftSchedules}
             onShowToast={showToast}
+            userRole={currentUser.role}
           />
         )}
 
-        {currentTab === 'audit' && (
+        {currentTab === 'audit' && useInventoryScale && (
+          <SupermarketInventoryScreen
+            tenantId={activeCafe.id}
+            tenantName={activeCafe.name}
+            role={currentUser.role}
+            currency={activeCafe.currency || '$'}
+            initialView="variance"
+            onRecordStockIn={handleRecordStockIn}
+            onRecordCount={handleRecordCount}
+            onRecordWaste={handleRecordWaste}
+            onUnknownBarcode={code => openAddItemWithBarcode(code)}
+            onShowToast={showToast}
+          />
+        )}
+
+        {currentTab === 'audit' && !useInventoryScale && (
           <SmartInventoryAuditScreen
             items={items}
             stockOutLogs={stockOutLogs}
@@ -1456,7 +1506,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
           />
         )}
 
-        {currentTab === 'stock' && (
+        {currentTab === 'stock' && !useInventoryScale && (
           <StockLevelsScreen
             items={items}
             cafeName={activeCafe.name}
@@ -1465,6 +1515,21 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             onOpenAddItem={() => openAddItemWithBarcode()}
             onOpenMLPredictions={() => selectTab('prediction')}
             canAddItem={can(currentUser.role, 'stock.catalog')}
+            onShowToast={showToast}
+          />
+        )}
+
+        {currentTab === 'stock' && useInventoryScale && (
+          <SupermarketInventoryScreen
+            tenantId={activeCafe.id}
+            tenantName={activeCafe.name}
+            role={currentUser.role}
+            currency={activeCafe.currency || '$'}
+            initialView="catalog"
+            onRecordStockIn={handleRecordStockIn}
+            onRecordCount={handleRecordCount}
+            onRecordWaste={handleRecordWaste}
+            onUnknownBarcode={code => openAddItemWithBarcode(code)}
             onShowToast={showToast}
           />
         )}
@@ -1519,7 +1584,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
           />
         )}
 
-        {currentTab === 'stockin' && (
+        {currentTab === 'stockin' && !useInventoryScale && (
               <StockInScreen
                 items={items}
                 suppliers={suppliers}
@@ -1529,7 +1594,22 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
               />
         )}
 
-        {currentTab === 'waste' && (
+        {currentTab === 'stockin' && useInventoryScale && (
+          <SupermarketInventoryScreen
+            tenantId={activeCafe.id}
+            tenantName={activeCafe.name}
+            role={currentUser.role}
+            currency={activeCafe.currency || '$'}
+            initialView="receiving"
+            onRecordStockIn={handleRecordStockIn}
+            onRecordCount={handleRecordCount}
+            onRecordWaste={handleRecordWaste}
+            onUnknownBarcode={code => openAddItemWithBarcode(code)}
+            onShowToast={showToast}
+          />
+        )}
+
+        {currentTab === 'waste' && !useInventoryScale && (
               <WasteScreen
                 businessType={activeCafe.businessType}
                 items={items}
@@ -1539,6 +1619,21 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
                 currency={activeCafe.currency || '$'}
                 onUnknownBarcode={openAddItemWithBarcode}
               />
+        )}
+
+        {currentTab === 'waste' && useInventoryScale && (
+          <SupermarketInventoryScreen
+            tenantId={activeCafe.id}
+            tenantName={activeCafe.name}
+            role={currentUser.role}
+            currency={activeCafe.currency || '$'}
+            initialView="waste"
+            onRecordStockIn={handleRecordStockIn}
+            onRecordCount={handleRecordCount}
+            onRecordWaste={handleRecordWaste}
+            onUnknownBarcode={code => openAddItemWithBarcode(code)}
+            onShowToast={showToast}
+          />
         )}
 
         {currentTab === 'autoorder' && (
@@ -1558,7 +1653,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
               />
         )}
 
-        {currentTab === 'count' && (
+        {currentTab === 'count' && !useInventoryScale && (
               <StockCountScreen
                 items={items}
                 counts={stockCounts}
@@ -1566,6 +1661,21 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
                 staffName={currentUser.name}
                 onUnknownBarcode={openAddItemWithBarcode}
               />
+        )}
+
+        {currentTab === 'count' && useInventoryScale && (
+          <SupermarketInventoryScreen
+            tenantId={activeCafe.id}
+            tenantName={activeCafe.name}
+            role={currentUser.role}
+            currency={activeCafe.currency || '$'}
+            initialView="count"
+            onRecordStockIn={handleRecordStockIn}
+            onRecordCount={handleRecordCount}
+            onRecordWaste={handleRecordWaste}
+            onUnknownBarcode={code => openAddItemWithBarcode(code)}
+            onShowToast={showToast}
+          />
         )}
 
         {currentTab === 'history' && (
@@ -1576,6 +1686,10 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             cafeName={activeCafe.name}
             businessType={activeCafe.businessType}
             userRole={currentUser.role}
+            tenantId={activeCafe.id}
+            branchId={activeCafe.id}
+            userId={currentUser.id}
+            onRefund={openHistoryRefund}
             onShowToast={showToast}
           />
         )}
@@ -1583,6 +1697,8 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
         {currentTab === 'suppliers' && (
           <SuppliersScreen
             suppliers={suppliers}
+            items={items}
+            businessType={activeCafe.businessType}
             canManage={['admin', 'manager', 'superadmin'].includes(currentUser.role)}
             onSaveSupplier={handleSaveSupplier}
             onDeleteSupplier={handleDeleteSupplier}
@@ -1605,7 +1721,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
         )}
 
         {currentTab === 'workforce' && (
-              <WorkforceScreen tenantId={activeCafe.id} user={currentUser} cafeName={activeCafe.name} schedules={shiftSchedules} onShowToast={showToast} />
+              <WorkforceScreen tenantId={activeCafe.id} user={currentUser} cafeName={activeCafe.name} schedules={shiftSchedules} businessType={activeCafe.businessType} onShowToast={showToast} />
         )}
 
         {currentTab === 'manage' && (
@@ -1621,6 +1737,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             canManageStore={['admin', 'superadmin'].includes(currentUser.role)}
             onOpenAddItem={() => openAddItemWithBarcode()}
             onDeleteItem={handleDeleteItem}
+            onSaveItemImage={handleSaveItemImage}
             onSaveSchedules={handleSaveShiftSchedules}
             onSaveStoreProfile={handleSaveStoreProfile}
             onSaveWelcome={handleSaveWelcome}

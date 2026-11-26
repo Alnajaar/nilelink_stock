@@ -5,6 +5,7 @@ import { StockOutLog, StockItem, UserRole } from '../types/stock';
 import { PDFReportService } from '../services/pdfReportService';
 import { translateCategory } from '../i18n/lookup';
 import { getBusinessType, getBusinessTypeCopyKey } from '../businessTypes';
+import { SupermarketSalesHistory } from './SupermarketSalesHistory';
 
 interface HistoryScreenProps {
   logs: StockOutLog[];
@@ -13,6 +14,10 @@ interface HistoryScreenProps {
   cafeName?: string;
   businessType?: string | null;
   userRole?: UserRole;
+  tenantId?: string;
+  branchId?: string;
+  userId?: string | null;
+  onRefund?: (saleId: string) => void;
   onShowToast?: (msg: string, type?: 'ok' | 'err') => void;
 }
 
@@ -23,6 +28,10 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   cafeName = 'Store',
   businessType = 'coffee_shop',
   userRole = 'staff',
+  tenantId,
+  branchId,
+  userId,
+  onRefund,
   onShowToast
 }) => {
   const { t, formatDate, formatNumber } = useI18n();
@@ -56,6 +65,23 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
       setIsExporting(false);
     }
   };
+
+  // Supermarket history is the server-backed POS ledger. Cafe and restaurant
+  // tenants keep the stock-replenishment view below, unchanged.
+  if (tenantId && branchId && getBusinessType(businessType) === 'supermarket') {
+    return (
+      <SupermarketSalesHistory
+        tenantId={tenantId}
+        branchId={branchId}
+        businessType={businessType}
+        userRole={userRole}
+        userId={userId}
+        storeName={cafeName}
+        onRefund={onRefund}
+        onShowToast={onShowToast}
+      />
+    );
+  }
 
   return (
     <div className="max-w-4xl mx-auto pb-20 space-y-4">

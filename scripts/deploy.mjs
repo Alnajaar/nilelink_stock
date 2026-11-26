@@ -23,20 +23,38 @@ if (!projectName) {
   process.exit(2);
 }
 
-const exactCommand = `npx wrangler pages deploy dist --project-name ${projectName} --branch ${branch}`;
+const status = spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' });
+if (status.error || status.status !== 0) {
+  console.error('Refusing to deploy: could not verify that the checkout is clean.');
+  process.exit(2);
+}
+if (status.stdout?.trim()) {
+  console.error('Refusing to deploy: the checkout has uncommitted or untracked changes.');
+  console.error('Commit or remove the changes, then rerun the release gates before deploying.');
+  process.exit(2);
+}
+const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
+const commit = head.stdout?.trim() ?? '';
+if (head.error || head.status !== 0 || !/^[0-9a-f]{7,40}$/.test(commit)) {
+  console.error('Refusing to deploy: could not resolve the HEAD commit for deployment provenance.');
+  process.exit(2);
+}
+
+const exactCommand = `npx wrangler pages deploy dist --project-name ${projectName} --branch ${branch} --commit-hash ${commit}`;
 console.log(`Project root: ${root}`);
 console.log(`Confirmed deployment command: ${exactCommand}`);
 if (process.env.npm_lifecycle_event !== 'deploy') {
-  console.error('Refusing to deploy: invoke through `npm run deploy`; npm must complete its predeploy lifecycle first.');
+  console.error('Refusing to deploy: invoke through `npm run deploy` so the release gates belong to this command.');
   process.exit(2);
 }
-console.log('npm completed predeploy successfully in this invocation; running the confirmed deployment.');
+console.log('Release gates must have passed; running the confirmed deployment.');
 
 const wrangler = resolve(root, 'node_modules/wrangler/bin/wrangler.js');
 const deployed = spawnSync(process.execPath, [
   wrangler, 'pages', 'deploy', 'dist',
   '--project-name', projectName,
-  '--branch', branch
+  '--branch', branch,
+  '--commit-hash', commit
 ], { cwd: root, stdio: 'inherit', env: { ...process.env, CI: '1' } });
 if (deployed.error || deployed.status !== 0) {
   console.error(`Deployment command failed${deployed.error ? `: ${deployed.error.message}` : ` (exit ${deployed.status ?? 'signal'})`}.`);

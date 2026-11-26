@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img" aria-label="Citrus juice">
+  <rect width="160" height="160" rx="28" fill="#fff7ed" />
+  <circle cx="80" cy="80" r="52" fill="#fb923c" />
+  <circle cx="80" cy="80" r="42" fill="#fdba74" />
+  <path d="M80 38v84M38 80h84M50 50l60 60M110 50l-60 60" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".8" />
+  <circle cx="80" cy="80" r="8" fill="#fff" />
+</svg>

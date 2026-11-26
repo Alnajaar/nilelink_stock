@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { onRequest } from '../functions/api/[[route]].ts';
-import { D1Database, D1Statement } from '../functions/api/_lib/security.ts';
+import { D1Database, D1Statement, generateTotp } from '../functions/api/_lib/security.ts';
 import { DEFAULT_PUBLIC_SITE_CONTENT } from '../src/types/content.ts';
 
 class SqliteStatement implements D1Statement {
@@ -84,14 +84,19 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
   const db = new SqliteD1(sqlite);
   const env = {
     DB: db,
+    // This scenario predates verification and deliberately runs without a
+    // mail provider; the local bypass keeps its legacy immediate-session flow.
+    ALLOW_INSECURE_AUTH: '1',
     BOOTSTRAP_ADMIN_EMAIL: 'platform@example.com',
     BOOTSTRAP_ADMIN_TOKEN: 'test-bootstrap-token-that-is-long-enough-32',
     SUPER_ADMIN_PIN: '426850',
     EMPLOYEE_PIN_PEPPER: 'test-pin-pepper-that-is-at-least-32-characters',
+    BOOTSTRAP_ADMIN_TOTP_SECRET: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
     POS_SESSION_SECRET: 'test-pos-session-signing-secret-minimum-32',
     TURNSTILE_SECRET_KEY: 'test-turnstile-secret',
     TURNSTILE_SITE_KEY: 'test-turnstile-site'
   };
+  const adminTotp = await generateTotp(env.BOOTSTRAP_ADMIN_TOTP_SECRET);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(JSON.stringify({
     success: true,
@@ -585,6 +590,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     assert.equal(extendedProduct.nameAr, 'حليب كامل الدسم');
     assert.equal(extendedProduct.sellPriceMinor, 125);
     assert.equal(extendedProduct.expiryTracked, true);
+    assert.equal(extendedProduct.imageUrl, '/product-images/milk.png');
     assert.equal(extendedProduct.archived, false);
 
     const branchId = registrationData.tenant.id;
@@ -1382,6 +1388,7 @@ test('entitlements, invite links, PIN lockout, and expired-trial read-only mode 
   const db = new SqliteD1(sqlite);
   const env = {
     DB: db,
+    ALLOW_INSECURE_AUTH: '1',
     EMPLOYEE_PIN_PEPPER: 'test-pin-pepper-that-is-at-least-32-characters',
     APP_BASE_URL: 'https://app.example'
   } as never;
@@ -1483,6 +1490,450 @@ test('entitlements, invite links, PIN lockout, and expired-trial read-only mode 
     const readOnlyAccess = (await readOnlyEntitlements.json() as { entitlements: Record<string, unknown> }).entitlements;
     assert.equal(readOnlyAccess.mode, 'readonly');
     assert.equal(readOnlyAccess.billingStatus, 'expired');
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('supermarket working-hours schedules, time reviews, swaps and audit are tenant-scoped', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  const fs = await import('node:fs');
+  const migrationFiles = fs.readdirSync('migrations')
+    .filter(name => name.endsWith('.sql'))
+    .sort();
+  for (const file of migrationFiles) {
+    sqlite.exec(fs.readFileSync(`migrations/${file}`, 'utf8'));
+  }
+  const db = new SqliteD1(sqlite);
+  const env = {
+    DB: db,
+    ALLOW_INSECURE_AUTH: '1',
+    BOOTSTRAP_ADMIN_EMAIL: 'platform@example.com',
+    BOOTSTRAP_ADMIN_TOKEN: 'test-bootstrap-token-that-is-long-enough-32',
+    SUPER_ADMIN_PIN: '426850',
+    EMPLOYEE_PIN_PEPPER: 'test-pin-pepper-that-is-at-least-32-characters',
+    POS_SESSION_SECRET: 'test-pos-session-signing-secret-minimum-32',
+    TURNSTILE_SECRET_KEY: 'test-turnstile-secret',
+    TURNSTILE_SITE_KEY: 'test-turnstile-site'
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    success: true, hostname: 'app.example', action: 'register'
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const call = (path: string, method = 'GET', body?: unknown, cookie?: string) => {
+    const headers = new Headers();
+    if (method !== 'GET') {
+      headers.set('origin', 'https://app.example');
+      headers.set('content-type', 'application/json');
+    }
+    if (cookie) headers.set('cookie', cookie);
+    return onRequest({
+      request: new Request(`https://app.example${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body)
+      }),
+      env,
+      params: {}
+    });
+  };
+
+  try {
+    const registration = await call('/api/auth/register', 'POST', {
+      name: 'Hours Market',
+      ownerName: 'Hours Owner',
+      email: 'hours-owner@example.com',
+      password: 'a sufficiently long password',
+      pin: '482913',
+      turnstileToken: 'test-turnstile-token',
+      planId: 'plan-starter',
+      currency: 'USD'
+    });
+    assert.equal(registration.status, 200, await registration.clone().text());
+    const { tenant } = await registration.json() as { tenant: { id: string } };
+    const cookie = registration.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(cookie);
+    sqlite.prepare("UPDATE tenants SET business_type = 'supermarket', timezone = 'UTC' WHERE id = ?").run(tenant.id);
+    sqlite.prepare(
+      `UPDATE employees SET pay_type = 'hourly', pay_rate_minor = 1200, pay_period = 'monthly', currency = 'USD'
+       WHERE tenant_id = ?`
+    ).run(tenant.id);
+
+    const pinLogin = await call('/api/auth/pin', 'POST', { tenantId: tenant.id, pin: '482913' });
+    assert.equal(pinLogin.status, 200, await pinLogin.clone().text());
+    const pinCookie = pinLogin.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(pinCookie);
+
+    const createSchedule = await call('/api/workforce/schedules', 'POST', {
+      tenantId: tenant.id,
+      name: 'Morning',
+      days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+      startTime: '08:00',
+      endTime: '16:00'
+    }, cookie);
+    assert.equal(createSchedule.status, 201, await createSchedule.clone().text());
+    const { schedule } = await createSchedule.json() as { schedule: { id: string } };
+
+    const schedules = await call(`/api/workforce/schedules?tenantId=${tenant.id}`, 'GET', undefined, pinCookie);
+    assert.equal(schedules.status, 200);
+    assert.equal(((await schedules.json() as { schedules: unknown[] }).schedules).length, 1);
+
+    const branchManagerCreate = await call('/api/workforce/employees', 'POST', {
+      tenantId: tenant.id, name: 'Branch Manager', role: 'manager', pin: '482916', branchId: 'branch-a',
+      payType: 'salary', payRateMinor: 420000, payPeriod: 'monthly', currency: 'USD'
+    }, cookie);
+    assert.equal(branchManagerCreate.status, 201, await branchManagerCreate.clone().text());
+    const managerLogin = await call('/api/auth/pin', 'POST', { tenantId: tenant.id, pin: '482916' });
+    assert.equal(managerLogin.status, 200, await managerLogin.clone().text());
+    const managerCookie = managerLogin.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(managerCookie);
+    for (const [name, branchId] of [['Branch A morning', 'branch-a'], ['Branch B evening', 'branch-b']] as const) {
+      const response = await call('/api/workforce/schedules', 'POST', {
+        tenantId: tenant.id, name, branchId, days: ['Mon'], startTime: '08:00', endTime: '16:00'
+      }, cookie);
+      assert.equal(response.status, 201, await response.clone().text());
+    }
+    const scopedSchedules = await call(`/api/workforce/schedules?tenantId=${tenant.id}`, 'GET', undefined, managerCookie);
+    assert.equal(scopedSchedules.status, 200);
+    const scopedNames = (await scopedSchedules.json() as { schedules: Array<{ name: string }> }).schedules.map(schedule => schedule.name);
+    assert.ok(scopedNames.includes('Morning'));
+    assert.ok(scopedNames.includes('Branch A morning'));
+    assert.ok(!scopedNames.includes('Branch B evening'), 'managers only see their own branch and global schedules');
+    assert.equal((await call(
+      `/api/workforce/schedules?tenantId=${tenant.id}&branchId=branch-b`, 'GET', undefined, managerCookie
+    )).status, 403, 'a manager cannot query another branch schedule');
+    assert.equal((await call(
+      `/api/workforce/time-entries?tenantId=${tenant.id}&from=${new Date().toISOString().slice(0, 10)}&to=${new Date().toISOString().slice(0, 10)}&branchId=branch-b`,
+      'GET', undefined, managerCookie
+    )).status, 403, 'a manager cannot query another branch time entries');
+
+    const clockIn = await call('/api/workforce/clock', 'POST', {
+      tenantId: tenant.id, action: 'clock_in', source: 'pos'
+    }, pinCookie);
+    assert.equal(clockIn.status, 201, await clockIn.clone().text());
+    const active = await call('/api/workforce/my-time', 'GET', undefined, pinCookie);
+    const activeBody = await active.json() as {
+      entry: { clockSource: string; scheduleId?: string | null; scheduledStart?: string | null; lateMinutes?: number } | null;
+    };
+    assert.equal(activeBody.entry?.clockSource, 'pos');
+    assert.ok(activeBody.entry?.scheduleId, 'clock-in is linked to the active schedule');
+    assert.ok(activeBody.entry?.scheduledStart, 'scheduled start is stored on the entry');
+    assert.ok((activeBody.entry?.lateMinutes ?? 0) >= 0);
+    assert.equal((await call('/api/workforce/clock', 'POST', {
+      tenantId: tenant.id, action: 'clock_out'
+    }, pinCookie)).status, 200);
+
+    const today = new Date().toISOString().slice(0, 10);
+    const from = `${today.slice(0, 8)}01`;
+    const history = await call(
+      `/api/workforce/my-time/history?tenantId=${tenant.id}&from=${from}&to=${today}`,
+      'GET', undefined, pinCookie
+    );
+    assert.equal(history.status, 200, await history.clone().text());
+    const historyBody = await history.json() as { entries: Array<{ clockSource: string; hours: number }> };
+    assert.equal(historyBody.entries[0]?.clockSource, 'pos');
+    assert.ok(historyBody.entries[0]?.hours >= 0);
+
+    const employeeCreate = await call('/api/workforce/employees', 'POST', {
+      tenantId: tenant.id, name: 'Swap Partner', role: 'staff', pin: '482915',
+      payType: 'hourly', payRateMinor: 1500, payPeriod: 'monthly', currency: 'USD'
+    }, cookie);
+    assert.equal(employeeCreate.status, 201, await employeeCreate.clone().text());
+    const { employee: partner } = await employeeCreate.json() as { employee: { id: string } };
+
+    const swapRequest = await call('/api/workforce/shift-swaps', 'POST', {
+      tenantId: tenant.id, scheduleId: schedule.id, toEmployeeId: partner.id,
+      effectiveDate: today, reason: 'Coverage change'
+    }, pinCookie);
+    assert.equal(swapRequest.status, 201, await swapRequest.clone().text());
+    const { swapId } = await swapRequest.json() as { swapId: string };
+    const swapReview = await call(`/api/workforce/shift-swaps/${swapId}/review`, 'POST', {
+      tenantId: tenant.id, decision: 'approved'
+    }, cookie);
+    assert.equal(swapReview.status, 200, await swapReview.clone().text());
+    const swaps = await call(`/api/workforce/shift-swaps?tenantId=${tenant.id}`, 'GET', undefined, cookie);
+    assert.equal(((await swaps.json() as { swaps: Array<{ status: string }> }).swaps)[0]?.status, 'approved');
+
+    const clockInIso = new Date(`${today}T08:00:00.000Z`).toISOString();
+    const clockOutIso = new Date(`${today}T16:00:00.000Z`).toISOString();
+    const reviewRequest = await call('/api/workforce/time-reviews', 'POST', {
+      tenantId: tenant.id, kind: 'missed_clock_in', clockIn: clockInIso,
+      clockOut: clockOutIso, breakMinutes: 30, reason: 'Forgot to clock in this morning'
+    }, pinCookie);
+    assert.equal(reviewRequest.status, 201, await reviewRequest.clone().text());
+    const { reviewId } = await reviewRequest.json() as { reviewId: string };
+    const reviewQueue = await call(
+      `/api/workforce/time-reviews?tenantId=${tenant.id}&status=requested`, 'GET', undefined, cookie
+    );
+    assert.equal(reviewQueue.status, 200);
+    assert.equal(((await reviewQueue.json() as { reviews: unknown[] }).reviews).length, 1);
+    const reviewApproval = await call(`/api/workforce/time-reviews/${reviewId}/review`, 'POST', {
+      tenantId: tenant.id, decision: 'approved'
+    }, cookie);
+    assert.equal(reviewApproval.status, 200, await reviewApproval.clone().text());
+    const { entryId } = await reviewApproval.json() as { entryId: string };
+    assert.ok(entryId);
+
+    const audit = await call(
+      `/api/workforce/time-entries/${entryId}/audit?tenantId=${tenant.id}`, 'GET', undefined, cookie
+    );
+    assert.equal(audit.status, 200, await audit.clone().text());
+    assert.ok(Array.isArray((await audit.json() as { audit: unknown[] }).audit));
+
+    const entries = await call(
+      `/api/workforce/time-entries?tenantId=${tenant.id}&from=${from}&to=${today}`, 'GET', undefined, cookie
+    );
+    assert.equal(entries.status, 200);
+    const entryRows = (await entries.json() as { entries: Array<{ reviewStatus: string | null; clockSource: string | null }> }).entries;
+    assert.ok(entryRows.some(entry => entry.reviewStatus === 'approved' && entry.clockSource === 'missed_punch'));
+
+    const exportResponse = await call(
+      `/api/workforce/payroll/export?tenantId=${tenant.id}&from=${from}&to=${today}`, 'GET', undefined, cookie
+    );
+    assert.equal(exportResponse.status, 200);
+    assert.match(await exportResponse.text(), /Clock source/);
+    const exportAudit = sqlite.prepare(
+      "SELECT COUNT(*) AS count FROM audit_events WHERE tenant_id = ? AND action = 'time.payroll_exported'"
+    ).get(tenant.id) as { count: number };
+    assert.equal(exportAudit.count, 1, 'payroll export is audited');
+
+    const otherRegistration = await call('/api/auth/register', 'POST', {
+      name: 'Cafe Hours', ownerName: 'Cafe Owner', email: 'cafe-hours@example.com',
+      password: 'another sufficiently long password', pin: '482917',
+      turnstileToken: 'test-turnstile-token', planId: 'plan-starter', currency: 'USD'
+    });
+    assert.equal(otherRegistration.status, 200);
+    const { tenant: otherTenant } = await otherRegistration.json() as { tenant: { id: string } };
+    const otherCookie = otherRegistration.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(otherCookie);
+    const otherSchedules = await call(`/api/workforce/schedules?tenantId=${otherTenant.id}`, 'GET', undefined, otherCookie);
+    assert.equal(otherSchedules.status, 404, 'advanced hours are supermarket-only');
+  } finally {
+    globalThis.fetch = originalFetch;
+    sqlite.close();
+  }
+});
+
+async function freshMigratedSqlite(): Promise<DatabaseSync> {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  const fs = await import('node:fs');
+  const migrations = fs.readdirSync('migrations')
+    .filter(name => name.endsWith('.sql'))
+    .sort();
+  for (const file of migrations) sqlite.exec(fs.readFileSync(`migrations/${file}`, 'utf8'));
+  return sqlite;
+}
+
+const STRICT_BASE_ENV = {
+  BOOTSTRAP_ADMIN_EMAIL: 'platform@example.com',
+  BOOTSTRAP_ADMIN_TOKEN: 'test-bootstrap-token-that-is-long-enough-32',
+  SUPER_ADMIN_PIN: '426850',
+  EMPLOYEE_PIN_PEPPER: 'test-pin-pepper-that-is-at-least-32-characters',
+  POS_SESSION_SECRET: 'test-pos-session-signing-secret-minimum-32',
+  APP_BASE_URL: 'https://app.example'
+};
+
+function strictCall(env: Record<string, unknown>) {
+  return (path: string, method = 'GET', body?: unknown, cookie?: string) => {
+    const headers = new Headers();
+    if (method !== 'GET') {
+      headers.set('origin', 'https://app.example');
+      headers.set('content-type', 'application/json');
+    }
+    if (cookie) headers.set('cookie', cookie);
+    const request = new Request(`https://app.example${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    return onRequest({ request, env, params: {} });
+  };
+}
+
+test('production registration fails closed without mail, CAPTCHA or working delivery', async () => {
+  const sqlite = await freshMigratedSqlite();
+  const db = new SqliteD1(sqlite);
+  const originalFetch = globalThis.fetch;
+  const registration = {
+    name: 'Hardened Cafe',
+    ownerName: 'Owner Person',
+    email: 'hardened-owner@example.com',
+    password: 'a sufficiently long password',
+    pin: '482913',
+    turnstileToken: 'test-turnstile-token',
+    planId: 'plan-starter',
+    currency: 'USD'
+  };
+  const turnstileResponse = () => new Response(JSON.stringify({
+    success: true, hostname: 'app.example', action: 'register'
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  try {
+    // No mail provider: strict mode refuses instead of verifying by assumption.
+    globalThis.fetch = async () => turnstileResponse();
+    let response = await strictCall({ ...STRICT_BASE_ENV, DB: db, TURNSTILE_SECRET_KEY: 'test' })(
+      '/api/auth/register', 'POST', registration
+    );
+    assert.equal(response.status, 503);
+    assert.equal((await response.json() as { error: string }).error, 'email_verification_unavailable');
+
+    // No Turnstile secret: strict mode refuses instead of skipping the check.
+    globalThis.fetch = async () => new Response(JSON.stringify({ id: 'email-1' }), {
+      status: 200, headers: { 'Content-Type': 'application/json' }
+    });
+    response = await strictCall({
+      ...STRICT_BASE_ENV, DB: db, RESEND_API_KEY: 'resend-test-key', MAIL_FROM: 'NileLink <no-reply@example.com>'
+    })('/api/auth/register', 'POST', registration);
+    assert.equal(response.status, 503);
+    assert.equal((await response.json() as { error: string }).error, 'verification_unavailable');
+
+    // Provider rejection: no rows activated and no session issued.
+    globalThis.fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('challenges.cloudflare.com')) return turnstileResponse();
+      if (url.includes('api.resend.com')) return new Response('{}', { status: 500 });
+      return new Response('{}', { status: 200 });
+    };
+    response = await strictCall({
+      ...STRICT_BASE_ENV, DB: db, TURNSTILE_SECRET_KEY: 'test',
+      RESEND_API_KEY: 'resend-test-key', MAIL_FROM: 'NileLink <no-reply@example.com>'
+    })('/api/auth/register', 'POST', registration);
+    assert.equal(response.status, 502);
+    assert.equal((await response.json() as { error: string }).error, 'verification_email_failed');
+    assert.equal(response.headers.get('set-cookie'), null, 'a failed delivery never creates a session');
+    const counts = sqlite.prepare(
+      'SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM tenants) AS tenants'
+    ).get() as { users: number; tenants: number };
+    assert.deepEqual({ ...counts }, { users: 0, tenants: 0 });
+  } finally {
+    globalThis.fetch = originalFetch;
+    sqlite.close();
+  }
+});
+
+test('Super Admin setup, login and password change require a valid authenticator code', async () => {
+  const sqlite = await freshMigratedSqlite();
+  const db = new SqliteD1(sqlite);
+  const originalFetch = globalThis.fetch;
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  const totp = await generateTotp(secret);
+  const env = { ...STRICT_BASE_ENV, DB: db, BOOTSTRAP_ADMIN_TOTP_SECRET: secret };
+  const call = strictCall(env);
+  const admin = {
+    email: env.BOOTSTRAP_ADMIN_EMAIL,
+    password: 'platform admin password is sufficiently long',
+    token: env.BOOTSTRAP_ADMIN_TOKEN,
+    pin: env.SUPER_ADMIN_PIN
+  };
+  try {
+    globalThis.fetch = async () => new Response('{}', { status: 200 });
+    const missingSetupCode = await call('/api/auth/setup', 'POST', admin);
+    assert.equal(missingSetupCode.status, 401);
+    assert.equal((await missingSetupCode.json() as { error: string }).error, 'super_admin_mfa_invalid');
+
+    const setup = await call('/api/auth/setup', 'POST', { ...admin, totp });
+    assert.equal(setup.status, 200, await setup.clone().text());
+    const cookie = setup.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(cookie);
+
+    const missingLoginCode = await call('/api/auth/login', 'POST', {
+      email: admin.email, password: admin.password, pin: admin.pin
+    });
+    assert.equal(missingLoginCode.status, 401);
+    const login = await call('/api/auth/login', 'POST', {
+      email: admin.email, password: admin.password, pin: admin.pin, totp
+    });
+    assert.equal(login.status, 200, await login.clone().text());
+
+    const wrongChangeCode = await call('/api/auth/change-password', 'POST', {
+      password: admin.password, newPassword: 'a different platform administrator password',
+      pin: admin.pin, totp: '000000'
+    }, cookie);
+    assert.equal(wrongChangeCode.status, 401);
+    const changed = await call('/api/auth/change-password', 'POST', {
+      password: admin.password, newPassword: 'a different platform administrator password',
+      pin: admin.pin, totp
+    }, cookie);
+    assert.equal(changed.status, 200, await changed.clone().text());
+  } finally {
+    globalThis.fetch = originalFetch;
+    sqlite.close();
+  }
+});
+
+test('health reports ready only when release auth secrets are configured', async () => {
+  const sqlite = await freshMigratedSqlite();
+  const db = new SqliteD1(sqlite);
+  const base = { ...STRICT_BASE_ENV, DB: db };
+  const call = strictCall(base);
+  try {
+    const degraded = await call('/api/health');
+    assert.equal(degraded.status, 503);
+    const degradedBody = await degraded.json() as Record<string, unknown>;
+    assert.equal(degradedBody.status, 'degraded');
+    assert.equal(degradedBody.registrationReady, false);
+    assert.equal(degradedBody.superAdminMfaReady, false);
+    assert.equal(degradedBody.licenseSigningConfigured, false);
+
+    const complete = {
+      ...base,
+      TURNSTILE_SECRET_KEY: 'test-turnstile-secret',
+      TURNSTILE_SITE_KEY: 'test-turnstile-site',
+      RESEND_API_KEY: 'resend-test-key',
+      MAIL_FROM: 'NileLink <no-reply@example.com>',
+      BOOTSTRAP_ADMIN_TOTP_SECRET: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+      LICENSE_SIGNING_SECRET: 'local-only-license-signing-secret-32chars'
+    };
+    const ready = await strictCall(complete)('/api/health');
+    assert.equal(ready.status, 200, await ready.clone().text());
+    const readyBody = await ready.json() as Record<string, unknown>;
+    assert.equal(readyBody.status, 'ready');
+    assert.equal(readyBody.registrationReady, true);
+    assert.equal(readyBody.superAdminMfaReady, true);
+
+    // Four-character PINs used to satisfy health but could never be used to log in.
+    const shortPin = await strictCall({ ...complete, SUPER_ADMIN_PIN: '1234' })('/api/health');
+    assert.equal(shortPin.status, 503);
+    assert.equal((await shortPin.json() as { authConfigured: boolean }).authConfigured, false);
+
+    // A local-only bypass is the explicit exception for dev/E2E processes.
+    const dev = await strictCall({ ...base, ALLOW_INSECURE_AUTH: '1' })('/api/health');
+    assert.equal(dev.status, 200);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('resend verification fails closed without a mail provider outside local dev', async () => {
+  const sqlite = await freshMigratedSqlite();
+  const db = new SqliteD1(sqlite);
+  const devEnv = { ...STRICT_BASE_ENV, DB: db, ALLOW_INSECURE_AUTH: '1' };
+  const strictEnv = { ...STRICT_BASE_ENV, DB: db };
+  const email = 'resend-hardening@example.com';
+  try {
+    // Seed an unverified owner through the explicit local bypass, then drop the
+    // flag so the resend path sees a production-like environment.
+    const seeded = await strictCall(devEnv)('/api/auth/register', 'POST', {
+      name: 'Resend Cafe', ownerName: 'Resend Owner', email,
+      password: 'a sufficiently long password', pin: '482913',
+      planId: 'plan-starter', currency: 'USD'
+    });
+    assert.equal(seeded.status, 200, await seeded.clone().text());
+    const cookie = seeded.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(cookie);
+    sqlite.prepare('UPDATE users SET email_verified = 0 WHERE email = ?').run(email);
+
+    const failed = await strictCall(strictEnv)('/api/auth/resend-verification', 'POST', {}, cookie);
+    assert.equal(failed.status, 503);
+    assert.equal((await failed.json() as { error: string }).error, 'email_verification_unavailable');
+    const verified = sqlite.prepare('SELECT email_verified AS value FROM users WHERE email = ?')
+      .get(email) as { value: number };
+    assert.equal(verified.value, 0, 'a failed resend never activates the account');
+
+    const local = await strictCall(devEnv)('/api/auth/resend-verification', 'POST', {}, cookie);
+    assert.equal(local.status, 200);
+    assert.equal((await local.json() as { alreadyVerified: boolean }).alreadyVerified, true);
   } finally {
     sqlite.close();
   }

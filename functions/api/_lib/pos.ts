@@ -14,9 +14,12 @@ import {
   readJson,
   requireDatabase,
   requireSameOrigin,
+  requireSession,
   sha256
 } from './security';
 import { can, Permission } from '../../../shared/permissions';
+import { isSafeItemImageUrl } from '../../../shared/itemImage';
+import type { PosDashboardOperational } from '../../../src/types/pos';
 import {
   calculateCartTotals,
   calculateRefundBreakdownMinor,
@@ -244,15 +247,31 @@ async function pinEmployee(
   const row = await db.prepare(
     `SELECT u.id, u.email, u.name, u.role, u.tenant_id AS tenantId,
        e.id AS employeeId, e.branch_id AS employeeBranchId,
-       e.pin_hash AS pinHash, e.pin_salt AS pinSalt
+       e.pin_hash AS pinHash, e.pin_salt AS pinSalt,
+       e.failed_pin_attempts AS failedAttempts, e.pin_locked_until AS lockedUntil
      FROM employees e JOIN users u ON u.id = e.user_id
      WHERE e.tenant_id = ? AND e.pin_lookup_hash = ? AND e.active = 1 AND u.active = 1`
   ).bind(tenantId, lookup).first<{
     id: string; email: string; name: string; role: AuthenticatedUser['role']; tenantId: string;
     employeeId: string; employeeBranchId: string | null; pinHash: string; pinSalt: string;
+    failedAttempts: number | null; lockedUntil: string | null;
   }>();
+  if (row?.lockedUntil && row.lockedUntil > new Date().toISOString()) {
+    throw new HttpError(429, 'pin_locked');
+  }
   const candidate = await hashPassword(pin, row?.pinSalt || 'pos-invalid-pin-salt');
   if (!row || candidate.hash !== row.pinHash || !allowedRoles.includes(row.role)) {
+    if (row && candidate.hash !== row.pinHash) {
+      // A resolved lookup hash with a different stored hash is a legacy or
+      // corrupted record; count it against that employee like invite login does.
+      const attempts = Number(row.failedAttempts || 0) + 1;
+      const lockedUntil = attempts >= 5
+        ? new Date(Date.now() + 15 * 60_000).toISOString()
+        : null;
+      await db.prepare(
+        'UPDATE employees SET failed_pin_attempts = ?, pin_locked_until = ? WHERE id = ?'
+      ).bind(attempts, lockedUntil, row.employeeId).run();
+    }
     throw new HttpError(401, 'pos_pin_invalid');
   }
   if ((row.role === 'staff' || row.role === 'teamlead') &&
@@ -262,6 +281,9 @@ async function pinEmployee(
   if (row.employeeBranchId && row.employeeBranchId !== branchId && !['owner', 'admin'].includes(row.role)) {
     throw new HttpError(403, 'pos_branch_forbidden');
   }
+  await db.prepare(
+    'UPDATE employees SET failed_pin_attempts = 0, pin_locked_until = NULL WHERE id = ?'
+  ).bind(row.employeeId).run();
   return row;
 }
 
@@ -719,10 +741,14 @@ async function postSale(request: Request, env: PosEnv): Promise<Response> {
     tenantId?: unknown; branchId?: unknown; registerSessionId?: unknown;
     saleId?: unknown; deviceId?: unknown; deviceSequence?: unknown; expectedTotalMinor?: unknown;
     lines?: unknown; payments?: unknown; discount?: unknown; voidedLines?: unknown;
+    customer?: unknown;
   }>(request, 64_000);
   const tenantId = boundedText(body.tenantId, 8, 64, 'pos_tenant_required');
   const branchId = boundedText(body.branchId, 8, 64, 'pos_branch_required');
   const registerSessionId = boundedText(body.registerSessionId, 8, 64, 'pos_register_session_required');
+  const customer = body.customer === undefined || body.customer === null || body.customer === ''
+    ? null
+    : boundedText(body.customer, 1, 120, 'pos_customer_invalid');
   const saleId = boundedText(body.saleId, 36, 36, 'pos_sale_id_invalid');
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(saleId)) {
     throw new HttpError(400, 'pos_sale_id_invalid');
@@ -763,8 +789,8 @@ async function postSale(request: Request, env: PosEnv): Promise<Response> {
   const session = await requireOpenRegister(db, user, tenantId, branchId, registerSessionId);
   const shiftId = await assertActiveShift(db, user, branchId);
   const parsedLines: Array<{
-    id: string; itemId: string; name: string; sku: string | null; quantityMilli: number;
-    priceMinor: number; taxRateBps: number; taxInclusive: boolean;
+    id: string; itemId: string; name: string; sku: string | null; barcode: string | null;
+    quantityMilli: number; priceMinor: number; taxRateBps: number; taxInclusive: boolean;
     subtotalMinor: number; taxMinor: number; totalMinor: number;
   }> = [];
   const aggregateQuantities = new Map<string, number>();
@@ -796,9 +822,14 @@ async function postSale(request: Request, env: PosEnv): Promise<Response> {
     const nextQty = (aggregateQuantities.get(itemId) || 0) + quantityMilli;
     if (!Number.isSafeInteger(nextQty)) throw new HttpError(400, 'pos_quantity_invalid');
     aggregateQuantities.set(itemId, nextQty);
+    const barcode = typeof data.barcode === 'string' && data.barcode.trim()
+      ? data.barcode.trim()
+      : Array.isArray(data.barcodes) && typeof data.barcodes[0] === 'string' && data.barcodes[0].trim()
+        ? data.barcodes[0].trim()
+        : null;
     parsedLines.push({
       id: id(), itemId, name: item.name, sku: typeof data.sku === 'string' ? data.sku : null,
-      quantityMilli, priceMinor, taxRateBps, taxInclusive,
+      barcode, quantityMilli, priceMinor, taxRateBps, taxInclusive,
       subtotalMinor: calculated.subtotalMinor, taxMinor: calculated.taxMinor, totalMinor: calculated.totalMinor
     });
   }
@@ -911,21 +942,23 @@ async function postSale(request: Request, env: PosEnv): Promise<Response> {
     `INSERT INTO pos_sales
        (id, tenant_id, branch_id, register_session_id, cashier_id, shift_id, device_id, device_sequence,
         client_sale_id, client_payload_hash, currency, subtotal_minor, tax_minor, discount_minor,
-        total_minor, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        total_minor, customer, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
     saleId, tenantId, branchId, registerSessionId, user.id, shiftId, deviceId, deviceSequence,
-    saleId, canonicalHash, tenant.currency, subtotalMinor, taxMinor, discountMinor, totalMinor, now
+    saleId, canonicalHash, tenant.currency, subtotalMinor, taxMinor, discountMinor, totalMinor,
+    customer, now
   )];
   for (const line of parsedLines) {
     statements.push(db.prepare(
       `INSERT INTO pos_sale_items
-         (id, tenant_id, sale_id, item_id, item_name, sku, quantity_milli, unit_price_minor,
+         (id, tenant_id, sale_id, item_id, item_name, sku, barcode, quantity_milli, unit_price_minor,
           tax_rate_bps, tax_inclusive, line_subtotal_minor, line_tax_minor, line_total_minor)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
-      line.id, tenantId, saleId, line.itemId, line.name, line.sku, line.quantityMilli, line.priceMinor,
-      line.taxRateBps, line.taxInclusive ? 1 : 0, line.subtotalMinor, line.taxMinor, line.totalMinor
+      line.id, tenantId, saleId, line.itemId, line.name, line.sku, line.barcode, line.quantityMilli,
+      line.priceMinor, line.taxRateBps, line.taxInclusive ? 1 : 0, line.subtotalMinor,
+      line.taxMinor, line.totalMinor
     ));
   }
   for (const payment of payments) {
@@ -981,7 +1014,8 @@ async function postSale(request: Request, env: PosEnv): Promise<Response> {
       JSON.stringify({
         itemId: voided.itemId,
         itemName: voided.itemName,
-        quantityMilli: voided.quantityMilli
+        quantityMilli: voided.quantityMilli,
+        unitPriceMinor: voided.unitPriceMinor
       }), now));
   }
   try {
@@ -1023,19 +1057,23 @@ async function readSale(request: Request, env: PosEnv, saleId: string): Promise<
   const registerSessionId = url.searchParams.get('registerSessionId') || '';
   await requireOpenRegister(requireDatabase(env), user, tenantId, branchId, registerSessionId);
   const db = requireDatabase(env);
+  // A till user may look up a receipt to refund it, but only their own receipt.
+  const restrictToOwnSales = !isSalesHistoryManager(user.role);
   const sale = await db.prepare(
-    `SELECT id, cashier_id AS cashierId, currency, subtotal_minor AS subtotalMinor,
-       tax_minor AS taxMinor, discount_minor AS discountMinor, total_minor AS totalMinor,
-       created_at AS createdAt
-     FROM pos_sales WHERE tenant_id = ? AND branch_id = ? AND client_sale_id = ?`
-  ).bind(tenantId, branchId, saleId).first<{
+    `SELECT s.id, s.cashier_id AS cashierId, s.currency, s.subtotal_minor AS subtotalMinor,
+       s.tax_minor AS taxMinor, s.discount_minor AS discountMinor, s.total_minor AS totalMinor,
+       s.customer, s.created_at AS createdAt
+     FROM pos_sales s
+     WHERE s.tenant_id = ? AND s.branch_id = ? AND s.client_sale_id = ?
+       ${restrictToOwnSales ? 'AND s.cashier_id = ?' : ''}`
+  ).bind(tenantId, branchId, saleId, ...(restrictToOwnSales ? [user.id] : [])).first<{
     id: string; cashierId: string; currency: string; subtotalMinor: number; taxMinor: number;
-    discountMinor: number; totalMinor: number; createdAt: string;
+    discountMinor: number; totalMinor: number; customer: string | null; createdAt: string;
   }>();
   if (!sale) throw new HttpError(404, 'pos_sale_not_found');
   const [lines, payments, refunds] = await Promise.all([
     db.prepare(
-      `SELECT id, item_id AS itemId, item_name AS itemName, sku, quantity_milli AS quantityMilli,
+      `SELECT id, item_id AS itemId, item_name AS itemName, sku, barcode, quantity_milli AS quantityMilli,
          unit_price_minor AS unitPriceMinor, tax_rate_bps AS taxRateBps, tax_inclusive AS taxInclusive,
          line_subtotal_minor AS subtotalMinor, line_tax_minor AS taxMinor, line_total_minor AS totalMinor
        FROM pos_sale_items WHERE tenant_id = ? AND sale_id = ? ORDER BY rowid`
@@ -1124,10 +1162,15 @@ async function postRefund(request: Request, env: PosEnv): Promise<Response> {
   if (!can(user.role, 'pos.refund')) {
     approvedBy = await verifyOverride(env, request, user, tenantId, branchId, 'pos.refund', reason);
   }
+  // Refunds must not become a back door to another cashier's receipt.
+  const restrictToOwnSales = !isSalesHistoryManager(user.role);
   const sale = await db.prepare(
-    `SELECT id, branch_id AS branchId, total_minor AS totalMinor
-     FROM pos_sales WHERE tenant_id = ? AND client_sale_id = ?`
-  ).bind(tenantId, saleId).first<{ id: string; branchId: string; totalMinor: number }>();
+    `SELECT s.id, s.branch_id AS branchId, s.total_minor AS totalMinor
+     FROM pos_sales s
+    WHERE s.tenant_id = ? AND s.client_sale_id = ?
+      ${restrictToOwnSales ? 'AND s.cashier_id = ?' : ''}`
+  ).bind(tenantId, saleId, ...(restrictToOwnSales ? [user.id] : []))
+    .first<{ id: string; branchId: string; totalMinor: number }>();
   if (!sale || sale.branchId !== branchId) throw new HttpError(404, 'pos_sale_not_found');
   const refundLines: Array<{
     saleItemId: string; itemId: string; quantityMilli: number;
@@ -1266,6 +1309,7 @@ interface ParsedVoid {
   itemName: string;
   quantityMilli: number;
   reason: string;
+  unitPriceMinor: number | null;
 }
 
 function parseVoidedLines(raw: unknown): ParsedVoid[] {
@@ -1280,7 +1324,10 @@ function parseVoidedLines(raw: unknown): ParsedVoid[] {
       itemId: boundedText(line.itemId, 1, 100, 'pos_void_lines_invalid'),
       itemName: boundedText(line.itemName, 1, 200, 'pos_void_lines_invalid'),
       quantityMilli: positiveInteger(line.quantityMilli, 'pos_void_lines_invalid'),
-      reason: boundedText(line.reason, 3, 240, 'pos_void_reason_required')
+      reason: boundedText(line.reason, 3, 240, 'pos_void_reason_required'),
+      unitPriceMinor: line.unitPriceMinor === undefined || line.unitPriceMinor === null
+        ? null
+        : nonNegativeInteger(line.unitPriceMinor, 'pos_void_lines_invalid')
     };
   });
 }
@@ -1447,6 +1494,10 @@ async function readCatalog(request: Request, env: PosEnv, url: URL): Promise<Res
       category: data.category,
       unit: data.unit,
       currentStock: row.currentStock,
+      ...(typeof data.nameEn === 'string' ? { nameEn: data.nameEn } : {}),
+      ...(typeof data.nameAr === 'string' ? { nameAr: data.nameAr } : {}),
+      ...(typeof data.brand === 'string' ? { brand: data.brand } : {}),
+      ...(isSafeItemImageUrl(data.imageUrl) ? { imageUrl: data.imageUrl } : {}),
       sku: data.sku,
       barcode: data.barcode,
       barcodes: data.barcodes,
@@ -1460,6 +1511,439 @@ async function readCatalog(request: Request, env: PosEnv, url: URL): Promise<Res
   return json({ success: true, items });
 }
 
+interface SalesHistoryActor extends DashboardActor {}
+
+interface SalesHistoryQuery {
+  tenantId: string;
+  branchId: string;
+  from: string;
+  to: string;
+  cashierId: string | null;
+  registerId: string | null;
+  paymentMethod: string | null;
+  refunded: boolean;
+  voided: boolean;
+  search: string;
+  page: number;
+  pageSize: number;
+}
+
+interface SalesHistoryRow {
+  id: string;
+  receiptNo: string;
+  createdAt: string;
+  customer: string | null;
+  cashierId: string;
+  cashierName: string | null;
+  registerId: string;
+  registerName: string | null;
+  itemCount: number;
+  totalMinor: number;
+  currency: string;
+  refundedMinor: number;
+  voided: number;
+  paymentMethods: string | null;
+}
+
+const SALES_HISTORY_MANAGER_ROLES = ['owner', 'admin', 'manager', 'platform_admin'];
+
+function isSalesHistoryManager(role: string): boolean {
+  return SALES_HISTORY_MANAGER_ROLES.includes(role);
+}
+
+function historyBoolean(value: string | null): boolean {
+  return value === '1' || value === 'true';
+}
+
+function historyInteger(value: string | null, fallback: number, min: number, max: number, code: string): number {
+  if (value === null) return fallback;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) throw new HttpError(400, code);
+  return parsed;
+}
+
+async function salesHistoryContext(
+  request: Request,
+  env: PosEnv,
+  db: D1Database,
+  url: URL
+): Promise<{ actor: SalesHistoryActor; tenantId: string; branchId: string; usedPosToken: boolean }> {
+  const usedPosToken = (request.headers.get('authorization') || '').startsWith('Bearer ');
+  const actor = await dashboardActor(request, env, db, url);
+  const tenantId = usedPosToken
+    ? (url.searchParams.get('tenantId') || actor.tenantId || '')
+    : boundedText(url.searchParams.get('tenantId'), 8, 64, 'pos_tenant_required');
+  const branchId = usedPosToken
+    ? (url.searchParams.get('branchId') || actor.branchId || '')
+    : boundedText(url.searchParams.get('branchId'), 8, 64, 'pos_branch_required');
+  if (actor.role !== 'platform_admin' && actor.tenantId !== tenantId) {
+    throw new HttpError(403, 'pos_branch_forbidden');
+  }
+  if (usedPosToken && actor.branchId !== branchId) throw new HttpError(403, 'pos_branch_forbidden');
+  if (actor.employeeBranchId && actor.employeeBranchId !== branchId &&
+      !['owner', 'admin', 'platform_admin'].includes(actor.role)) {
+    throw new HttpError(403, 'pos_branch_forbidden');
+  }
+  const tenant = await db.prepare(
+    `SELECT b.active, t.business_type AS businessType, t.status, t.paid_until AS paidUntil
+       FROM pos_branches b JOIN tenants t ON t.id = b.tenant_id
+      WHERE b.tenant_id = ? AND b.id = ?`
+  ).bind(tenantId, branchId).first<{
+    active: number; businessType: string; status: string; paidUntil: string | null;
+  }>();
+  if (!tenant || Number(tenant.active) !== 1 || !['ACTIVE', 'TRIAL'].includes(tenant.status) ||
+      (tenant.paidUntil !== null && tenant.paidUntil < new Date().toISOString().slice(0, 10))) {
+    throw new HttpError(404, 'pos_branch_not_found');
+  }
+  if (tenant.businessType !== 'supermarket') throw new HttpError(403, 'pos_sales_history_not_supported');
+  return { actor, tenantId, branchId, usedPosToken };
+}
+
+function salesHistoryQuery(url: URL, actor: SalesHistoryActor, tenantId: string, branchId: string): SalesHistoryQuery {
+  const from = parseDashboardDate(url.searchParams.get('from') || '1970-01-01');
+  const to = parseDashboardDate(url.searchParams.get('to') || '2999-12-31');
+  if (from > to) throw new HttpError(400, 'pos_sales_history_date_range_invalid');
+  const requestedCashier = url.searchParams.get('cashierId');
+  let cashierId: string | null = null;
+  if (isSalesHistoryManager(actor.role)) {
+    if (requestedCashier) cashierId = boundedText(requestedCashier, 1, 64, 'pos_sales_history_cashier_invalid');
+  } else {
+    if (requestedCashier && requestedCashier !== actor.id) throw new HttpError(403, 'pos_sales_history_forbidden');
+    cashierId = actor.id;
+  }
+  const registerId = url.searchParams.get('registerId');
+  const paymentMethod = url.searchParams.get('paymentMethod');
+  if (paymentMethod && !['cash', 'card', 'other', 'store_credit'].includes(paymentMethod)) {
+    throw new HttpError(400, 'pos_sales_history_payment_invalid');
+  }
+  const search = url.searchParams.get('search')?.trim() || '';
+  if (search.length > 120) throw new HttpError(400, 'pos_sales_history_search_invalid');
+  return {
+    tenantId, branchId, from, to, cashierId,
+    registerId: registerId ? boundedText(registerId, 1, 64, 'pos_sales_history_register_invalid') : null,
+    paymentMethod,
+    refunded: historyBoolean(url.searchParams.get('refunded')),
+    voided: historyBoolean(url.searchParams.get('voided')),
+    search,
+    page: historyInteger(url.searchParams.get('page'), 1, 1, 100_000, 'pos_sales_history_page_invalid'),
+    pageSize: historyInteger(url.searchParams.get('pageSize'), 25, 1, 100, 'pos_sales_history_page_size_invalid')
+  };
+}
+
+function salesHistoryWhere(query: SalesHistoryQuery): { sql: string; args: Array<string | number> } {
+  const predicates = [
+    's.tenant_id = ?', 's.branch_id = ?',
+    's.created_at >= ?', 's.created_at < ?'
+  ];
+  const args: Array<string | number> = [
+    query.tenantId, query.branchId,
+    `${query.from}T00:00:00.000Z`, `${nextDashboardDate(query.to)}T00:00:00.000Z`
+  ];
+  if (query.cashierId) {
+    predicates.push('s.cashier_id = ?');
+    args.push(query.cashierId);
+  }
+  if (query.registerId) {
+    predicates.push('rs.register_id = ?');
+    args.push(query.registerId);
+  }
+  if (query.paymentMethod) {
+    predicates.push(`EXISTS (
+      SELECT 1 FROM pos_payments p
+       WHERE p.tenant_id = s.tenant_id AND p.sale_id = s.id AND p.method = ?)`);
+    args.push(query.paymentMethod);
+  }
+  if (query.refunded) {
+    predicates.push(`EXISTS (
+      SELECT 1 FROM pos_refunds r
+       WHERE r.tenant_id = s.tenant_id AND r.sale_id = s.id AND r.status = 'posted')`);
+  }
+  if (query.voided) {
+    predicates.push(`EXISTS (
+      SELECT 1 FROM pos_audit_log a
+       WHERE a.tenant_id = s.tenant_id AND a.entity_type = 'sale'
+         AND a.entity_id = s.id AND a.action = 'sale.line_voided')`);
+  }
+  if (query.search) {
+    const escaped = query.search.replace(/[\\%_]/g, '\\$&');
+    const like = `%${escaped}%`;
+    predicates.push(`(
+      s.client_sale_id LIKE ? ESCAPE '\\'
+      OR COALESCE(s.customer, '') LIKE ? ESCAPE '\\'
+      OR EXISTS (
+        SELECT 1 FROM pos_sale_items si
+        LEFT JOIN inventory_items i ON i.tenant_id = si.tenant_id AND i.id = si.item_id
+         WHERE si.tenant_id = s.tenant_id AND si.sale_id = s.id
+           AND COALESCE(si.barcode, si.sku, json_extract(i.data_json, '$.barcode'), '') LIKE ? ESCAPE '\\'
+      )
+    )`);
+    args.push(like, like, like);
+  }
+  return { sql: predicates.join(' AND '), args };
+}
+
+const SALES_HISTORY_FROM = `FROM pos_sales s
+  JOIN pos_register_sessions rs ON rs.tenant_id = s.tenant_id AND rs.id = s.register_session_id
+  LEFT JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.cashier_id
+  LEFT JOIN pos_registers rg ON rg.tenant_id = rs.tenant_id AND rg.id = rs.register_id`;
+
+async function loadSalesHistoryRows(
+  db: D1Database,
+  query: SalesHistoryQuery,
+  limit: number,
+  offset = 0
+): Promise<{ rows: SalesHistoryRow[]; total: number; totalMinor: number }> {
+  const where = salesHistoryWhere(query);
+  const summary = await db.prepare(
+    `SELECT COUNT(*) AS total, COALESCE(SUM(s.total_minor), 0) AS totalMinor ${SALES_HISTORY_FROM}
+      WHERE ${where.sql}`
+  ).bind(...where.args).first<{ total: number; totalMinor: number }>();
+  const result = await db.prepare(
+    `SELECT s.id, s.client_sale_id AS receiptNo, s.created_at AS createdAt, s.customer,
+        s.cashier_id AS cashierId, u.name AS cashierName, rs.register_id AS registerId,
+        rg.name AS registerName, s.currency, s.total_minor AS totalMinor,
+        (SELECT COUNT(*) FROM pos_sale_items si
+          WHERE si.tenant_id = s.tenant_id AND si.sale_id = s.id) AS itemCount,
+        COALESCE((SELECT SUM(r.amount_minor) FROM pos_refunds r
+          WHERE r.tenant_id = s.tenant_id AND r.sale_id = s.id AND r.status = 'posted'), 0) AS refundedMinor,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM pos_audit_log a
+           WHERE a.tenant_id = s.tenant_id AND a.entity_type = 'sale'
+             AND a.entity_id = s.id AND a.action = 'sale.line_voided'
+        ) THEN 1 ELSE 0 END AS voided,
+        (SELECT GROUP_CONCAT(DISTINCT p.method) FROM pos_payments p
+          WHERE p.tenant_id = s.tenant_id AND p.sale_id = s.id) AS paymentMethods
+       ${SALES_HISTORY_FROM}
+      WHERE ${where.sql}
+      ORDER BY s.created_at DESC, s.id DESC
+      LIMIT ? OFFSET ?`
+  ).bind(...where.args, limit, offset).all<SalesHistoryRow>();
+  return {
+    rows: result.results.map(row => ({
+      ...row,
+      itemCount: Number(row.itemCount),
+      totalMinor: Number(row.totalMinor),
+      refundedMinor: Number(row.refundedMinor),
+      voided: Number(row.voided)
+    })),
+    total: Number(summary?.total || 0),
+    totalMinor: Number(summary?.totalMinor || 0)
+  };
+}
+
+async function recordHistoryAudit(
+  db: D1Database,
+  actor: SalesHistoryActor,
+  branchId: string,
+  action: string,
+  entityId: string,
+  after: unknown,
+  reason = ''
+): Promise<void> {
+  await db.prepare(
+    `INSERT INTO pos_audit_log
+       (id, tenant_id, branch_id, actor_id, action, entity_type, entity_id, reason, after_json, created_at)
+     VALUES (?, ?, ?, ?, ?, 'sale', ?, ?, ?, ?)`
+  ).bind(id(), actor.tenantId, branchId, actor.id, action, entityId, reason,
+    JSON.stringify(after), new Date().toISOString()).run();
+}
+
+async function findHistorySale(
+  db: D1Database,
+  actor: SalesHistoryActor,
+  tenantId: string,
+  branchId: string,
+  saleId: string
+): Promise<{ id: string; receiptNo: string; cashierId: string }> {
+  const ownOnly = !isSalesHistoryManager(actor.role);
+  const sale = await db.prepare(
+    `SELECT id, client_sale_id AS receiptNo, cashier_id AS cashierId
+       FROM pos_sales
+      WHERE tenant_id = ? AND branch_id = ? AND client_sale_id = ?
+        AND (? = 0 OR cashier_id = ?)`
+  ).bind(tenantId, branchId, saleId, ownOnly ? 1 : 0, actor.id).first<{
+    id: string; receiptNo: string; cashierId: string;
+  }>();
+  if (!sale) throw new HttpError(404, 'pos_sale_not_found');
+  return sale;
+}
+
+async function loadSalesHistoryDetail(
+  db: D1Database,
+  actor: SalesHistoryActor,
+  tenantId: string,
+  branchId: string,
+  saleId: string
+): Promise<Record<string, unknown>> {
+  const sale = await findHistorySale(db, actor, tenantId, branchId, saleId);
+  const [header, lines, payments, refund, voids, reprints] = await Promise.all([
+    db.prepare(
+      `SELECT s.id, s.client_sale_id AS receiptNo, s.created_at AS createdAt, s.customer,
+          s.cashier_id AS cashierId, u.name AS cashierName, rs.register_id AS registerId,
+          rg.name AS registerName, s.currency, s.subtotal_minor AS subtotalMinor,
+          s.tax_minor AS taxMinor, s.discount_minor AS discountMinor, s.total_minor AS totalMinor
+         FROM pos_sales s
+         JOIN pos_register_sessions rs ON rs.tenant_id = s.tenant_id AND rs.id = s.register_session_id
+         LEFT JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.cashier_id
+         LEFT JOIN pos_registers rg ON rg.tenant_id = rs.tenant_id AND rg.id = rs.register_id
+        WHERE s.tenant_id = ? AND s.branch_id = ? AND s.id = ?`
+    ).bind(tenantId, branchId, sale.id).first<Record<string, unknown>>(),
+    db.prepare(
+      `SELECT id, item_id AS itemId, item_name AS itemName, sku, barcode,
+          quantity_milli AS quantityMilli, unit_price_minor AS unitPriceMinor,
+          tax_rate_bps AS taxRateBps, tax_inclusive AS taxInclusive,
+          line_subtotal_minor AS subtotalMinor, line_tax_minor AS taxMinor,
+          line_total_minor AS totalMinor
+         FROM pos_sale_items WHERE tenant_id = ? AND sale_id = ? ORDER BY rowid`
+    ).bind(tenantId, sale.id).all<Record<string, unknown>>(),
+    db.prepare(
+      `SELECT method, amount_minor AS amountMinor, change_minor AS changeMinor, reference
+         FROM pos_payments WHERE tenant_id = ? AND sale_id = ? ORDER BY created_at, id`
+    ).bind(tenantId, sale.id).all<Record<string, unknown>>(),
+    db.prepare(
+      `SELECT COALESCE(SUM(amount_minor), 0) AS refundedMinor,
+          COALESCE(SUM(tax_minor), 0) AS refundedTaxMinor
+         FROM pos_refunds WHERE tenant_id = ? AND sale_id = ? AND status = 'posted'`
+    ).bind(tenantId, sale.id).first<{ refundedMinor: number; refundedTaxMinor: number }>(),
+    db.prepare(
+      `SELECT reason, created_at AS at, after_json AS afterJson, before_json AS beforeJson
+         FROM pos_audit_log
+        WHERE tenant_id = ? AND entity_type = 'sale' AND entity_id = ?
+          AND action = 'sale.line_voided' ORDER BY created_at, id`
+    ).bind(tenantId, sale.id).all<Record<string, unknown>>(),
+    db.prepare(
+      `SELECT COUNT(*) AS count FROM pos_audit_log
+        WHERE tenant_id = ? AND entity_type = 'sale' AND entity_id = ? AND action = 'sale.reprint'`
+    ).bind(tenantId, sale.id).first<{ count: number }>()
+  ]);
+  if (!header) throw new HttpError(404, 'pos_sale_not_found');
+  const receiptLines = lines.results.map(line => ({
+    name: String(line.itemName || ''),
+    quantityMilli: Number(line.quantityMilli),
+    totalMinor: Number(line.totalMinor),
+    taxMinor: Number(line.taxMinor),
+    taxRateBps: Number(line.taxRateBps)
+  }));
+  const receiptPayments = payments.results.map(payment => ({
+    method: String(payment.method),
+    amountMinor: Number(payment.amountMinor),
+    changeMinor: Number(payment.changeMinor)
+  }));
+  const voidedLines = voids.results.map(entry => {
+    let before: Record<string, unknown> = {};
+    try { before = JSON.parse(String(entry.beforeJson || '{}')) as Record<string, unknown>; } catch { /* no evidence */ }
+    return {
+      itemName: String(before.itemName || ''),
+      reason: String(entry.reason || ''),
+      by: '',
+      at: String(entry.at || '')
+    };
+  });
+  return {
+    ...header,
+    lines: lines.results.map(line => ({ ...line, taxInclusive: Number(line.taxInclusive) === 1 })),
+    payments: payments.results,
+    refundedMinor: Number(refund?.refundedMinor || 0),
+    refundedTaxMinor: Number(refund?.refundedTaxMinor || 0),
+    voidedLines,
+    reprintCount: Number(reprints?.count || 0),
+    receipt: {
+      saleId: String(header.receiptNo || ''),
+      createdAt: String(header.createdAt || ''),
+      currency: String(header.currency || 'USD'),
+      lines: receiptLines,
+      subtotalMinor: Number(header.subtotalMinor || 0),
+      taxMinor: Number(header.taxMinor || 0),
+      discountMinor: Number(header.discountMinor || 0),
+      totalMinor: Number(header.totalMinor || 0),
+      discount: null,
+      payments: receiptPayments,
+      changeMinor: receiptPayments.reduce((sum, payment) => sum + payment.changeMinor, 0),
+      voidedLines
+    }
+  };
+}
+
+async function readSalesHistory(request: Request, env: PosEnv, db: D1Database, url: URL): Promise<Response> {
+  const context = await salesHistoryContext(request, env, db, url);
+  const query = salesHistoryQuery(url, context.actor, context.tenantId, context.branchId);
+  const result = await loadSalesHistoryRows(
+    db, query, query.pageSize, (query.page - 1) * query.pageSize
+  );
+  return json({ success: true, history: {
+    rows: result.rows,
+    total: result.total,
+    totalMinor: result.totalMinor,
+    page: query.page,
+    pageSize: query.pageSize,
+    pages: Math.max(1, Math.ceil(result.total / query.pageSize))
+  } });
+}
+
+async function readSalesHistoryOptions(request: Request, env: PosEnv, db: D1Database, url: URL): Promise<Response> {
+  const context = await salesHistoryContext(request, env, db, url);
+  const registers = await db.prepare(
+    `SELECT id, name FROM pos_registers
+      WHERE tenant_id = ? AND branch_id = ? AND active = 1 ORDER BY name, id`
+  ).bind(context.tenantId, context.branchId).all<{ id: string; name: string }>();
+  const ownOnly = !isSalesHistoryManager(context.actor.role);
+  const cashiers = await db.prepare(
+    `SELECT DISTINCT u.id, u.name FROM pos_sales s
+       JOIN users u ON u.tenant_id = s.tenant_id AND u.id = s.cashier_id
+      WHERE s.tenant_id = ? AND s.branch_id = ? AND (? = 0 OR s.cashier_id = ?)
+      ORDER BY u.name, u.id`
+  ).bind(context.tenantId, context.branchId, ownOnly ? 1 : 0, context.actor.id)
+    .all<{ id: string; name: string }>();
+  return json({ success: true, options: {
+    registers: registers.results, cashiers: cashiers.results
+  } });
+}
+
+async function readSalesHistoryExport(request: Request, env: PosEnv, db: D1Database, url: URL): Promise<Response> {
+  const context = await salesHistoryContext(request, env, db, url);
+  if (!isSalesHistoryManager(context.actor.role)) {
+    throw new HttpError(403, 'pos_sales_history_export_forbidden');
+  }
+  const query = salesHistoryQuery(url, context.actor, context.tenantId, context.branchId);
+  const result = await loadSalesHistoryRows(db, query, 10_000);
+  if (result.total > 10_000) throw new HttpError(400, 'pos_sales_history_export_limit');
+  await recordHistoryAudit(db, context.actor, context.branchId, 'sales_history.exported',
+    context.tenantId, { count: result.rows.length, totalMinor: result.totalMinor, filters: {
+      from: query.from, to: query.to, search: query.search || null, cashierId: query.cashierId,
+      registerId: query.registerId, paymentMethod: query.paymentMethod,
+      refunded: query.refunded, voided: query.voided
+    } }, 'Sales history export');
+  return json({ success: true, export: {
+    rows: result.rows,
+    total: result.total,
+    totalMinor: result.totalMinor,
+    generatedAt: new Date().toISOString()
+  } });
+}
+
+async function readSalesHistoryDetail(request: Request, env: PosEnv, db: D1Database, url: URL): Promise<Response> {
+  const context = await salesHistoryContext(request, env, db, url);
+  const saleId = boundedText(url.searchParams.get('saleId'), 36, 36, 'pos_sale_id_invalid');
+  const detail = await loadSalesHistoryDetail(db, context.actor, context.tenantId, context.branchId, saleId);
+  return json({ success: true, sale: detail });
+}
+
+async function postSalesHistoryReprint(request: Request, env: PosEnv, db: D1Database, url: URL): Promise<Response> {
+  requireSameOrigin(request);
+  const context = await salesHistoryContext(request, env, db, url);
+  const body = await readJson<{ saleId?: unknown; reason?: unknown }>(request, 4_096);
+  const saleId = boundedText(body.saleId, 36, 36, 'pos_sale_id_invalid');
+  const reason = body.reason === undefined
+    ? 'Receipt reprint from sales history'
+    : boundedText(body.reason, 3, 240, 'pos_sales_history_reprint_reason_invalid');
+  const detail = await loadSalesHistoryDetail(db, context.actor, context.tenantId, context.branchId, saleId);
+  await recordHistoryAudit(db, context.actor, context.branchId, 'sale.reprint', String(detail.id),
+    { receiptNo: detail.receiptNo, reprintCount: Number(detail.reprintCount || 0) + 1 }, reason);
+  return json({ success: true, sale: {
+    ...detail, reprintCount: Number(detail.reprintCount || 0) + 1
+  } });
+}
+
 export async function handlePosRequest(request: Request, env: PosEnv, url: URL): Promise<Response | null> {
   const path = url.pathname;
   if (!path.startsWith('/api/pos/')) return null;
@@ -1467,10 +1951,17 @@ export async function handlePosRequest(request: Request, env: PosEnv, url: URL):
   if (path === '/api/pos/catalog' && request.method === 'GET') return readCatalog(request, env, url);
   if (path === '/api/pos/settings' && request.method === 'GET') return readSettings(request, env, url);
   if (path === '/api/pos/settings' && request.method === 'PUT') return updateSettings(request, env);
+  if (path === '/api/pos/dashboard' && request.method === 'GET') return readDashboard(request, env, url);
   if (path === '/api/pos/registers' && request.method === 'GET') return listRegisters(request, env, url);
   if (path === '/api/pos/manager-override' && request.method === 'POST') return createManagerOverride(request, env);
   if (path === '/api/pos/registers' && request.method === 'POST') return createRegister(request, env);
   if (path === '/api/pos/sales' && request.method === 'POST') return postSale(request, env);
+  const db = requireDatabase(env);
+  if (path === '/api/pos/sales/history' && request.method === 'GET') return readSalesHistory(request, env, db, url);
+  if (path === '/api/pos/sales/history/options' && request.method === 'GET') return readSalesHistoryOptions(request, env, db, url);
+  if (path === '/api/pos/sales/history/export' && request.method === 'GET') return readSalesHistoryExport(request, env, db, url);
+  if (path === '/api/pos/sales/history/detail' && request.method === 'GET') return readSalesHistoryDetail(request, env, db, url);
+  if (path === '/api/pos/sales/history/reprint' && request.method === 'POST') return postSalesHistoryReprint(request, env, db, url);
   const saleMatch = path.match(/^\/api\/pos\/sales\/([0-9a-f-]{36})$/i);
   if (saleMatch && request.method === 'GET') return readSale(request, env, saleMatch[1]);
   if (path === '/api/pos/refunds' && request.method === 'POST') return postRefund(request, env);
@@ -1484,4 +1975,492 @@ export async function handlePosRequest(request: Request, env: PosEnv, url: URL):
   const closeMatch = path.match(/^\/api\/pos\/register-sessions\/([^/]+)\/close$/);
   if (closeMatch && request.method === 'POST') return closeRegister(request, env, decodeURIComponent(closeMatch[1]));
   throw new HttpError(404, 'pos_route_not_found');
+}
+interface DashboardActor {
+  id: string;
+  employeeId: string | null;
+  role: string;
+  tenantId: string;
+  branchId: string;
+  employeeBranchId: string | null;
+}
+
+interface DashboardTenantRow {
+  businessType: string;
+  timeZone: string;
+}
+
+interface DashboardSalesRow {
+  saleCount: number;
+  revenueMinor: number;
+  taxMinor: number;
+}
+
+interface DashboardRefundRow {
+  refundCount: number;
+  refundTotalMinor: number;
+  refundedTaxMinor: number;
+  pendingReviewCount: number;
+}
+
+interface DashboardCashMovementRow {
+  cashInTodayMinor: number;
+  cashOutTodayMinor: number;
+}
+
+interface DashboardInventoryRow {
+  itemId: string;
+  name: string;
+  sku: string | null;
+  barcode: string | null;
+  stock: number;
+  minLevel: number | null;
+  expiryDate: string | null;
+}
+
+interface DashboardVoidRow {
+  voidCount: number;
+  voidTotalMinor: number;
+}
+
+interface DashboardStockRow {
+  lowStockItems: number;
+  expiringSoonItems: number;
+}
+
+interface DashboardSellerRow {
+  itemId: string;
+  name: string;
+  quantityMilli: number;
+  totalMinor: number;
+}
+
+interface DashboardHourRow {
+  hour: number;
+  saleCount: number;
+  totalMinor: number;
+}
+
+interface DashboardHourSourceRow {
+  createdAt: string;
+  totalMinor: number;
+}
+
+interface DashboardRegisterRow {
+  registerId: string;
+  registerName: string;
+  openedBy: string;
+  openedAt: string;
+}
+
+interface DashboardCashierRow {
+  cashierId: string;
+  cashierName: string;
+  saleCount: number;
+  totalMinor: number;
+}
+
+interface DashboardCashierOwnRow {
+  mySaleCount: number;
+  mySaleTotalMinor: number;
+}
+
+const DASHBOARD_TENANT_ROLES = ['owner', 'admin', 'manager', 'teamlead', 'staff'];
+
+function zonedCalendarDate(value: Date | number, timeZone: string): string {
+  let zone = timeZone;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone }).format();
+  } catch {
+    zone = 'UTC';
+  }
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(new Date(value));
+  const part = (type: string) => parts.find(entry => entry.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+function parseDashboardDate(value: string | null, timeZone = 'UTC'): string {
+  if (value === null) return zonedCalendarDate(new Date(), timeZone);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new HttpError(400, 'pos_dashboard_date_invalid');
+  const [year, month, day] = value.split('-').map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) {
+    throw new HttpError(400, 'pos_dashboard_date_invalid');
+  }
+  return value;
+}
+
+function offsetDashboardDate(date: string, days: number): string {
+  const parsed = new Date(`${date}T00:00:00.000Z`);
+  parsed.setUTCDate(parsed.getUTCDate() + days);
+  return parsed.toISOString().slice(0, 10);
+}
+
+function previousDashboardDate(date: string): string {
+  return offsetDashboardDate(date, -1);
+}
+
+function nextDashboardDate(date: string): string {
+  return offsetDashboardDate(date, 1);
+}
+
+function zonedOffsetSeconds(instantMs: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(new Date(instantMs));
+  const part = (type: string) => Number(parts.find(p => p.type === type)?.value ?? 0);
+  const asUtc = Date.UTC(
+    part('year'), part('month') - 1, part('day'),
+    part('hour'), part('minute'), part('second')
+  );
+  return Math.round((asUtc - instantMs) / 1000);
+}
+
+function zonedDayStartMs(date: string, timeZone: string): number {
+  const utcMidnight = Date.parse(`${date}T00:00:00.000Z`);
+  let candidate = utcMidnight;
+  // Iterate because zones that transition at midnight need more than one pass.
+  for (let pass = 0; pass < 4; pass += 1) {
+    candidate = utcMidnight - zonedOffsetSeconds(candidate, timeZone) * 1000;
+  }
+  return candidate;
+}
+
+function dashboardDayRange(date: string, timeZone: string): { start: string; end: string; timeZone: string } {
+  let zone = timeZone;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone }).format();
+  } catch {
+    zone = 'UTC';
+  }
+  const startMs = zonedDayStartMs(date, zone);
+  const endMs = zonedDayStartMs(nextDashboardDate(date), zone);
+  return {
+    start: new Date(startMs).toISOString(),
+    end: new Date(endMs).toISOString(),
+    timeZone: zone
+  };
+}
+
+async function dashboardActor(request: Request, env: PosEnv, db: D1Database, url: URL): Promise<DashboardActor> {
+  const authorization = request.headers.get('authorization') || '';
+  if (authorization.startsWith('Bearer ')) {
+    const user = await requirePosUser(request, env);
+    if (!can(user.role, 'pos.sale') || !user.tenantId) {
+      throw new HttpError(403, 'pos_action_not_allowed');
+    }
+    return {
+      id: user.id,
+      employeeId: user.employeeId,
+      role: user.role,
+      tenantId: user.tenantId,
+      branchId: user.branchId,
+      employeeBranchId: user.employeeBranchId
+    };
+  }
+
+  // Back-office dashboards use the normal signed session; POS terminals use the
+  // short-lived PIN token above. Super Admin keeps its existing cross-tenant rule.
+  const user = await requireSession(request, env);
+  const tenantId = boundedText(url.searchParams.get('tenantId'), 8, 64, 'pos_tenant_required');
+  const branchId = boundedText(url.searchParams.get('branchId'), 8, 64, 'pos_branch_required');
+  if (user.role !== 'platform_admin' && user.tenantId !== tenantId) {
+    throw new HttpError(403, 'pos_branch_forbidden');
+  }
+  if (user.role !== 'platform_admin' && !DASHBOARD_TENANT_ROLES.includes(user.role)) {
+    throw new HttpError(403, 'pos_action_not_allowed');
+  }
+  let employeeId: string | null = null;
+  let employeeBranchId: string | null = null;
+  const employee = await db.prepare(
+    'SELECT id AS employeeId, branch_id AS branchId FROM employees WHERE tenant_id = ? AND user_id = ? AND active = 1'
+  ).bind(tenantId, user.id).first<{ employeeId: string; branchId: string }>();
+  if (['manager', 'teamlead', 'staff'].includes(user.role)) {
+    if (!employee || employee.branchId !== branchId) throw new HttpError(403, 'pos_branch_forbidden');
+    employeeBranchId = employee.branchId;
+  }
+  employeeId = employee?.employeeId ?? null;
+  return { id: user.id, employeeId, role: user.role, tenantId, branchId, employeeBranchId };
+}
+
+async function dashboardScope(
+  db: D1Database,
+  actor: DashboardActor,
+  tenantId: string,
+  branchId: string,
+  usedPosToken: boolean
+): Promise<DashboardTenantRow> {
+  if (!tenantId || !branchId || actor.tenantId !== tenantId) throw new HttpError(403, 'pos_branch_forbidden');
+  if (usedPosToken && (actor.branchId !== branchId || (actor.employeeBranchId && actor.employeeBranchId !== branchId && !['owner', 'admin'].includes(actor.role)))) {
+    throw new HttpError(403, 'pos_branch_forbidden');
+  }
+  if (!usedPosToken && actor.employeeBranchId && actor.employeeBranchId !== branchId) {
+    throw new HttpError(403, 'pos_branch_forbidden');
+  }
+  const row = await db.prepare(
+    `SELECT b.active, t.business_type AS businessType, t.timezone AS timeZone, t.status, t.paid_until AS paidUntil
+       FROM pos_branches b JOIN tenants t ON t.id = b.tenant_id
+      WHERE b.tenant_id = ? AND b.id = ?`
+  ).bind(tenantId, branchId).first<DashboardTenantRow & { active: number; status: string; paidUntil: string | null }>();
+  if (!row || Number(row.active) !== 1 || !['ACTIVE', 'TRIAL'].includes(row.status) ||
+      (row.paidUntil !== null && row.paidUntil < new Date().toISOString().slice(0, 10))) {
+    throw new HttpError(404, 'pos_branch_not_found');
+  }
+  if (row.businessType !== 'supermarket') throw new HttpError(403, 'pos_dashboard_not_supported');
+  return { businessType: row.businessType, timeZone: row.timeZone || 'UTC' };
+}
+
+function integerOrZero(value: unknown): number {
+  const parsed = Number(value ?? 0);
+  return Number.isSafeInteger(parsed) ? parsed : 0;
+}
+
+async function readDashboard(request: Request, env: PosEnv, url: URL): Promise<Response> {
+  const db = requireDatabase(env);
+  const usedPosToken = (request.headers.get('authorization') || '').startsWith('Bearer ');
+  const actor = await dashboardActor(request, env, db, url);
+  const tenantId = usedPosToken
+    ? (url.searchParams.get('tenantId') || actor.tenantId)
+    : boundedText(url.searchParams.get('tenantId'), 8, 64, 'pos_tenant_required');
+  const branchId = usedPosToken
+    ? (url.searchParams.get('branchId') || actor.branchId)
+    : boundedText(url.searchParams.get('branchId'), 8, 64, 'pos_branch_required');
+  const tenant = await dashboardScope(db, actor, tenantId, branchId, usedPosToken);
+  const date = parseDashboardDate(url.searchParams.get('date'), tenant.timeZone);
+  const today = dashboardDayRange(date, tenant.timeZone);
+  const yesterday = dashboardDayRange(previousDashboardDate(date), tenant.timeZone);
+  const generatedAt = new Date().toISOString();
+
+  if (actor.role === 'staff') {
+    // Cashiers only see their own sales recorded in the current staff shift.
+    // An open till is never a substitute for a clocked-in shift, and no revenue,
+    // cost, profit or other staff data leaves the server.
+    const own = await db.prepare(
+      `WITH current_shift AS (
+         SELECT id FROM time_entries
+          WHERE tenant_id = ? AND employee_id = ? AND clock_out IS NULL
+            AND (branch_id IS NULL OR branch_id = ?)
+          ORDER BY clock_in DESC LIMIT 1
+       )
+       SELECT COUNT(*) AS mySaleCount, COALESCE(SUM(s.total_minor), 0) AS mySaleTotalMinor
+         FROM pos_sales s
+        WHERE s.tenant_id = ? AND s.branch_id = ? AND s.cashier_id = ?
+          AND EXISTS (SELECT 1 FROM current_shift cs WHERE cs.id = s.shift_id)`
+    ).bind(tenantId, actor.employeeId, branchId, tenantId, branchId, actor.id)
+      .first<DashboardCashierOwnRow>();
+    return json({ success: true, dashboard: {
+      kind: 'cashier',
+      date,
+      timeZone: today.timeZone,
+      generatedAt,
+      mySaleCount: integerOrZero(own?.mySaleCount),
+      mySaleTotalMinor: integerOrZero(own?.mySaleTotalMinor)
+    } });
+  }
+
+  const salesQuery = db.prepare(
+    `SELECT COUNT(*) AS saleCount,
+            COALESCE(SUM(total_minor), 0) AS revenueMinor,
+            COALESCE(SUM(tax_minor), 0) AS taxMinor
+       FROM pos_sales
+      WHERE tenant_id = ? AND branch_id = ? AND created_at >= ? AND created_at < ?`
+  );
+  const refundQuery = db.prepare(
+    `SELECT
+       COALESCE(SUM(CASE WHEN status = 'posted' THEN 1 ELSE 0 END), 0) AS refundCount,
+       COALESCE(SUM(CASE WHEN status = 'posted' THEN amount_minor ELSE 0 END), 0) AS refundTotalMinor,
+       COALESCE(SUM(CASE WHEN status = 'posted' THEN tax_minor ELSE 0 END), 0) AS refundedTaxMinor,
+       COALESCE(SUM(CASE WHEN status = 'review' THEN 1 ELSE 0 END), 0) AS pendingReviewCount
+     FROM pos_refunds
+    WHERE tenant_id = ? AND branch_id = ? AND created_at >= ? AND created_at < ?`
+  );
+  const sellerWindow = dashboardDayRange(offsetDashboardDate(date, -6), today.timeZone);
+  const expiryLimit = offsetDashboardDate(date, 7);
+  const [sales, previousSales, refunds, previousRefunds, voids, stock, lowStockAlerts, expiringSoonAlerts, cash, hours, topSellers, slowSellers, openRegisters] = await Promise.all([
+    salesQuery.bind(tenantId, branchId, today.start, today.end).first<DashboardSalesRow>(),
+    salesQuery.bind(tenantId, branchId, yesterday.start, yesterday.end).first<DashboardSalesRow>(),
+    refundQuery.bind(tenantId, branchId, today.start, today.end).first<DashboardRefundRow>(),
+    refundQuery.bind(tenantId, branchId, yesterday.start, yesterday.end).first<DashboardRefundRow>(),
+    db.prepare(
+      `SELECT COUNT(*) AS voidCount,
+            COALESCE(SUM(CAST(ROUND(
+              CASE
+                WHEN json_extract(a.before_json, '$.unitPriceMinor') IS NOT NULL
+                  THEN CAST(json_extract(a.before_json, '$.unitPriceMinor') AS INTEGER)
+                ELSE (
+                  SELECT si.unit_price_minor FROM pos_sale_items si
+                   WHERE si.tenant_id = a.tenant_id AND si.sale_id = a.entity_id
+                     AND si.item_id = json_extract(a.before_json, '$.itemId')
+                   ORDER BY si.id LIMIT 1
+                )
+              END * CAST(json_extract(a.before_json, '$.quantityMilli') AS INTEGER) / 1000.0
+            ) AS INTEGER)), 0) AS voidTotalMinor
+       FROM pos_audit_log a
+      WHERE a.tenant_id = ? AND a.branch_id = ? AND a.action = 'sale.line_voided'
+        AND a.created_at >= ? AND a.created_at < ?`
+    ).bind(tenantId, branchId, today.start, today.end).first<DashboardVoidRow>(),
+    db.prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN current_stock <= COALESCE(CAST(json_extract(data_json, '$.minLevel') AS REAL), 0) THEN 1 ELSE 0 END), 0) AS lowStockItems,
+         COALESCE(SUM(CASE WHEN json_extract(data_json, '$.expiryDate') IS NOT NULL
+           AND date(json_extract(data_json, '$.expiryDate')) BETWEEN date(?) AND date(?) THEN 1 ELSE 0 END), 0) AS expiringSoonItems
+       FROM inventory_items
+      WHERE tenant_id = ? AND COALESCE(CAST(json_extract(data_json, '$.archived') AS INTEGER), 0) = 0`
+    ).bind(date, expiryLimit, tenantId).first<DashboardStockRow>(),
+    db.prepare(
+      `SELECT ii.id AS itemId, ii.name,
+              json_extract(ii.data_json, '$.sku') AS sku,
+              json_extract(ii.data_json, '$.barcode') AS barcode,
+              ii.current_stock AS stock,
+              CAST(json_extract(ii.data_json, '$.minLevel') AS REAL) AS minLevel,
+              NULL AS expiryDate
+         FROM inventory_items ii
+        WHERE ii.tenant_id = ? AND COALESCE(CAST(json_extract(ii.data_json, '$.archived') AS INTEGER), 0) = 0
+          AND ii.current_stock <= COALESCE(CAST(json_extract(ii.data_json, '$.minLevel') AS REAL), 0)
+        ORDER BY ii.current_stock ASC, ii.name ASC
+        LIMIT 20`
+    ).bind(tenantId).all<DashboardInventoryRow>(),
+    db.prepare(
+      `SELECT ii.id AS itemId, ii.name,
+              json_extract(ii.data_json, '$.sku') AS sku,
+              json_extract(ii.data_json, '$.barcode') AS barcode,
+              ii.current_stock AS stock,
+              CAST(json_extract(ii.data_json, '$.minLevel') AS REAL) AS minLevel,
+              date(json_extract(ii.data_json, '$.expiryDate')) AS expiryDate
+         FROM inventory_items ii
+        WHERE ii.tenant_id = ? AND COALESCE(CAST(json_extract(ii.data_json, '$.archived') AS INTEGER), 0) = 0
+          AND json_extract(ii.data_json, '$.expiryDate') IS NOT NULL
+          AND date(json_extract(ii.data_json, '$.expiryDate')) BETWEEN date(?) AND date(?)
+        ORDER BY expiryDate ASC, ii.name ASC
+        LIMIT 20`
+    ).bind(tenantId, date, expiryLimit).all<DashboardInventoryRow>(),
+    db.prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN movement_type = 'pay_in' THEN amount_minor ELSE 0 END), 0) AS cashInTodayMinor,
+         COALESCE(SUM(CASE WHEN movement_type = 'pay_out' THEN amount_minor ELSE 0 END), 0) AS cashOutTodayMinor
+       FROM pos_cash_movements
+      WHERE tenant_id = ? AND branch_id = ? AND created_at >= ? AND created_at < ?`
+    ).bind(tenantId, branchId, today.start, today.end).first<DashboardCashMovementRow>(),
+    db.prepare(
+      `SELECT created_at AS createdAt, total_minor AS totalMinor
+         FROM pos_sales
+        WHERE tenant_id = ? AND branch_id = ? AND created_at >= ? AND created_at < ?`
+    ).bind(tenantId, branchId, today.start, today.end).all<DashboardHourSourceRow>(),
+    db.prepare(
+      `SELECT si.item_id AS itemId, si.item_name AS name,
+              SUM(si.quantity_milli) AS quantityMilli,
+              COALESCE(SUM(si.line_total_minor), 0) AS totalMinor
+         FROM pos_sale_items si
+         JOIN pos_sales s ON s.tenant_id = si.tenant_id AND s.id = si.sale_id
+        WHERE s.tenant_id = ? AND s.branch_id = ? AND s.created_at >= ? AND s.created_at < ?
+        GROUP BY si.item_id, si.item_name
+        ORDER BY quantityMilli DESC, name ASC
+        LIMIT 5`
+    ).bind(tenantId, branchId, sellerWindow.start, today.end).all<DashboardSellerRow>(),
+    db.prepare(
+      `SELECT ii.id AS itemId, ii.name AS name,
+              COALESCE(SUM(si.quantity_milli), 0) AS quantityMilli,
+              COALESCE(SUM(si.line_total_minor), 0) AS totalMinor
+         FROM inventory_items ii
+         LEFT JOIN pos_sale_items si ON si.tenant_id = ii.tenant_id AND si.item_id = ii.id
+         LEFT JOIN pos_sales s ON s.tenant_id = si.tenant_id AND s.id = si.sale_id
+          AND s.branch_id = ? AND s.created_at >= ? AND s.created_at < ?
+        WHERE ii.tenant_id = ? AND COALESCE(CAST(json_extract(ii.data_json, '$.archived') AS INTEGER), 0) = 0
+        GROUP BY ii.id, ii.name
+        ORDER BY quantityMilli ASC, name ASC
+        LIMIT 5`
+    ).bind(branchId, sellerWindow.start, today.end, tenantId).all<DashboardSellerRow>(),
+    db.prepare(
+      `SELECT r.id AS registerId, r.name AS registerName, u.name AS openedBy, s.opened_at AS openedAt
+         FROM pos_register_sessions s
+         JOIN pos_registers r ON r.tenant_id = s.tenant_id AND r.id = s.register_id
+         JOIN users u ON u.id = s.opened_by
+        WHERE s.tenant_id = ? AND s.branch_id = ? AND s.closed_at IS NULL
+        ORDER BY s.opened_at DESC
+        LIMIT 20`
+    ).bind(tenantId, branchId).all<DashboardRegisterRow>()
+  ]);
+
+  const saleCount = integerOrZero(sales?.saleCount);
+  const revenueTodayMinor = integerOrZero(sales?.revenueMinor);
+  const refundTotalTodayMinor = integerOrZero(refunds?.refundTotalMinor);
+  const netRevenueTodayMinor = revenueTodayMinor - refundTotalTodayMinor;
+  const netRevenueYesterdayMinor = integerOrZero(previousSales?.revenueMinor) - integerOrZero(previousRefunds?.refundTotalMinor);
+  const refundedTaxTodayMinor = integerOrZero(refunds?.refundedTaxMinor);
+  const netTaxTodayMinor = integerOrZero(sales?.taxMinor) - refundedTaxTodayMinor;
+  const cashInTodayMinor = integerOrZero(cash?.cashInTodayMinor);
+  const cashOutTodayMinor = integerOrZero(cash?.cashOutTodayMinor);
+  const hourFormatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: today.timeZone, hour: '2-digit', hourCycle: 'h23'
+  });
+  const byHour = new Map<number, DashboardHourRow>();
+  for (const row of hours.results ?? []) {
+    const hourPart = hourFormatter.formatToParts(new Date(row.createdAt)).find(part => part.type === 'hour')?.value ?? '0';
+    const hour = Number(hourPart) % 24;
+    const bucket = byHour.get(hour) ?? { hour, saleCount: 0, totalMinor: 0 };
+    bucket.saleCount += 1;
+    bucket.totalMinor += integerOrZero(row.totalMinor);
+    byHour.set(hour, bucket);
+  }
+  const salesByHour = Array.from({ length: 24 }, (_, hour) => {
+    const row = byHour.get(hour);
+    return { hour, saleCount: integerOrZero(row?.saleCount), totalMinor: integerOrZero(row?.totalMinor) };
+  });
+
+  const operational: PosDashboardOperational = {
+    kind: can(actor.role, 'pos.cash.manage') ? 'manager' : 'operational',
+    date,
+    timeZone: today.timeZone,
+    generatedAt,
+    revenueTodayMinor: netRevenueTodayMinor,
+    revenueYesterdayMinor: netRevenueYesterdayMinor,
+    transactionCountToday: saleCount,
+    averageBasketMinor: saleCount > 0 ? Math.round(netRevenueTodayMinor / saleCount) : 0,
+    taxCollectedTodayMinor: netTaxTodayMinor,
+    refundCountToday: integerOrZero(refunds?.refundCount),
+    refundTotalTodayMinor,
+    voidCountToday: integerOrZero(voids?.voidCount),
+    voidTotalTodayMinor: integerOrZero(voids?.voidTotalMinor),
+    cashInTodayMinor,
+    cashOutTodayMinor,
+    lowStockItems: integerOrZero(stock?.lowStockItems),
+    lowStockAlerts: lowStockAlerts.results ?? [],
+    expiringSoonAlerts: expiringSoonAlerts.results ?? [],
+    sellerWindowDays: 7,
+    openRegisters: openRegisters.results ?? [],
+    topSellers: topSellers.results ?? [],
+    slowSellers: slowSellers.results ?? [],
+    salesByHour
+  };
+  const expiringSoonItems = integerOrZero(stock?.expiringSoonItems);
+  if (expiringSoonItems > 0) operational.expiringSoonItems = expiringSoonItems;
+  const pendingReviewCount = integerOrZero(refunds?.pendingReviewCount);
+  if (pendingReviewCount > 0) operational.pendingReviewCount = pendingReviewCount;
+
+  if (operational.kind !== 'manager') return json({ success: true, dashboard: operational });
+
+  // Manager cashier performance follows the same clocked-in shift boundary as
+  // the cashier payload; a sale from a closed shift is not current performance.
+  const cashiers = await db.prepare(
+    `SELECT s.cashier_id AS cashierId, u.name AS cashierName,
+            COUNT(*) AS saleCount, COALESCE(SUM(s.total_minor), 0) AS totalMinor
+       FROM pos_sales s
+       JOIN time_entries te ON te.tenant_id = s.tenant_id AND te.id = s.shift_id
+        AND te.clock_out IS NULL AND (te.branch_id IS NULL OR te.branch_id = ?)
+       JOIN employees e ON e.tenant_id = te.tenant_id AND e.id = te.employee_id
+       JOIN users u ON u.id = s.cashier_id AND u.tenant_id = s.tenant_id AND u.id = e.user_id
+      WHERE s.tenant_id = ? AND s.branch_id = ? AND s.created_at >= ? AND s.created_at < ?
+      GROUP BY s.cashier_id, u.name
+      ORDER BY totalMinor DESC, cashierName ASC
+      LIMIT 20`
+  ).bind(branchId, tenantId, branchId, today.start, today.end).all<DashboardCashierRow>();
+  return json({ success: true, dashboard: {
+    ...operational,
+    cashierPerformance: cashiers.results ?? []
+  } });
 }

@@ -13,6 +13,7 @@ concurrency:
 
 jobs:
   verify:
+    name: Static, API and i18n gates
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -30,14 +31,124 @@ jobs:
       - name: Check dependency advisories
         run: npm audit --audit-level=high
 
+      - name: Type-check
+        run: npm run lint
+
+      - name: Lint source, functions, scripts and tests
+        run: npm run lint:eslint
+
       - name: Run API and security tests
         run: npm test
+
+      - name: Check migration idempotency explicitly
+        run: npm run check:migrations
 
       - name: Check English and Arabic coverage
         run: npm run check:i18n
 
-      - name: Type-check
-        run: npm run lint
+      - name: Check source translation keys
+        run: npm run check:missing-keys
 
       - name: Build Pages application
         run: npm run build
+
+  workerd:
+    name: Real workerd HTTP gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Run POS HTTP scenario on workerd
+        run: npm run test:http:workerd
+
+  performance:
+    name: POS performance gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: POS till hot path
+        run: npm run perf:pos-till
+
+      - name: Inventory catalog scale
+        run: npm run perf:inventory-scale
+
+      - name: POS dashboard scale
+        run: npm run perf:pos-dashboard
+
+  e2e:
+    name: Full Playwright suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Install Chromium with system dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Run full Playwright suite
+        run: npm run test:e2e
+
+      - name: Upload Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-artifacts
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
+  release:
+    name: Release artifact gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Build release artifact
+        run: npm run release:build
+
+      - name: Verify local Pages and D1 routes
+        run: npm run release:verify-local
+
+      - name: Scan production bundle
+        run: npm run release:scan-dist

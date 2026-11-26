@@ -115,23 +115,54 @@ function parseD1Rows<T>(output: string): T[] {
   return parsed.flatMap(entry => entry.results ?? []);
 }
 
+function isTransientSocketError(error: unknown): boolean {
+  const cause = error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
+  const codes = ['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET'];
+  return codes.some(code =>
+    (error as { code?: string } | null)?.code === code ||
+    (cause as { code?: string } | null)?.code === code
+  );
+}
+
 async function createWorkerdTarget(baseUrl: string): Promise<PosTarget> {
   return {
     label: `wrangler pages dev ${baseUrl}`,
     async call(path, init = {}) {
       const headers = new Headers(init.headers);
       headers.set('origin', baseUrl);
+      // The D1 assertions shell out to wrangler and pause the test client. A
+      // pooled socket can be closed by wrangler during that gap, so do not
+      // reuse connections against the local dev server.
+      headers.set('connection', 'close');
       if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
       if (init.token) headers.set('authorization', `Bearer ${init.token}`);
       if (init.overrideToken) headers.set('x-pos-manager-override', init.overrideToken);
-      return fetch(`${baseUrl}${path}`, {
-        method: init.method ?? 'GET',
-        headers,
-        body: init.body
-      });
+      const trace = process.env.POS_TRACE_HTTP === '1';
+      const method = init.method ?? 'GET';
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        if (trace) console.error(`[http:start] ${attempt} ${method} ${path}`);
+        const started = Date.now();
+        try {
+          const response = await fetch(`${baseUrl}${path}`, {
+            method,
+            headers,
+            body: init.body
+          });
+          if (trace) console.error(`[http:done] ${Date.now() - started}ms ${method} ${path}`);
+          return response;
+        } catch (error) {
+          if (trace) console.error(`[http:error] ${Date.now() - started}ms ${method} ${path}: ${String(error)}`);
+          if (attempt === 2 || !isTransientSocketError(error)) throw error;
+        }
+      }
+      throw new Error(`unreachable: ${method} ${path}`);
     },
     async query<T>(sql: string, ...params: Array<string | number>): Promise<T[]> {
+      const trace = process.env.POS_TRACE_HTTP === '1';
+      if (trace) console.error(`[d1:start] ${sql.replace(/\s+/g, ' ').slice(0, 120)}`);
+      const started = Date.now();
       const result = runD1Command(bindSql(sql, params));
+      if (trace) console.error(`[d1:done] ${Date.now() - started}ms ${sql.replace(/\s+/g, ' ').slice(0, 80)}`);
       assert.equal(result.status, 0, `D1 query failed:\n${sql}\n${result.output}`);
       return parseD1Rows<T>(result.output);
     },

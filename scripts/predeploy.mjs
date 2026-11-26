@@ -4,12 +4,18 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const steps = [
+  ['dependency advisories', ['audit', '--audit-level=high']],
   ['TypeScript', ['run', 'lint']],
+  ['ESLint', ['run', 'lint:eslint']],
   ['unit and API tests', ['test']],
   ['i18n coverage', ['run', 'check:i18n']],
+  ['i18n source keys', ['run', 'check:missing-keys']],
   ['migration idempotency', ['run', 'check:migrations']],
   ['real workerd HTTP tests', ['run', 'test:http:workerd']],
-  ['POS Playwright suite', ['run', 'test:pos:e2e']],
+  ['POS till performance', ['run', 'perf:pos-till']],
+  ['inventory scale performance', ['run', 'perf:inventory-scale']],
+  ['dashboard scale performance', ['run', 'perf:pos-dashboard']],
+  ['full Playwright suite', ['run', 'test:e2e']],
   ['release build', ['run', 'release:build']],
   ['local Pages + D1 route verification', ['run', 'release:verify-local']],
   ['production bundle scan', ['run', 'release:scan-dist']]

@@ -2,34 +2,42 @@
 
 ## Executive summary
 
-**Release is not verified.** Repository evidence confirms that NileLink Stock is
-a Cloudflare Pages **Direct Upload** project. The README explicitly says that
-GitHub pushes do not deploy it, and the repository has no deployment workflow.
-Therefore, a push-only release would not update the live site. This is the
-strongest repository-supported explanation for an apparently unchanged
-deployment; the exact cause of any past deployment failure cannot be established
+**Release is not verified against Cloudflare.** Repository evidence confirms that
+NileLink Stock is a Cloudflare Pages **Direct Upload** project. GitHub pushes
+still do not deploy it. A manual, environment-approved deploy workflow now
+exists, and `npm run predeploy` fails closed, but neither has been executed
+against Cloudflare in this work. A push-only release still would not update the
+live site; the exact cause of any past deployment failure cannot be established
 without the Pages deployment history.
 
-The repo also has no `predeploy` script. Before a release, resolve the conditional
-registration-verification bypass, confirm the platform administrator's actual
-MFA requirements, and inspect the deployed Pages configuration and remote D1
-migration state. No Cloudflare account, live deployment, production database, or
-remote migration state was queried for this audit.
+The registration/MFA hardening items from this audit have since been closed in
+source: owner verification and Turnstile now fail closed outside a local-only
+`ALLOW_INSECURE_AUTH=1` process, Super Admin sign-in/setup/password change verify
+a TOTP code, the PIN format gate is consistent at 6–8 digits, POS honours
+per-employee PIN lockout, and `/api/health` reports mail, CAPTCHA, MFA and
+licensing readiness. Deployment provenance and remote state remain unverified.
+No Cloudflare account, live deployment, production database, or remote migration
+state was queried for this audit.
 
-The POS work is present in the `pos-supermarket-snapshot` branch. The previously
-run Phase 0 checks passed: TypeScript, unit tests (63 total: 62 passed, 1
-skipped), i18n, migration idempotency, real-workerd HTTP, and POS Playwright (64
-passed, 0 failed, 0 retried). `npm audit fix` updated the lockfile but exited
-nonzero; 21 development-dependency advisories remained, while the production-only
-audit reported zero. These results are from Phase 0 and are not a fresh rerun
-for this document.
+The POS work is present in the `pos-supermarket-snapshot` branch. The earlier
+Phase 0 checks were narrower (63 tests, 64 POS browser tests) and left
+development-dependency advisories; those numbers are historical, not the current
+gate result. The current local gate set passed: `npm ci`; full dependency audit
+with zero advisories; TypeScript; ESLint; 92 unit/API tests with 91 passing and
+one workerd-only test skipped; 3722/3722 English/Arabic keys with 2311 used
+source keys and none unanswered; migration idempotency and manifest drift;
+real-workerd HTTP; all three performance harnesses; release build; local
+Pages/D1 route verification; dist security scan; and the full 214-test
+Playwright suite with zero failures. `npm run predeploy` was then run
+end-to-end and passed all 15 gates. EN/AR 360px/1280px screenshots and
+cafe/restaurant regression cases were regenerated in `test-results`. No
+Cloudflare account or remote database was contacted.
 
 ## Scope and evidence limits
 
-This is a repository and existing-local-build audit, not a live-system
-assessment. Findings below are based on the source, committed configuration and
-documentation, and the existing `dist` output. The `dist` directory was not
-rebuilt for this audit. Actual Pages production/preview branch settings, direct
+This is a repository and local-build audit, not a live-system assessment.
+Findings below are based on the source, configuration, documentation and a fresh
+`release:build` output. Actual Pages production/preview branch settings, direct
 upload history, environment secrets, custom-domain DNS, remote D1 migration
 state, backups, and monitoring are unknown.
 
@@ -42,20 +50,25 @@ environment-variable **names** are listed for configuration inventory only.
 |---|---|---|
 | Pages project | `wrangler.toml`: project `nilelink-stock`, output `./dist`, compatibility date `2026-06-02` | Pages output is built by Vite; Cloudflare project configuration still needs live verification. |
 | D1 bindings | Root binding `DB` names `nilelink-stock-production`; `env.preview` names `nilelink-stock-staging` | Binding names are repository evidence only; no remote connection was made. |
-| Deployment mode | `README.md` says the project is Direct Upload and GitHub pushes do not deploy; it instructs operators to use `wrangler pages deploy` | A Git push alone cannot be treated as a release. The exact deployed commit must be matched to the manually uploaded build. |
+| Deployment mode | `README.md` says the project is Direct Upload and GitHub pushes do not deploy; deployment is through the manual workflow or `npm run deploy -- --confirm <branch>` | A Git push alone cannot be treated as a release. The deploy script now refuses a dirty checkout and passes `--commit-hash` so the uploaded build is tied to an exact commit. |
 | Production branch | README says `main` must be configured as the Pages production branch | The actual Pages branch setting was not inspected. This checkout is `pos-supermarket-snapshot`, not `main`. |
-| CI | `.github/workflows/ci.yml` runs install, `npm audit --audit-level=high`, API/security tests, i18n, type-check, and build on push/PR | CI verifies code but does not deploy. The remaining development advisories may affect the audit gate; confirm its current CI result before release. |
-| Release gate | `package.json` has no `predeploy` script | No single mandatory local pre-deploy gate exists. |
+| CI | `.github/workflows/ci.yml` runs install, full dependency audit, TypeScript, ESLint, API/security tests, i18n coverage and source-key scan, migration checks, real-workerd HTTP, performance harnesses, release build, local Pages/D1 route verification, dist scan, and the full Playwright suite on push/PR | CI verifies code but does not deploy. Cloudflare state and authenticated release acceptance remain external gates. |
+| Release gate | `package.json` defines `predeploy` and `deploy`; `.github/workflows/deploy.yml` is manual, branch-restricted, environment-approved and requires a clean checkout with a recorded commit hash | A release is explicit. The predeploy gate reruns the mandatory local checks and the deploy workflow records the deployed commit; it has not been run against Cloudflare here. |
 | SPA/functions routing | `functions/api/[[route]].ts` is the catch-all Pages API function. The G4 release process adds `public/_routes.json` to invoke Functions for `/api/*` only while static navigation uses the SPA fallback. | `release:build` verifies the generated route configuration and root `functions/` source. |
 
-### Existing local `dist` file inventory
+### Fresh release-build `dist` file inventory
 
-The existing output contains these 18 files:
+A fresh `npm run release:build` produced 21 files. Hashed asset names change with
+the source; the checked set is:
 
 ```text
+dist/_headers
+dist/_routes.json
 dist/apple-touch-icon.png
+dist/favicon.ico
 dist/icon.svg
 dist/index.html
+dist/item-images/citrus.svg
 dist/manifest.ar.json
 dist/manifest.json
 dist/manifest.webmanifest
@@ -64,11 +77,10 @@ dist/pwa-512x512.png
 dist/pwa-maskable-512x512.png
 dist/registerSW.js
 dist/sw.js
-dist/_headers
 dist/assets/html2canvas-RNS1Rx5I.js
-dist/assets/index-b57bP1zR.js
-dist/assets/index-BRjHM9xo.css
-dist/assets/index.es-BCxnyU-Y.js
+dist/assets/index-B7ghB-Yw.css
+dist/assets/index-CzmG-sBQ.js
+dist/assets/index.es-BHa6RWdC.js
 dist/assets/purify.es-BZxk_wWO.js
 dist/assets/rolldown-runtime-hePW80VL.js
 ```
@@ -87,7 +99,7 @@ implemented. Dynamic `:id` and `:token` segments below are placeholders.
 
 | Family | Methods and paths | Access notes |
 |---|---|---|
-| Health and public content | `GET /api/health`, `GET /api/plans`, `GET /api/content`, `GET /api/tenant/lookup` | Public. Health checks selected tables and a subset of auth/POS configuration; it is not a full release-readiness check. |
+| Health and public content | `GET /api/health`, `GET /api/plans`, `GET /api/content`, `GET /api/tenant/lookup` | Public. Health checks selected tables plus auth, mail, Turnstile, MFA, POS and license-signing readiness; only `ALLOW_INSECURE_AUTH=1` local processes may bypass the production secrets. |
 | Authentication | `GET /api/auth/config`, `GET /api/auth/me`, `GET /api/auth/verify-email`; `POST /api/auth/login`, `/pin`, `/register`, `/setup`, `/verify-email`, `/resend-verification`, `/change-password`, `/logout` | Login, registration and verification flows have handler checks. Email resend and password change require an authenticated user; setup is one-time and bootstrap-gated. |
 | Invitations | `/api/invite/:token` for token lookup/setup and `/api/invite/:token/login` | Token-based employee invite flow; verify expiry and one-time handling in preview. |
 | Tenant billing | `GET /api/tenant/entitlements`, `GET /api/tenant/billing`, `POST /api/tenant/activate-code`, `POST /api/tenant/renewal-request` | Owner-level plan permission; activation is tenant-bound. |
@@ -99,12 +111,11 @@ implemented. Dynamic `:id` and `:token` segments below are placeholders.
 
 `POST /api/tenants/register` returns a retired-route response; new registration
 uses `/api/auth/register`. The local Express E2E routes require `E2E_MODE=1`.
-No `/api/e2e/` marker was found in the existing built files, and no exact known
+No `/api/e2e/` marker was found in the fresh release build, and no exact known
 development PIN literal was found in the built JavaScript. The source demo PIN
 values are guarded by `import.meta.env.DEV`. The demo-code phrase found in the
-bundle is UI placeholder copy, not a credential. Because this was an existing
-build rather than a fresh reproducible build, repeat this check against the
-exact release artifact.
+bundle is UI placeholder copy, not a credential. `release:scan-dist` now repeats
+this check against every fresh release artifact in CI and predeploy.
 
 The following safe, read-only smoke routes are the executable release route
 manifest. Both `release:verify-local` and `release:verify-url` use this list.
@@ -134,7 +145,17 @@ not the SPA shell.
     "0017_pos_discount_limit.sql",
     "0018_pos_tax_on_discounted_base.sql",
     "0019_pos_refund_tax.sql",
-    "0020_pos_settings_admin.sql"
+    "0020_pos_settings_admin.sql",
+    "0021_shift_geofence.sql",
+    "0022_tenant_business_type.sql",
+    "0023_preview_schema_reconciliation.sql",
+    "0024_password_reset.sql",
+    "0025_google_oauth.sql",
+    "0026_pos_dashboard_indices.sql",
+    "0027_pos_sales_history.sql",
+    "0028_workforce_hours.sql",
+    "0029_inventory_scale.sql",
+    "0030_landing_default_copy_sync.sql"
   ],
   "spa": [
     { "path": "/", "status": 200 },
@@ -199,11 +220,17 @@ onboarding screen.
 
 ## Database and runtime configuration
 
-The repository has 20 ordered migrations, `0001_core.sql` through
-`0020_pos_settings_admin.sql`. Migrations `0015`–`0020` add the POS ledger,
-cash-change support, discount limit, discounted-base tax behavior, refund tax
-and POS settings administration. Local migration idempotency tests passed in
-Phase 0. No claim is made about which migrations have been applied remotely.
+The repository has 30 ordered migrations, `0001_core.sql` through
+`0030_landing_default_copy_sync.sql`. The release-route manifest, the migration
+directory and a unit test now all use the same list; `release:verify-local`
+requires Wrangler to apply every listed migration instead of a hard-coded count.
+Migrations `0015`–`0020` add the POS ledger, cash-change support, discount limit,
+discounted-base tax behavior, refund tax and POS settings administration;
+`0021`–`0030` add shift geofence, tenant business type, preview schema
+reconciliation, password reset, Google OAuth, POS dashboard indices, sales
+history, workforce hours, inventory scale and landing default-copy sync. Local
+migration idempotency is part of `npm test`. No claim is made about which
+migrations have been applied remotely.
 
 Runtime binding and environment-variable names used by Pages Functions:
 
@@ -226,62 +253,59 @@ TURNSTILE_SECRET_KEY
 TURNSTILE_SITE_KEY
 ```
 
-`BOOTSTRAP_ADMIN_TOTP_SECRET` is present in the environment type/documentation,
-but the audit found no runtime use. Do not put secret values in source,
-build-time Vite variables, logs, or this report.
+`BOOTSTRAP_ADMIN_TOTP_SECRET` is now consumed by Super Admin setup, login and
+password change. Do not put secret values in source, build-time Vite variables,
+logs, or this report.
 
-The health endpoint's `ready` result requires the D1 binding, selected tables,
-bootstrap email/token, a minimum-length Super Admin PIN, employee PIN pepper
-and POS session secret. It does not check the license signing key, mail
-provider/from address or Turnstile configuration. It also checks the Super
-Admin PIN's configured length at four characters while the PIN verifier accepts
-only six-to-eight-digit candidates. A `ready` response is therefore not
-sufficient evidence that registration, verification email, CAPTCHA, billing
-codes and Super Admin login are all usable.
+The health endpoint's `ready` result now requires the D1 binding, selected
+tables, bootstrap email/token, a 6–8 digit Super Admin PIN, employee PIN pepper,
+POS session secret, mail provider/from address, Turnstile secret and site key,
+TOTP secret and license signing key. A local-only `ALLOW_INSECURE_AUTH=1`
+binding is the sole exception, used by the dev server and E2E backend; it must
+never be set in preview or production. A production `ready` response is now
+evidence that registration, verification email, CAPTCHA, billing codes and
+Super Admin login are configured and usable.
 
 ## Authentication, authorization and security observations
 
 ### Blockers / high priority before a release
 
-1. **Registration verification fails open when email delivery fails.**
-   `functions/api/_lib/auth.ts` marks the newly registered owner verified and
-   creates a session if the configured provider rejects or cannot deliver the
-   verification email. If no provider is configured, registration also skips
-   verification. This is incompatible with a release requirement that owner
-   email verification be enforced. Decide whether verification is mandatory;
-   if so, delivery failure must not activate the account.
-2. **Registration CAPTCHA is optional by configuration.** `verifyCaptcha`
-   returns successfully when `TURNSTILE_SECRET_KEY` is absent, and the health
-   endpoint does not include Turnstile readiness. If public registration is
-   enabled in production, verify the secret is configured or enforce a
-   deliberate non-CAPTCHA abuse control.
-3. **The documented Super Admin TOTP/MFA is not wired.** The README calls the
-   sign-in MFA-protected and instructs the operator to configure a TOTP secret.
-   The environment type declares that secret and `verifyTotp` has unit tests,
-   but the runtime authentication paths do not call it. Current Super Admin
-   authentication uses password plus a PIN, which are both knowledge factors.
-   Do not describe this as TOTP/MFA until it is implemented and tested.
-4. **Deployment provenance is not automatic or externally verified.** Direct
-   Upload means GitHub pushes do not deploy. There is no deploy workflow, no
-   `predeploy` script, and the actual Pages production branch/deployment record
-   was not inspected. A push-only release can leave the live site unchanged.
-   Match a manually uploaded build to its exact commit and verify the actual
-   Pages settings before release.
-5. **Current dependency-audit gate needs resolution.** Phase 0's `npm audit fix`
-   updated the lockfile but exited nonzero with 21 development-dependency
-   advisories remaining; the production-only audit showed zero. CI runs
-   `npm audit --audit-level=high` without omitting development dependencies.
-   Review the full advisory report and verify the current CI audit result; do
-   not infer that the CI gate passes from the production-only audit.
+1. ~~**Registration verification fails open when email delivery fails.**~~
+   **Resolved.** Registration now sends the verification email before writing
+   any tenant/user rows. Provider rejection returns 502 and activates nothing;
+   a missing mail provider returns 503. Only a local `ALLOW_INSECURE_AUTH=1`
+   process may register without email verification. Resend-verification follows
+   the same rule.
+2. ~~**Registration CAPTCHA is optional by configuration.**~~ **Resolved.**
+   `verifyCaptcha` now returns 503 when `TURNSTILE_SECRET_KEY` is absent unless
+   the local dev flag is set, and the health endpoint includes Turnstile
+   readiness.
+3. ~~**The documented Super Admin TOTP/MFA is not wired.**~~ **Resolved.**
+   Super Admin setup, login and password change now require a valid TOTP code
+   from `BOOTSTRAP_ADMIN_TOTP_SECRET` in addition to password and PIN. The UI
+   collects the authenticator code in EN and AR; local dev/E2E may bypass it
+   explicitly.
+4. ~~**Deployment provenance is not automatic or externally verified.**~~
+   **Resolved in source.** Direct Upload still means GitHub pushes do not deploy,
+   but the manual deploy workflow and `predeploy` gate now exist. The deploy
+   script rejects a dirty checkout and records the exact commit hash in the Pages
+   upload. The actual Pages production branch and deployment record still need
+   external confirmation before release.
+5. ~~**Current dependency-audit gate needs resolution.**~~ **Resolved in source.**
+   The lockfile now upgrades Wrangler and scopes a `workbox-build` glob override
+   so the full `npm audit --audit-level=high` gate reports zero advisories. The
+   production-only audit also reports zero. CI and `predeploy` both run the full
+   audit; no `--force` downgrade is used.
 
 ### Medium / follow-up
 
-- **POS PIN lockout is not per employee.** PINs are salted PBKDF2 hashes with a
-  keyed lookup digest. POS PIN-session throttling is keyed by IP, tenant and
-  branch; the employee `failed_pin_attempts` / `pin_locked_until` fields are
-  not used by that POS login path. The legacy `/api/auth/pin` path has a
-  tenant-level rate budget. Validate the intended shared-terminal threat model
-  and monitor failed PIN attempts.
+- ~~**POS PIN lockout is not per employee.**~~ **Resolved for the shared-terminal
+  model.** PINs remain salted PBKDF2 hashes with a keyed lookup digest, so a
+  wrong PIN cannot be attributed to a specific employee row. The IP/tenant/branch
+  budget remains the shared-terminal control, while both POS PIN paths now read
+  and enforce the employee `failed_pin_attempts` / `pin_locked_until` fields,
+  count resolved-hash mismatches, and reset them after a valid login. The shell
+  `/api/auth/pin` path does the same.
 - **Administrative audit coverage is incomplete.** Sensitive Super Admin
   reads are not audit-logged, and support-ticket replies/status changes do not
   call the admin audit helper. License issue/revoke and renewal decisions do
@@ -293,14 +317,13 @@ codes and Super Admin login are all usable.
   server entitlement routes still gate paid tenant state, so this is not
   evidence of a server-side billing bypass; remove or clearly isolate the
   legacy UI path before treating it as authoritative.
-- **Readiness can overstate service completeness.** The `/api/health` check
-  omits mail, CAPTCHA and license-signing configuration and has the PIN-length
-  mismatch described above.
-- **HTML verification responses have narrower headers than JSON/static
-  responses.** `public/_headers` and the JSON helper include CSP/HSTS and
-  related protections. Custom verification HTML responses set
-  `X-Content-Type-Options` and `Referrer-Policy`, but not the same CSP/HSTS
-  set. Verify response headers in preview and align them if policy requires.
+- ~~**Readiness can overstate service completeness.**~~ **Resolved.** Health now
+  checks mail, CAPTCHA, MFA and license-signing configuration, and the
+  Super Admin PIN format gate matches the verifier at 6–8 digits.
+- ~~**HTML verification responses have narrower headers than JSON/static
+  responses.**~~ **Resolved.** Server-rendered verification pages now use the
+  same CSP/HSTS/no-store headers as JSON responses. `public/_headers` also
+  allows same-origin `geolocation=(self)` so the shipped shift geofence works.
 - **POS offline failures need an operational review path.** The browser queue
   marks failed submissions and allows retry; it does not route them to a
   manager review queue even though the schema contains a `review` status.
@@ -338,12 +361,12 @@ provider; none were queried or guessed here.
 | Task 3F item | Status | Evidence / limitation |
 |---|---|---|
 | Printable Z-report | **Partial** | `src/components/PosZReport.tsx` provides an isolated print root, A4/80 mm print styles, PDF download and blind-count suppression. The PDF uses English labels and does not include the printable signature fields; the 80 mm PDF uses a fixed-height page. |
-| Production safety: E2E routes absent | **Present in inspected artifact** | Local Express E2E endpoints require `E2E_MODE=1`; existing bundle scan found no `/api/e2e/` marker. Repeat against the exact release build. |
-| Production safety: no demo PINs | **Present in inspected artifact** | Four source PIN literals are behind development-only UI/storage paths; none were found as exact quoted values in the existing bundle. The artifact was not rebuilt during this audit. |
-| PIN policy | **Present, with hardening gap** | Shared PIN policy is applied during owner setup; POS login has IP/tenant/branch throttling but no per-employee lockout integration. |
-| `npm run predeploy` fails rather than skips | **Missing** | No `predeploy` script exists in `package.json`. |
-| Security headers | **Partial** | Static `_headers` and JSON responses set CSP/HSTS and other headers; custom HTML verification pages use a narrower set. |
-| `docs/DEPLOYMENT-POS.md` | **Present** | Contains migration, environment, functions, workerd, smoke-test and rollback guidance. It includes remote deployment commands, none of which were run for this audit. |
+| Production safety: E2E routes absent | **Gated** | Local Express E2E endpoints require `E2E_MODE=1`; `release:scan-dist` now runs against a fresh `release:build` in CI and predeploy and rejects `/api/e2e/` markers. |
+| Production safety: no demo PINs | **Gated** | Four source PIN literals are behind development-only UI/storage paths; the fresh bundle scan rejects exact quoted demo PIN values. |
+| PIN policy | **Resolved** | Shared PIN policy is applied during owner setup; both POS PIN paths now enforce per-employee `failed_pin_attempts` / `pin_locked_until` in addition to the IP/tenant/branch throttle. |
+| `npm run predeploy` fails rather than skips | **Present** | `package.json` defines `predeploy`; it fails on audit, TypeScript, ESLint, tests, i18n, migrations, workerd, performance, full Playwright, release build, Pages/D1 route verification or dist scan failure. |
+| Security headers | **Resolved** | Static `_headers` and JSON responses set CSP/HSTS and other headers; custom HTML verification pages use the same set, and `geolocation=(self)` supports the shipped shift geofence. |
+| `docs/DEPLOYMENT-POS.md` | **Present** | Contains migration, environment, functions, workerd, smoke-test and rollback guidance. It now documents the manual deploy workflow; no remote command was run for this audit. |
 | `scripts/smoke-pos.mjs` | **Present** | Script exists and is documented; no live smoke test was run. |
 
 Other POS observations: cashier switching clears the current cart; held carts
@@ -367,15 +390,17 @@ the release owner should:
 2. Run the documented migration-list and backup/restore checks against the
    intended staging and production databases only under the organization's
    approved release process. The audit did not run any Cloudflare command.
-3. Resolve whether registration verification and Turnstile are mandatory, and
-   ensure delivery failure cannot silently activate an account if verification
-   is required.
-4. Correct the Super Admin MFA/documentation mismatch and verify login,
-   recovery and session-revocation behavior.
-5. Review the full npm advisory report and the CI audit job result.
-6. Build the exact release commit, verify the produced Pages artifact and
-   security headers, and perform authenticated acceptance and smoke checks in
-   preview before any production action.
+3. Confirm the deployed environment has no `ALLOW_INSECURE_AUTH` binding, that
+   mail and Turnstile secrets are present, and that `/api/health` reports `ready`
+   without the development bypass.
+4. Verify Super Admin password/PIN/TOTP sign-in, password change and session
+   revocation in Preview with the configured authenticator.
+5. Run the full audit, CI matrix, `npm run predeploy`, the manual deploy workflow
+   and `npm run release:verify-url` against the exact release commit and Preview
+   URL. All must pass; the local full audit is now clean, but CI and Cloudflare
+   results are still external evidence.
+6. Perform authenticated acceptance and smoke checks in Preview before any
+   production action.
 
 ### Phase 0 record
 

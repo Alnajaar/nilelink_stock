@@ -10,6 +10,7 @@
  * Nothing here is used in production.
  */
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { onRequest } from '../functions/api/[[route]]';
@@ -81,12 +82,25 @@ export const POS_OTHER_TENANT_ID = 'other-tenant';
 export const POS_OWNER_PIN = '654321';
 export const POS_MANAGER_PIN = '789012';
 export const POS_CASHIER_PIN = '123456';
+export const POS_CASHIER_B_PIN = '223344';
+export const POS_TEAMLEAD_PIN = '567890';
 export const POS_EMPLOYEE_PIN_PEPPER = 'e2e-pos-pin-pepper-at-least-32-characters';
 export const POS_SESSION_SECRET = 'e2e-pos-session-secret-at-least-32-characters';
+
+/** Deterministic back-office cookies seeded with the demo data. No real secret. */
+export function demoSessionCookie(label: string): string {
+  return `nl_session=dashboard-${label}-e2e-session`;
+}
+
+function demoSessionTokenHash(label: string): string {
+  const token = demoSessionCookie(label).slice('nl_session='.length);
+  return createHash('sha256').update(token).digest('hex');
+}
 
 export interface SeededProduct {
   id: string;
   name: string;
+  nameAr?: string;
   sellPriceMinor: number;
   taxRateBps: number;
   taxInclusive?: boolean;
@@ -94,12 +108,14 @@ export interface SeededProduct {
   currentStock: number;
   category: string;
   unit: string;
+  imageUrl?: string;
 }
 
 export const POS_PRODUCTS: SeededProduct[] = [
   {
     id: 'juice-01', name: 'Citrus Juice', sellPriceMinor: 250, taxRateBps: 500,
-    costMinor: 100, currentStock: 500, category: 'Drinks', unit: 'bottle'
+    costMinor: 100, currentStock: 500, category: 'Drinks', unit: 'bottle',
+    imageUrl: '/item-images/citrus.svg'
   },
   {
     id: 'bread-01', name: 'Sourdough Bread', sellPriceMinor: 100, taxRateBps: 0,
@@ -108,6 +124,11 @@ export const POS_PRODUCTS: SeededProduct[] = [
   {
     id: 'milk-01', name: 'Whole Milk', sellPriceMinor: 300, taxRateBps: 500,
     costMinor: 120, currentStock: 500, category: 'Dairy', unit: 'bottle'
+  },
+  {
+    // Arabic search coverage only. The original three keep their labels in AR.
+    id: 'arabic-juice-01', name: 'Arabic Juice', nameAr: 'عصير عربي', sellPriceMinor: 150, taxRateBps: 0,
+    costMinor: 60, currentStock: 500, category: 'Drinks', unit: 'bottle'
   }
 ];
 
@@ -146,6 +167,13 @@ export function applyMigrations(sqlite: DatabaseSync): void {
     { table: 'time_entries', column: 'overtime_requested_at', sql: "ALTER TABLE time_entries ADD COLUMN overtime_requested_at TEXT;" },
     { table: 'time_entries', column: 'overtime_reviewed_by', sql: "ALTER TABLE time_entries ADD COLUMN overtime_reviewed_by TEXT;" },
     { table: 'time_entries', column: 'overtime_reviewed_at', sql: "ALTER TABLE time_entries ADD COLUMN overtime_reviewed_at TEXT;" },
+    // 0028: supermarket working-hours metadata (not in 0001_core)
+    { table: 'time_entries', column: 'clock_source', sql: "ALTER TABLE time_entries ADD COLUMN clock_source TEXT CHECK (clock_source IN ('web', 'mobile', 'pos', 'kiosk', 'qr', 'missed_punch'));" },
+    { table: 'time_entries', column: 'schedule_id', sql: "ALTER TABLE time_entries ADD COLUMN schedule_id TEXT;" },
+    { table: 'time_entries', column: 'scheduled_start', sql: "ALTER TABLE time_entries ADD COLUMN scheduled_start TEXT;" },
+    { table: 'time_entries', column: 'scheduled_end', sql: "ALTER TABLE time_entries ADD COLUMN scheduled_end TEXT;" },
+    { table: 'time_entries', column: 'late_minutes', sql: "ALTER TABLE time_entries ADD COLUMN late_minutes INTEGER NOT NULL DEFAULT 0 CHECK (late_minutes >= 0);" },
+    { table: 'time_entries', column: 'early_minutes', sql: "ALTER TABLE time_entries ADD COLUMN early_minutes INTEGER NOT NULL DEFAULT 0 CHECK (early_minutes >= 0);" },
   ];
   for (const g of guards) {
     // Skip if the table does not exist yet (it will be created by a later migration)
@@ -188,14 +216,14 @@ export async function seedDemoData(
 
   const tenant = sqlite.prepare(
     `INSERT INTO tenants
-       (id, name, admin_email, admin_phone, city, plan_id, status, currency, timezone,
+       (id, name, admin_email, admin_phone, city, plan_id, status, currency, timezone, business_type,
         created_at, paid_until, organization_id, is_multi_branch)
-     VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', 'USD', 'UTC', ?, ?, ?, 1)`
+     VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', 'USD', 'UTC', ?, ?, ?, ?, 1)`
   );
-  tenant.run(POS_TENANT_ID, 'Demo Specialty Roastery', 'owner@e2e.test', null, null,
-    'plan-starter', timestamp, '2030-01-01', 'org-nile');
-  tenant.run(POS_OTHER_TENANT_ID, 'Other Tenant', 'other@e2e.test', null, null,
-    'plan-starter', timestamp, '2030-01-01', 'org-other');
+  tenant.run(POS_TENANT_ID, 'Demo Supermarket', 'owner@e2e.test', null, null,
+    'plan-starter', 'supermarket', timestamp, '2030-01-01', 'org-nile');
+  tenant.run(POS_OTHER_TENANT_ID, 'Other Cafe', 'other@e2e.test', null, null,
+    'plan-starter', 'coffee_shop', timestamp, '2030-01-01', 'org-other');
   // The post-insert trigger creates the default branch for each tenant.
   sqlite.prepare(
     'INSERT INTO pos_branches (id, tenant_id, name, created_at) VALUES (?, ?, ?, ?)'
@@ -216,12 +244,36 @@ export async function seedDemoData(
   sqlite.prepare(
     `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, created_at)
      VALUES (?, ?, ?, 'unchanged', 'unchanged', ?, ?, 1, ?)`
+  ).run('user-cashier-b', 'cashier-b@e2e.test', 'Nadia Saleh', 'staff', POS_TENANT_ID, timestamp);
+  sqlite.prepare(
+    `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, created_at)
+     VALUES (?, ?, ?, 'unchanged', 'unchanged', ?, ?, 1, ?)`
   ).run('user-other', 'owner@other.test', 'Other Owner', 'owner', POS_OTHER_TENANT_ID, timestamp);
+  sqlite.prepare(
+    `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, created_at)
+     VALUES (?, ?, ?, 'unchanged', 'unchanged', ?, ?, 1, ?)`
+  ).run('user-teamlead', 'teamlead@e2e.test', 'Supervisor Lane', 'teamlead', POS_TENANT_ID, timestamp);
+  sqlite.prepare(
+    `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, created_at)
+     VALUES (?, ?, ?, 'unchanged', 'unchanged', ?, NULL, 1, ?)`
+  ).run('user-platform', 'platform@e2e.test', 'Platform Administrator', 'platform_admin', timestamp);
+
+  const session = sqlite.prepare(
+    'INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
+  );
+  for (const [label, userId] of [
+    ['manager', 'user-manager'], ['teamlead', 'user-teamlead'], ['cashier', 'user-cashier'],
+    ['platform', 'user-platform'], ['cafe', 'user-other']
+  ] as const) {
+    session.run(demoSessionTokenHash(label), userId, timestamp, '2999-01-01T00:00:00.000Z');
+  }
 
   const employees: Array<{ id: string; userId: string; name: string; pin: string; role: string }> = [
     { id: 'emp-owner', userId: 'user-owner', name: 'Demo Owner', pin: POS_OWNER_PIN, role: 'admin' },
     { id: 'emp-manager', userId: 'user-manager', name: 'Layla Haddad', pin: POS_MANAGER_PIN, role: 'manager' },
-    { id: 'emp-cashier', userId: 'user-cashier', name: 'Omar Nasser', pin: POS_CASHIER_PIN, role: 'staff' }
+    { id: 'emp-cashier', userId: 'user-cashier', name: 'Omar Nasser', pin: POS_CASHIER_PIN, role: 'staff' },
+    { id: 'emp-cashier-b', userId: 'user-cashier-b', name: 'Nadia Saleh', pin: POS_CASHIER_B_PIN, role: 'staff' },
+    { id: 'emp-teamlead', userId: 'user-teamlead', name: 'Supervisor Lane', pin: POS_TEAMLEAD_PIN, role: 'teamlead' }
   ];
   for (const employee of employees) {
     const hashed = await hashPassword(employee.pin);
@@ -260,20 +312,24 @@ export async function seedDemoData(
     ).run(POS_TENANT_ID, POS_BRANCH_ID, timestamp);
   }
 
-  for (const product of POS_PRODUCTS) {
+  for (const [index, product] of POS_PRODUCTS.entries()) {
+    const barcode = `69000000${String(index + 1).padStart(5, '0')}`;
     sqlite.prepare(
       `INSERT INTO inventory_items (tenant_id, id, name, current_stock, data_json, updated_at)
        VALUES (?, ?, ?, ?, ?, ?)`
     ).run(POS_TENANT_ID, product.id, product.name, product.currentStock,
       JSON.stringify({
+        nameEn: product.name,
+        nameAr: product.nameAr,
         category: product.category,
         unit: product.unit,
         sku: product.id.toUpperCase(),
-        barcode: `50000000${product.id.length}`,
-        barcodes: [`50000000${product.id.length}`],
+        barcode,
+        barcodes: [barcode],
         sellPriceMinor: product.sellPriceMinor,
         taxRateBps: product.taxRateBps,
         taxInclusive: product.taxInclusive === true,
+        ...(product.imageUrl ? { imageUrl: product.imageUrl } : {}),
         costMinor: product.costMinor,
         currentStock: product.currentStock,
         archived: false

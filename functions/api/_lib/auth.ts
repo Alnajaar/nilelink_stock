@@ -6,6 +6,7 @@ import {
   clearSessionCookie,
   clearLoginRateLimit,
   createSession,
+  devAuthBypassEnabled,
   enforceLoginRateLimit,
   enforceSendRateLimit,
   getSession,
@@ -17,9 +18,12 @@ import {
   readJson,
   requireDatabase,
   requireSameOrigin,
+  requireSuperAdminMfa,
   sha256,
+  superAdminPinConfigured,
   validateEmail,
   validatePassword,
+  verificationHtmlHeaders,
   verifySuperAdminPin
 } from './security';
 import { can } from '../../../shared/permissions';
@@ -30,6 +34,8 @@ interface LoginBody {
   email?: unknown;
   password?: unknown;
   pin?: unknown;
+  /** Authenticator code for the one platform administrator account. */
+  totp?: unknown;
 }
 
 interface RegisterBody extends LoginBody {
@@ -59,7 +65,10 @@ interface StoredUser {
 }
 
 async function verifyCaptcha(request: Request, token: unknown, env: AuthEnv): Promise<void> {
-  if (!env.TURNSTILE_SECRET_KEY) return;
+  if (!env.TURNSTILE_SECRET_KEY) {
+    if (devAuthBypassEnabled(env)) return;
+    throw new HttpError(503, 'verification_unavailable');
+  }
   if (typeof token !== 'string' || token.length < 10 || token.length > 2048) {
     throw new HttpError(400, 'verification_required');
   }
@@ -160,6 +169,9 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     }
     if (user.emailVerified) return json({ success: true, alreadyVerified: true });
     if (!emailDeliveryConfigured(env)) {
+      // Only a local dev/E2E server may skip a mail provider. Production must
+      // keep the account unverified rather than silently declaring it verified.
+      if (!devAuthBypassEnabled(env)) throw new HttpError(503, 'email_verification_unavailable');
       await db.prepare('UPDATE users SET email_verified = 1, verification_token_hash = NULL, verification_expires_at = NULL WHERE id = ?').bind(user.id).run();
       return json({ success: true, alreadyVerified: true });
     }
@@ -206,8 +218,9 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const currentPassword = validatePasswordForLogin(body.password);
     const newPassword = validatePassword(body.newPassword);
     if (currentPassword === newPassword) throw new HttpError(400, 'new_password_reused');
-    if (user.role === 'platform_admin' && !verifySuperAdminPin(env, body.pin)) {
-      throw new HttpError(401, 'super_admin_pin_invalid');
+    if (user.role === 'platform_admin') {
+      if (!verifySuperAdminPin(env, body.pin)) throw new HttpError(401, 'super_admin_pin_invalid');
+      await requireSuperAdminMfa(env, body.totp);
     }
     const existing = await authenticate(db, user.email, currentPassword);
     if (!existing || existing.id !== user.id) throw new HttpError(401, 'current_password_incorrect');
@@ -384,7 +397,7 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const configuredEmail = env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
     const configuredToken = env.BOOTSTRAP_ADMIN_TOKEN;
     if (!configuredEmail || !configuredToken || configuredToken.length < 32 ||
-        !env.SUPER_ADMIN_PIN || env.SUPER_ADMIN_PIN.length < 4) {
+        !superAdminPinConfigured(env)) {
       throw new HttpError(503, 'super_admin_bootstrap_missing');
     }
 
@@ -401,6 +414,7 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     if (!verifySuperAdminPin(env, body.pin)) {
       throw new HttpError(401, 'super_admin_pin_invalid');
     }
+    await requireSuperAdminMfa(env, body.totp);
 
     const existing = await db.prepare('SELECT id FROM users WHERE role = ? LIMIT 1')
       .bind('platform_admin').first<{ id: string }>();
@@ -428,8 +442,9 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
 
     const user = await authenticate(db, email, password);
     if (!user) throw new HttpError(401, 'invalid_login_credentials');
-    if (user.role === 'platform_admin' && !verifySuperAdminPin(env, body.pin)) {
-      throw new HttpError(401, 'super_admin_pin_invalid');
+    if (user.role === 'platform_admin') {
+      if (!verifySuperAdminPin(env, body.pin)) throw new HttpError(401, 'super_admin_pin_invalid');
+      await requireSuperAdminMfa(env, body.totp);
     }
     // Successful logins must not consume the failure budget.
     await clearLoginRateLimit(db, subject);
@@ -459,14 +474,30 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const employee = await db.prepare(
       `SELECT u.id, u.email, u.name, u.role, u.tenant_id AS tenantId,
               u.employee_id AS employeeId, u.email_verified AS emailVerified,
-              e.pin_hash AS pinHash, e.pin_salt AS pinSalt
+              e.id AS employeeRowId, e.pin_hash AS pinHash, e.pin_salt AS pinSalt,
+              e.failed_pin_attempts AS failedAttempts, e.pin_locked_until AS lockedUntil
        FROM employees e JOIN users u ON u.id = e.user_id
        WHERE e.tenant_id = ? AND e.pin_lookup_hash = ? AND e.active = 1 AND u.active = 1`
     ).bind(body.tenantId, lookupHash)
-      .first<StoredUser & { employeeId: string; pinHash: string; pinSalt: string }>();
+      .first<StoredUser & {
+        employeeId: string; employeeRowId: string; pinHash: string; pinSalt: string;
+        failedAttempts: number | null; lockedUntil: string | null;
+      }>();
     if (!employee) throw new HttpError(401, 'pin_incorrect');
+    if (employee.lockedUntil && employee.lockedUntil > new Date().toISOString()) {
+      throw new HttpError(429, 'pin_locked');
+    }
     const candidate = await hashPassword(body.pin, employee.pinSalt);
-    if (candidate.hash !== employee.pinHash) throw new HttpError(401, 'pin_incorrect');
+    if (candidate.hash !== employee.pinHash) {
+      const attempts = Number(employee.failedAttempts || 0) + 1;
+      const lockedUntil = attempts >= 5
+        ? new Date(Date.now() + 15 * 60_000).toISOString()
+        : null;
+      await db.prepare(
+        'UPDATE employees SET failed_pin_attempts = ?, pin_locked_until = ? WHERE id = ?'
+      ).bind(attempts, lockedUntil, employee.employeeRowId).run();
+      throw new HttpError(401, 'pin_incorrect');
+    }
     await clearLoginRateLimit(db, deviceSubject);
     await clearLoginRateLimit(db, tenantSubject);
     await db.prepare(
@@ -523,13 +554,35 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const pinCredentials = await hashPassword(ownerPinValue);
     const pinLookupHash = await hmacSha256(env.EMPLOYEE_PIN_PEPPER, `${tenantId}:${ownerPinValue}`);
     const googleId = typeof body.googleId === 'string' && body.googleId.length > 0 ? body.googleId : null;
-    // Skip email verification when registering via Google (email already verified by Google)
-    const verificationRequired = googleId ? false : emailDeliveryConfigured(env);
+    // Google has already proven ownership of the address. Every other signup
+    // must verify by email; only an explicit local dev flag may skip that.
+    const mailConfigured = emailDeliveryConfigured(env);
+    const verificationRequired = !googleId && (mailConfigured || !devAuthBypassEnabled(env));
+    if (verificationRequired && !mailConfigured) {
+      throw new HttpError(503, 'email_verification_unavailable');
+    }
     const verificationToken = verificationRequired ? randomToken() : null;
     const verificationHash = verificationToken ? await sha256(verificationToken) : null;
     const verificationExpires = verificationToken
       ? new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString()
       : null;
+    // Deliver before writing any rows: a provider rejection must never leave an
+    // activated tenant, a usable token or a session behind. The owner can retry.
+    if (verificationRequired && verificationToken) {
+      const link = `${appBaseUrl(env, request)}/api/auth/verify-email?token=${encodeURIComponent(verificationToken)}`;
+      const delivery = await sendVerificationEmail(env, {
+        to: email,
+        name: ownerName,
+        link,
+        businessName: name
+      });
+      if (!delivery.sent) {
+        console.error('Verification email could not be delivered; keeping the account unverified.', {
+          error: delivery.error
+        });
+        throw new HttpError(502, 'verification_email_failed');
+      }
+    }
     try {
       await db.batch([
         db.prepare(
@@ -588,28 +641,7 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       businessType
     };
 
-    let deliverySent = false;
-    if (verificationRequired && verificationToken) {
-      const link = `${appBaseUrl(env, request)}/api/auth/verify-email?token=${encodeURIComponent(verificationToken)}`;
-      const delivery = await sendVerificationEmail(env, {
-        to: email,
-        name: ownerName,
-        link,
-        businessName: name
-      });
-      deliverySent = delivery.sent;
-      if (!delivery.sent) {
-        console.error('Verification email could not be delivered; activating the trial immediately.', {
-          error: delivery.error
-        });
-        await db.prepare(
-          `UPDATE users SET email_verified = 1, verification_token_hash = NULL, verification_expires_at = NULL
-           WHERE id = ?`
-        ).bind(userId).run();
-      }
-    }
-
-    if (verificationRequired && deliverySent) {
+    if (verificationRequired) {
       return json({ success: true, requiresVerification: true, email, tenant });
     }
 
@@ -701,12 +733,7 @@ function verificationConfirmPage(token: string): Response {
 </body></html>`;
   return new Response(html, {
     status: 200,
-    headers: {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'same-origin'
-    }
+    headers: verificationHtmlHeaders()
   });
 }
 
@@ -757,12 +784,7 @@ function verificationPage(status: 'ok' | 'invalid' | 'expired'): Response {
 </body></html>`;
   return new Response(html, {
     status: status === 'ok' ? 200 : 400,
-    headers: {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'same-origin'
-    }
+    headers: verificationHtmlHeaders()
   });
 }
 

@@ -1,0 +1,183 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+
+import type { CafeTenant } from '../../src/types/stock';
+
+/**
+ * TASK 6: every supermarket tenant role signs in with its own employee PIN.
+ * The shell login uses /api/auth/pin and the till uses /api/pos/pin-session.
+ * Neither login is bypassed with /api/e2e/session in this spec.
+ */
+const SCREENSHOT_DIR = join(process.cwd(), 'test-results', 'pin-login-roles-screens');
+const TENANT_ID = 'nile-flagship';
+
+const VIEWPORTS = [
+  { id: '360', width: 360, height: 800 },
+  { id: '1280', width: 1280, height: 800 }
+] as const;
+
+const LANGUAGES = [
+  {
+    id: 'en',
+    direction: 'ltr',
+    roleHint: /use your own employee PIN/i,
+    posHint: /use your own PIN/i,
+    quickSignIn: /quick sign-in/i,
+    invalidPin: /that PIN is not correct/i,
+    roles: {
+      owner: 'Owner',
+      manager: 'Manager',
+      teamlead: 'Team lead',
+      staff: 'Employee'
+    }
+  },
+  {
+    id: 'ar',
+    direction: 'rtl',
+    roleHint: /استخدم رمز الدخول الخاص بك/i,
+    posHint: /استخدم رمزك الخاص/i,
+    quickSignIn: /دخول سريع/i,
+    invalidPin: /رمز PIN غير صحيح/i,
+    roles: {
+      owner: 'مالك',
+      manager: 'مدير',
+      teamlead: 'مشرف فريق',
+      staff: 'موظف'
+    }
+  }
+] as const;
+
+const ROLES = [
+  { id: 'owner', pin: '654321', shellRole: 'admin', labelKey: 'owner' },
+  { id: 'manager', pin: '789012', shellRole: 'manager', labelKey: 'manager' },
+  { id: 'teamlead', pin: '567890', shellRole: 'teamlead', labelKey: 'teamlead' },
+  { id: 'staff', pin: '123456', shellRole: 'staff', labelKey: 'staff' }
+] as const;
+
+type Language = (typeof LANGUAGES)[number];
+type Viewport = (typeof VIEWPORTS)[number];
+type BusinessType = CafeTenant['businessType'];
+
+function tenantsFor(businessType: BusinessType): CafeTenant[] {
+  return [{
+    id: TENANT_ID,
+    name: 'Supermarket Terminal',
+    adminEmail: 'owner@e2e.test',
+    businessType,
+    plan: 'Enterprise',
+    planId: 'plan-enterprise',
+    paidUntil: '2030-12-31',
+    status: 'ACTIVE',
+    currency: 'USD',
+    created: '2026-01-01'
+  }];
+}
+
+async function openPinScreen(
+  page: Page,
+  context: BrowserContext,
+  baseURL: string | undefined,
+  language: Language,
+  viewport: Viewport,
+  businessType: BusinessType,
+  posRoute: boolean
+): Promise<void> {
+  mkdirSync(SCREENSHOT_DIR, { recursive: true });
+  const origin = baseURL as string;
+
+  // Reset only the POS fixture state; the login under test is not a session stub.
+  const reset = await context.request.post(`${origin}/api/e2e/pos/reset`, {
+    data: { registerOpen: true }
+  });
+  expect(reset.ok()).toBeTruthy();
+
+  await page.setViewportSize({ width: viewport.width, height: viewport.height });
+  await page.addInitScript(data => {
+    window.localStorage.setItem('barstock_v2_tenants', JSON.stringify(data.tenants));
+    window.localStorage.setItem('barstock_v2_active_tenant', 'nile-flagship');
+    window.localStorage.setItem('nilelink.preferences', JSON.stringify({
+      language: data.language,
+      numerals: 'latn',
+      calendar: 'gregory'
+    }));
+  }, { tenants: tenantsFor(businessType), language: language.id });
+
+  const target = posRoute
+    ? `${origin}/pos?tenant=${TENANT_ID}`
+    : `${origin}/?tenant=${TENANT_ID}`;
+  await page.goto(target, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('html')).toHaveAttribute('dir', language.direction);
+  await expect(page.getByTestId('pin-login-screen')).toBeVisible();
+}
+
+async function pressPin(page: Page, pin: string): Promise<void> {
+  for (const digit of pin) {
+    await page.getByTestId(`pin-digit-${digit}`).click();
+  }
+  await page.getByTestId('pin-submit').click();
+}
+
+async function screenshot(page: Page, name: string): Promise<void> {
+  await page.screenshot({ path: join(SCREENSHOT_DIR, `${name}.png`), fullPage: false, timeout: 30_000 });
+}
+
+for (const language of LANGUAGES) {
+  for (const viewport of VIEWPORTS) {
+    const tag = `pin-roles-${language.id}-${viewport.id}`;
+
+    for (const role of ROLES) {
+      test(`${tag}: ${role.id} signs in on the shell and opens the till`, async ({ page, context, baseURL }) => {
+        await openPinScreen(page, context, baseURL, language, viewport, 'supermarket', true);
+
+        await expect(page.getByTestId('pin-role-hint')).toContainText(language.roleHint);
+        await expect(page.getByTestId('pos-role-pin-hint')).toHaveCount(0);
+        expect(await page.getByTestId('pin-display').locator('div').count()).toBe(8);
+        await expect(page.getByText(language.quickSignIn)).toHaveCount(0);
+        await screenshot(page, `${tag}-${role.id}-pin`);
+
+        const shellStarted = Date.now();
+        await pressPin(page, role.pin);
+        await expect(page.getByTestId('store-workspace')).toHaveAttribute('data-user-role', role.shellRole);
+        const shellMs = Date.now() - shellStarted;
+
+        // /pos in the URL is honoured after login, so owner and manager also
+        // reach the till without changing their normal default dashboard view.
+        await expect(page.getByTestId('pos-pin-input')).toBeVisible();
+        await expect(page.getByTestId('pos-role-pin-hint')).toContainText(language.posHint);
+        await screenshot(page, `${tag}-${role.id}-shell`);
+
+        const tillStarted = Date.now();
+        await page.getByTestId('pos-pin-input').fill(role.pin);
+        await page.getByTestId('pos-login-submit').click();
+        await expect(page.getByTestId('pos-session-role')).toContainText(language.roles[role.labelKey]);
+        await expect(page.getByRole('button', { name: /Citrus Juice/ })).toBeVisible();
+        const tillMs = Date.now() - tillStarted;
+
+        await screenshot(page, `${tag}-${role.id}-till`);
+        console.log(`[${tag}] ${role.id} shell PIN login: ${shellMs} ms; till PIN login: ${tillMs} ms`);
+      });
+    }
+
+    test(`${tag}: an incorrect supermarket PIN is translated`, async ({ page, context, baseURL }) => {
+      await openPinScreen(page, context, baseURL, language, viewport, 'supermarket', false);
+
+      await pressPin(page, '111111');
+      await expect(page.getByTestId('pin-error')).toContainText(language.invalidPin);
+      await expect(page.getByTestId('pin-login-screen')).toBeVisible();
+      await screenshot(page, `${tag}-invalid-pin`);
+    });
+
+    for (const businessType of ['coffee_shop', 'restaurant'] as const) {
+      test(`${tag}: ${businessType} keeps the cafe quick sign-in`, async ({ page, context, baseURL }) => {
+        await openPinScreen(page, context, baseURL, language, viewport, businessType, false);
+
+        await expect(page.getByTestId('pin-role-hint')).toHaveCount(0);
+        await expect(page.getByText(language.quickSignIn)).toBeVisible();
+        await page.getByTestId('pin-demo-admin').click();
+        await expect(page.getByTestId('store-workspace')).toHaveAttribute('data-user-role', 'admin');
+        await screenshot(page, `${tag}-${businessType}-legacy`);
+      });
+    }
+  }
+}

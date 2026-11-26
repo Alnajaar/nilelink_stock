@@ -1,10 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18nProvider';
-import { X, Plus, Layers, ScanLine } from 'lucide-react';
+import { X, Plus, Layers, ScanLine, Upload } from 'lucide-react';
 import { StockItem, Supplier } from '../types/stock';
 import { CameraScannerModal } from './CameraScannerModal';
 import { getCatalogCategories } from '../data/supermarketSeed';
 import { translateCategory } from '../i18n/lookup';
+import { createItemImage, ItemImageError } from '../services/itemImage';
+import { getBusinessType } from '../businessTypes';
 
 interface AddItemModalProps {
   isOpen: boolean;
@@ -35,10 +37,18 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [maxLevel, setMaxLevel] = useState('100');
   const [unitCost, setUnitCost] = useState('2.50');
   const [supplierId, setSupplierId] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [imageError, setImageError] = useState('');
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const imageFileRef = useRef<HTMLInputElement | null>(null);
+  const isSupermarket = getBusinessType(businessType) === 'supermarket';
 
   useEffect(() => {
-    if (isOpen) setBarcode(initialBarcode || '');
+    if (isOpen) {
+      setBarcode(initialBarcode || '');
+      setImageUrl('');
+      setImageError('');
+    }
   }, [isOpen, initialBarcode]);
 
   useEffect(() => {
@@ -48,6 +58,19 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   }, [businessType, categories, category]);
 
   if (!isOpen) return null;
+
+  const handleImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      setImageUrl(await createItemImage(file));
+      setImageError('');
+    } catch (error) {
+      const code = error instanceof ItemImageError ? error.code : 'process';
+      setImageError(t(`sales:addItem.error.image${code.charAt(0).toUpperCase()}${code.slice(1)}`));
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,6 +89,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       maxLevel: parseFloat(maxLevel) || 0,
       unitCost: parseFloat(unitCost) || 0,
       supplierId: supplierId || undefined,
+      imageUrl: imageUrl || undefined,
       totalIn: 0,
       totalOut: 0,
       totalWaste: 0,
@@ -98,6 +122,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
               type="text"
               value={name}
               onChange={e => setName(e.target.value)}
+              data-testid="add-item-name"
               placeholder={t('sales:addItem.input.productNamePlaceholder')}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
               required
@@ -126,6 +151,44 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
               </button>
             </div>
           </div>
+
+          {isSupermarket && (
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">{t('sales:addItem.label.image')}</label>
+              <div className="flex items-center gap-3">
+                <div data-testid="add-item-image-preview" className="h-14 w-14 shrink-0 grid place-items-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 text-slate-400 font-bold">
+                  {imageUrl
+                    ? <img src={imageUrl} alt={t('sales:addItem.a11y.imagePreview')} className="h-full w-full object-cover" />
+                    : '+' }
+                </div>
+                <input
+                  ref={imageFileRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+                  data-testid="add-item-image"
+                  className="hidden"
+                  onChange={e => void handleImage(e)}
+                />
+                <button
+                  type="button"
+                  onClick={() => imageFileRef.current?.click()}
+                  className="h-9 px-3 rounded-xl border border-slate-300 text-slate-700 font-semibold flex items-center gap-1.5"
+                >
+                  <Upload className="w-3.5 h-3.5" /> {t('sales:addItem.button.uploadImage')}
+                </button>
+                {imageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setImageUrl('')}
+                    className="h-9 px-3 rounded-xl text-red-600 font-semibold"
+                  >
+                    {t('sales:addItem.button.removeImage')}
+                  </button>
+                )}
+              </div>
+              {imageError && <p role="alert" className="mt-1 text-[11px] text-red-600">{imageError}</p>}
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -230,6 +293,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
               <select
                 value={supplierId}
                 onChange={e => setSupplierId(e.target.value)}
+                data-testid="add-item-supplier"
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800"
               >
                 <option value="">{t('sales:addItem.option.noneSupplier')}</option>
@@ -252,6 +316,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             </button>
             <button
               type="submit"
+              data-testid="add-item-submit"
               className="h-10 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5 text-amber-400" />

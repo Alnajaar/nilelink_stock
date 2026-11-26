@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   constantTimeEqual,
+  devAuthBypassEnabled,
+  generateTotp,
   hashPassword,
   hmacSha256,
   HttpError,
   readJson,
   requireSameOrigin,
+  requireSuperAdminMfa,
+  superAdminPinConfigured,
   verifyTotp
 } from '../functions/api/_lib/security.ts';
 
@@ -28,9 +32,42 @@ test('PIN lookup uses a keyed HMAC digest', async () => {
   assert.notEqual(digest, await hmacSha256('server-only-pepper', 'other-tenant:123456'));
 });
 
+const TOTP_SECRET = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+
 test('TOTP verifier accepts the RFC 6238 SHA-1 test vector', async () => {
-  assert.equal(await verifyTotp('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', '287082', 59_000), true);
-  assert.equal(await verifyTotp('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', '000000', 59_000), false);
+  assert.equal(await verifyTotp(TOTP_SECRET, '287082', 59_000), true);
+  assert.equal(await verifyTotp(TOTP_SECRET, '000000', 59_000), false);
+  assert.equal(await generateTotp(TOTP_SECRET, 59_000), '287082');
+});
+
+test('Super Admin MFA is required in production and skippable only by local dev', async () => {
+  const strict = { BOOTSTRAP_ADMIN_TOTP_SECRET: TOTP_SECRET };
+  const now = Date.now();
+  const current = await generateTotp(TOTP_SECRET, now);
+
+  await assert.doesNotReject(requireSuperAdminMfa(strict, current));
+  await assert.rejects(
+    requireSuperAdminMfa(strict, '000000'),
+    (error: unknown) => error instanceof HttpError && error.status === 401
+  );
+  await assert.rejects(
+    requireSuperAdminMfa({}, current),
+    (error: unknown) => error instanceof HttpError && error.status === 503
+  );
+  await assert.doesNotReject(requireSuperAdminMfa({
+    BOOTSTRAP_ADMIN_TOTP_SECRET: TOTP_SECRET,
+    ALLOW_INSECURE_AUTH: '1'
+  }, '000000'));
+  assert.equal(devAuthBypassEnabled({ ALLOW_INSECURE_AUTH: '1' }), true);
+  assert.equal(devAuthBypassEnabled({}), false);
+});
+
+test('Super Admin PIN configuration uses the same 6-8 digit format as login', () => {
+  assert.equal(superAdminPinConfigured({ SUPER_ADMIN_PIN: '426850' }), true);
+  assert.equal(superAdminPinConfigured({ SUPER_ADMIN_PIN: '12345678' }), true);
+  assert.equal(superAdminPinConfigured({ SUPER_ADMIN_PIN: '1234' }), false);
+  assert.equal(superAdminPinConfigured({ SUPER_ADMIN_PIN: '12ab56' }), false);
+  assert.equal(superAdminPinConfigured({}), false);
 });
 
 test('same-origin protection rejects cross-origin mutations', () => {

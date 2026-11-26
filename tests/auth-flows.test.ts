@@ -184,6 +184,8 @@ test('Google OAuth flow: account linking, needsRegistration, and register with g
 
   const env = {
     DB: db,
+    // Google registration here has no Turnstile key; local bypass is explicit.
+    ALLOW_INSECURE_AUTH: '1',
     EMPLOYEE_PIN_PEPPER: 'test-pin-pepper-that-is-at-least-32-characters',
     APP_BASE_URL: 'https://app.example',
     GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com'

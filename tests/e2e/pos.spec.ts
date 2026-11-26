@@ -146,7 +146,7 @@ async function openRefundFor(page: Page, receiptNumber: string) {
 }
 
 async function screenshot(page: Page, name: string): Promise<void> {
-  await page.screenshot({ path: join(SCREENSHOT_DIR, `${name}.png`), fullPage: false });
+  await page.screenshot({ path: join(SCREENSHOT_DIR, `${name}.png`), fullPage: false, timeout: 30_000 });
 }
 
 for (const language of LANGUAGES) {

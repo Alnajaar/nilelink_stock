@@ -35,6 +35,7 @@ export type Permission =
   | 'workforce.approve'
   | 'workforce.export'
   | 'workforce.payroll'
+  | 'workforce.schedule'
   | 'team.view'
   | 'team.manage'
   | 'team.verify'
@@ -82,6 +83,7 @@ export const PERMISSION_MATRIX: Record<Permission, ApiRole[]> = {
   'workforce.approve': MANAGER_LEVEL.concat(OWNER_LEVEL),
   'workforce.export': MANAGER_LEVEL.concat(OWNER_LEVEL),
   'workforce.payroll': OWNER_LEVEL,
+  'workforce.schedule': MANAGER_LEVEL.concat(OWNER_LEVEL),
   'team.view': MANAGER_LEVEL.concat(OWNER_LEVEL),
   'team.manage': OWNER_LEVEL,
   'team.verify': MANAGER_LEVEL.concat(OWNER_LEVEL),
@@ -155,9 +157,15 @@ export const API_ROUTE_RULES: ApiRouteRule[] = [
 
   { methods: ['GET'], pattern: /^\/api\/inventory$/, permission: 'stock.view' },
   { methods: ['PUT'], pattern: /^\/api\/inventory$/, permission: 'stock.catalog' },
+  { methods: ['GET'], pattern: /^\/api\/inventory\/catalog\/(search|lookup|batches)$/, permission: 'stock.view' },
+  { methods: ['POST'], pattern: /^\/api\/inventory\/catalog\/bulk$/, permission: 'stock.catalog' },
+  { methods: ['POST'], pattern: /^\/api\/inventory\/catalog\/receiving$/, permission: 'stock.in' },
+  { methods: ['GET'], pattern: /^\/api\/inventory\/catalog\/(variance|price-history)$/, permission: 'stock.reports' },
+  { methods: ['POST'], pattern: /^\/api\/inventory\/catalog\/variance$/, permission: 'stock.count' },
   { methods: ['POST'], pattern: /^\/api\/sync$/, permission: 'stock.take' },
 
   { methods: ['GET'], pattern: /^\/api\/workforce\/my-time$/, permission: 'workforce.viewOwn' },
+  { methods: ['GET'], pattern: /^\/api\/workforce\/my-time\/history$/, permission: 'workforce.viewOwn' },
   { methods: ['POST'], pattern: /^\/api\/workforce\/clock$/, permission: 'workforce.viewOwn' },
   { methods: ['POST'], pattern: /^\/api\/workforce\/overtime\/request$/, permission: 'workforce.viewOwn' },
   { methods: ['GET'], pattern: /^\/api\/workforce\/employees$/, permission: 'team.view' },
@@ -166,10 +174,20 @@ export const API_ROUTE_RULES: ApiRouteRule[] = [
   { methods: ['POST'], pattern: /^\/api\/workforce\/employees\/[^/]+\/pin$/, permission: 'team.manage' },
   { methods: ['GET', 'POST'], pattern: /^\/api\/workforce\/employees\/[^/]+\/verification$/, permission: 'team.verify' },
   { methods: ['GET'], pattern: /^\/api\/workforce\/time-entries$/, permission: 'workforce.viewAll' },
+  { methods: ['GET'], pattern: /^\/api\/workforce\/time-entries\/[^/]+\/audit$/, permission: 'workforce.viewAll' },
   { methods: ['PATCH'], pattern: /^\/api\/workforce\/time-entries\/[^/]+$/, permission: 'workforce.approve' },
   { methods: ['POST'], pattern: /^\/api\/workforce\/timesheets\/approve$/, permission: 'workforce.approve' },
   { methods: ['POST'], pattern: /^\/api\/workforce\/overtime\/review$/, permission: 'workforce.approve' },
   { methods: ['GET'], pattern: /^\/api\/workforce\/payroll\/export$/, permission: 'workforce.payroll' },
+  { methods: ['GET'], pattern: /^\/api\/workforce\/schedules$/, permission: 'workforce.viewOwn' },
+  { methods: ['POST'], pattern: /^\/api\/workforce\/schedules$/, permission: 'workforce.schedule' },
+  { methods: ['PATCH', 'DELETE'], pattern: /^\/api\/workforce\/schedules\/[^/]+$/, permission: 'workforce.schedule' },
+  { methods: ['GET', 'POST'], pattern: /^\/api\/workforce\/shift-swaps$/, permission: 'workforce.viewOwn' },
+  { methods: ['POST'], pattern: /^\/api\/workforce\/shift-swaps\/[^/]+\/review$/, permission: 'workforce.schedule' },
+  { methods: ['GET'], pattern: /^\/api\/workforce\/time-reviews$/, permission: 'workforce.viewAll' },
+  { methods: ['GET'], pattern: /^\/api\/workforce\/my-time-reviews$/, permission: 'workforce.viewOwn' },
+  { methods: ['POST'], pattern: /^\/api\/workforce\/time-reviews$/, permission: 'workforce.viewOwn' },
+  { methods: ['POST'], pattern: /^\/api\/workforce\/time-reviews\/[^/]+\/review$/, permission: 'workforce.approve' },
   { methods: ['GET', 'POST'], pattern: /^\/api\/workforce\/invites/, permission: 'team.invite' },
   { methods: ['DELETE'], pattern: /^\/api\/workforce\/invites\/[^/]+$/, permission: 'team.invite' },
 

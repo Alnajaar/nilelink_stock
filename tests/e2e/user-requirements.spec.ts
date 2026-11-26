@@ -1,4 +1,8 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
+
+const LANDING_SCREENSHOT_DIR = join(process.cwd(), 'test-results', 'landing-default-copy-screens');
 
 test.describe('User Requirements Verification on Localhost', () => {
 
@@ -27,6 +31,14 @@ test.describe('User Requirements Verification on Localhost', () => {
     // Plan cards have Arabic badges and names
     const singleShopBadge = await page.locator('text=مقهى واحد').first();
     await expect(singleShopBadge).toBeVisible();
+
+    mkdirSync(LANDING_SCREENSHOT_DIR, { recursive: true });
+    await page.evaluate(() => document.fonts.ready.then(() => undefined)).catch(() => undefined);
+    await page.screenshot({
+      path: join(LANDING_SCREENSHOT_DIR, 'landing-arabic-default.png'),
+      fullPage: false,
+      animations: 'disabled'
+    });
   });
 
   test('2. Team invite link opens PIN / Invite screen, NOT the landing page', async ({ page, baseURL }) => {

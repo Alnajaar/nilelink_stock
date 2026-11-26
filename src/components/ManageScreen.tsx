@@ -18,13 +18,15 @@ import {
   Sparkles,
   MapPin,
   QrCode,
-  Printer
+  Printer,
+  ImagePlus
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { StockItem, Employee, Supplier, ShiftSchedule, CafeTenant, TenantWelcome } from '../types/stock';
 import { useI18n } from '../i18n/I18nProvider';
 import { InvitesPanel } from './InvitesPanel';
-import { getBusinessTypeCopyKey } from '../businessTypes';
+import { getBusinessType, getBusinessTypeCopyKey } from '../businessTypes';
+import { createItemImage, ItemImageError } from '../services/itemImage';
 
 interface ManageScreenProps {
   items: StockItem[];
@@ -38,6 +40,7 @@ interface ManageScreenProps {
   canManageStore: boolean;
   onOpenAddItem: () => void;
   onDeleteItem: (itemId: string) => void;
+  onSaveItemImage: (itemId: string, imageUrl?: string) => void;
   onSaveSchedules: (schedules: ShiftSchedule[]) => void;
   onSaveStoreProfile: (updates: Partial<CafeTenant>) => Promise<void>;
   onSaveWelcome: (welcome: TenantWelcome) => Promise<void>;
@@ -78,6 +81,7 @@ export const ManageScreen: React.FC<ManageScreenProps> = ({
   canManageStore,
   onOpenAddItem,
   onDeleteItem,
+  onSaveItemImage,
   onSaveSchedules,
   onSaveStoreProfile,
   onSaveWelcome,
@@ -242,6 +246,20 @@ export const ManageScreen: React.FC<ManageScreenProps> = ({
     reader.readAsDataURL(file);
   };
 
+  const handleItemImage = async (item: StockItem, file: File | undefined) => {
+    if (!file) return;
+    try {
+      onSaveItemImage(item.id, await createItemImage(file));
+    } catch (error) {
+      const code = error instanceof ItemImageError ? error.code : 'process';
+      const key = code === 'type' ? 'admin:settings.error.itemImageType'
+        : code === 'size' ? 'admin:settings.error.itemImageSize'
+          : code === 'decode' ? 'admin:settings.error.itemImageRead'
+            : 'admin:settings.error.itemImageProcess';
+      onShowToast(t(key), 'err');
+    }
+  };
+
   const submitPassword = async (event: React.FormEvent) => {
     event.preventDefault();
     if (passwordForm.next.length < 8) {
@@ -263,6 +281,7 @@ export const ManageScreen: React.FC<ManageScreenProps> = ({
 
   const lowStock = items.filter(i => i.currentStock <= i.minLevel);
   const activeEmployees = employees.filter(e => e.active);
+  const canEditItemImages = canManageStore && getBusinessType(tenant.businessType) === 'supermarket';
   const filteredItems = items
     .filter(i => i.name.toLowerCase().includes(itemQuery.trim().toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -603,20 +622,58 @@ export const ManageScreen: React.FC<ManageScreenProps> = ({
           ) : (
             filteredItems.map(item => (
               <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
-                <div className="min-w-0">
-                  <div className="font-semibold text-slate-900 truncate">{item.name}</div>
-                  <div className="text-slate-500 text-[11px]">
-                    {item.category} · {item.currentStock} {item.unit}
-                    {item.currentStock <= item.minLevel && <span className="ms-2 text-red-600 font-semibold">{t('admin:settings.badge.low')}</span>}
+                <div className="flex min-w-0 items-center gap-2.5">
+                  {canEditItemImages && item.imageUrl && (
+                    <img
+                      src={item.imageUrl}
+                      alt={t('admin:settings.a11y.itemImage', { item: item.name })}
+                      data-testid={`item-image-${item.id}`}
+                      className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 object-cover"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 truncate">{item.name}</div>
+                    <div className="text-slate-500 text-[11px]">
+                      {item.category} · {item.currentStock} {item.unit}
+                      {item.currentStock <= item.minLevel && <span className="ms-2 text-red-600 font-semibold">{t('admin:settings.badge.low')}</span>}
+                    </div>
                   </div>
                 </div>
-                <button
-                  onClick={() => removeItem(item)}
-                  className="shrink-0 h-8 w-8 rounded-lg border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 flex items-center justify-center transition-colors"
-                  title={t('admin:settings.action.removeItem')}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  {canEditItemImages && (
+                    <>
+                      <label
+                        className="h-8 w-8 rounded-lg border border-slate-200 text-slate-500 hover:text-emerald-600 hover:border-emerald-200 flex items-center justify-center transition-colors cursor-pointer"
+                        title={t('admin:settings.action.addItemImage')}
+                      >
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+                          data-testid={`item-image-input-${item.id}`}
+                          className="hidden"
+                          onChange={event => void handleItemImage(item, event.target.files?.[0])}
+                        />
+                      </label>
+                      {item.imageUrl && (
+                        <button
+                          onClick={() => onSaveItemImage(item.id, undefined)}
+                          className="h-8 rounded-lg border border-slate-200 px-2 text-[11px] text-slate-500 hover:text-red-600 hover:border-red-200"
+                          title={t('admin:settings.action.removeItemImage')}
+                        >
+                          {t('admin:settings.action.removeItemImage')}
+                        </button>
+                      )}
+                    </>
+                  )}
+                  <button
+                    onClick={() => removeItem(item)}
+                    className="shrink-0 h-8 w-8 rounded-lg border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 flex items-center justify-center transition-colors"
+                    title={t('admin:settings.action.removeItem')}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))
           )}

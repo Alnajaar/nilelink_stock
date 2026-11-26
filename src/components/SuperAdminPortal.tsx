@@ -44,7 +44,7 @@ interface SuperAdminPortalProps {
   publicContent: PublicSiteContent;
   onLoadPublicContentDraft: () => Promise<PublicSiteContent>;
   onSavePublicContent: (content: PublicSiteContent, publish: boolean) => Promise<void>;
-  onChangePassword: (currentPassword: string, newPassword: string, totp: string) => Promise<void>;
+  onChangePassword: (currentPassword: string, newPassword: string, pin: string, totp: string) => Promise<void>;
   onSelectCafe: (tenant: CafeTenant) => void;
   onShowToast: (msg: string, type?: 'ok' | 'err') => void;
   onGoToLanding?: () => void;
@@ -185,7 +185,8 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
-  const [passwordTotp, setPasswordTotp] = useState('');
+  const [passwordPin, setPasswordPin] = useState('');
+  const [passwordMfa, setPasswordMfa] = useState('');
   const [isSavingPassword, setIsSavingPassword] = useState(false);
 
   const loadContentDraft = useCallback(async () => {
@@ -620,11 +621,12 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
     }
     setIsSavingPassword(true);
     try {
-      await onChangePassword(currentPassword, newPassword, passwordTotp);
+      await onChangePassword(currentPassword, newPassword, passwordPin, passwordMfa);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmNewPassword('');
-      setPasswordTotp('');
+      setPasswordPin('');
+      setPasswordMfa('');
       onShowToast(t('superAdmin:toast.passwordUpdated'), 'ok');
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : t('superAdmin:toast.passwordChangeFailed'), 'err');
@@ -1308,8 +1310,14 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
             </label>
             <label className="block text-xs font-semibold text-slate-700">
               {t('superAdmin:security.pin')}
-              <input required inputMode="numeric" pattern="[0-9]{4,8}" minLength={4} maxLength={8}
-                value={passwordTotp} onChange={event => setPasswordTotp(event.target.value.replace(/\D/g, '').slice(0, 8))}
+              <input required inputMode="numeric" pattern="[0-9]{6,8}" minLength={6} maxLength={8}
+                value={passwordPin} onChange={event => setPasswordPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
+                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-mono tracking-[0.3em]" />
+            </label>
+            <label className="block text-xs font-semibold text-slate-700">
+              {t('superAdmin:security.totp')}
+              <input required inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6} autoComplete="one-time-code"
+                value={passwordMfa} onChange={event => setPasswordMfa(event.target.value.replace(/\D/g, '').slice(0, 6))}
                 className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-mono tracking-[0.3em]" />
             </label>
             <button disabled={isSavingPassword}

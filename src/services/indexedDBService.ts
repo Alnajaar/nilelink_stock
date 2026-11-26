@@ -6,9 +6,10 @@ import {
   StockCountRecord,
   PendingSyncAction
 } from '../types/stock';
+import type { PosOfflineCache, PosOutboxEntry } from '../types/pos';
 
 const DB_NAME = 'BarStockPro_PWA_DB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export interface StoredStockItem extends StockItem {
   cafeId: string;
@@ -101,6 +102,19 @@ export class IndexedDBService {
             // 7. Metadata / Key-Value config store
             if (!db.objectStoreNames.contains('meta_sync')) {
               db.createObjectStore('meta_sync', { keyPath: 'key' });
+            }
+
+            // 8. Durable POS/till outbox for offline sales
+            if (!db.objectStoreNames.contains('pos_outbox')) {
+              const posOutboxStore = db.createObjectStore('pos_outbox', { keyPath: 'id' });
+              posOutboxStore.createIndex('scope', 'scope', { unique: false });
+              posOutboxStore.createIndex('deviceSequence', 'deviceSequence', { unique: false });
+              posOutboxStore.createIndex('status', 'status', { unique: false });
+            }
+
+            // 9. Last-good POS catalog/settings snapshot for offline selling
+            if (!db.objectStoreNames.contains('pos_cache')) {
+              db.createObjectStore('pos_cache', { keyPath: 'key' });
             }
           };
 
@@ -299,6 +313,99 @@ export class IndexedDBService {
       store.delete(id);
     } catch (err) {
       console.warn('IndexedDB removeSyncAction error:', err);
+    }
+  }
+
+  // --- DURABLE POS OUTBOX & LAST-GOOD CATALOG ---
+
+  private static transactionDone(tx: IDBTransaction): Promise<void> {
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  private static posOutboxScope(entry: PosOutboxEntry): string {
+    return `${entry.tenantId}|${entry.branchId}|${entry.deviceId}`;
+  }
+
+  /** Replaces the durable entries for one till while leaving other devices alone. */
+  public static async replacePosOutbox(scope: string, entries: PosOutboxEntry[]): Promise<void> {
+    if (!this.isSupported()) return;
+    try {
+      const db = await this.getDB();
+      const tx = db.transaction('pos_outbox', 'readwrite');
+      const store = tx.objectStore('pos_outbox');
+      const existing = await new Promise<Array<PosOutboxEntry & { scope: string }>>((resolve, reject) => {
+        const request = store.index('scope').getAll(IDBKeyRange.only(scope));
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+      });
+      const kept = new Set(entries.map(entry => entry.id));
+      for (const entry of existing) {
+        if (!kept.has(entry.id)) store.delete(entry.id);
+      }
+      for (const entry of entries) {
+        store.put({ ...entry, scope });
+      }
+      await this.transactionDone(tx);
+    } catch (err) {
+      console.warn('IndexedDB replacePosOutbox error:', err);
+    }
+  }
+
+  public static async getPosOutbox(scopePrefix?: string): Promise<PosOutboxEntry[]> {
+    if (!this.isSupported()) return [];
+    try {
+      const db = await this.getDB();
+      const tx = db.transaction('pos_outbox', 'readonly');
+      const store = tx.objectStore('pos_outbox');
+      const records = await new Promise<Array<PosOutboxEntry & { scope: string }>>((resolve, reject) => {
+        const request = scopePrefix
+          ? store.index('scope').getAll(
+              IDBKeyRange.bound(scopePrefix, `${scopePrefix}\uffff`)
+            )
+          : store.getAll();
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+      });
+      return records.map(({ scope: _scope, ...entry }) => entry);
+    } catch (err) {
+      console.warn('IndexedDB getPosOutbox error:', err);
+      return [];
+    }
+  }
+
+  public static async savePosCache<T>(key: string, value: T): Promise<void> {
+    if (!this.isSupported()) return;
+    try {
+      const db = await this.getDB();
+      const tx = db.transaction('pos_cache', 'readwrite');
+      tx.objectStore('pos_cache').put({
+        key,
+        value,
+        capturedAt: new Date().toISOString()
+      });
+      await this.transactionDone(tx);
+    } catch (err) {
+      console.warn('IndexedDB savePosCache error:', err);
+    }
+  }
+
+  public static async getPosCache<T>(key: string): Promise<T | null> {
+    if (!this.isSupported()) return null;
+    try {
+      const db = await this.getDB();
+      const tx = db.transaction('pos_cache', 'readonly');
+      const request = tx.objectStore('pos_cache').get(key);
+      return await new Promise<T | null>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result?.value ?? null);
+        request.onerror = () => reject(request.error);
+      });
+    } catch (err) {
+      console.warn('IndexedDB getPosCache error:', err);
+      return null;
     }
   }
 

@@ -1,10 +1,12 @@
 import { handleAuthRequest } from './_lib/auth';
 import { handlePosRequest } from './_lib/pos';
+import { handleInventoryScaleRequest } from './_lib/inventoryScaleApi';
 import {
   AuthEnv,
   AuthenticatedUser,
   D1Database,
   HttpError,
+  devAuthBypassEnabled,
   hashPassword,
   id,
   json,
@@ -19,7 +21,8 @@ import {
   createSession,
   sha256,
   enforceLoginRateLimit,
-  normalizeErrorCode
+  normalizeErrorCode,
+  superAdminPinConfigured
 } from './_lib/security';
 import {
   AccessContext,
@@ -32,6 +35,7 @@ import {
   requireTenantAccess
 } from './_lib/entitlements';
 import { can, matchApiRouteRule } from '../../shared/permissions';
+import { isSafeItemImageUrl } from '../../shared/itemImage';
 import { checkPin, pinErrorCode } from '../../shared/pinPolicy';
 import {
   createLicenseCode,
@@ -58,6 +62,15 @@ import {
   startEmployeeVerification
 } from './_lib/employeeVerification';
 import { calculateDistanceMeters, isValidCoordinate } from '../../shared/geoMath';
+import {
+  computeScheduleMarkers,
+  parseClockSource,
+  resolveSchedule,
+  tenantCalendarDate,
+  CLOCK_SOURCES,
+  ScheduleRow
+} from './_lib/workforceHours';
+import { assertBranchAllowed, handleWorkforceHoursRequest } from './_lib/workforceHoursApi';
 
 interface Env extends AuthEnv {}
 
@@ -142,6 +155,9 @@ export async function onRequest(context: {
     const posResponse = await handlePosRequest(request, env, url);
     if (posResponse) return posResponse;
 
+    const inventoryScaleResponse = await handleInventoryScaleRequest(request, env, url);
+    if (inventoryScaleResponse) return inventoryScaleResponse;
+
     // Central role gate. Every route listed in the shared permission matrix is
     // checked here, before the handler runs, so a route can never be reached by
     // the wrong role even if a handler forgets its own check.
@@ -169,20 +185,36 @@ export async function onRequest(context: {
           error: error instanceof Error ? error.message : 'Unknown error'
         });
       }
+      const devBypass = devAuthBypassEnabled(env);
+      const mailConfigured = emailDeliveryConfigured(env);
+      const captchaConfigured = Boolean(env.TURNSTILE_SECRET_KEY && env.TURNSTILE_SITE_KEY);
+      const mfaConfigured = Boolean(env.BOOTSTRAP_ADMIN_TOTP_SECRET);
+      const licenseSigningConfigured = Boolean(env.LICENSE_SIGNING_SECRET && env.LICENSE_SIGNING_SECRET.length >= 32);
       const posSessionConfigured = Boolean(env.POS_SESSION_SECRET && env.POS_SESSION_SECRET.length >= 32);
       const authConfigured = Boolean(
         env.BOOTSTRAP_ADMIN_EMAIL && env.BOOTSTRAP_ADMIN_TOKEN && env.BOOTSTRAP_ADMIN_TOKEN.length >= 32 &&
-        env.SUPER_ADMIN_PIN && env.SUPER_ADMIN_PIN.length >= 4 &&
+        superAdminPinConfigured(env) &&
         env.EMPLOYEE_PIN_PEPPER && env.EMPLOYEE_PIN_PEPPER.length >= 32 &&
         posSessionConfigured
       );
-      const ready = Boolean(env.DB) && databaseReady && authConfigured;
+      // A published worker must prove email, CAPTCHA, MFA and licensing are
+      // usable; only a local dev process may claim readiness without them.
+      const registrationReady = devBypass || (mailConfigured && captchaConfigured);
+      const superAdminMfaReady = devBypass || mfaConfigured;
+      const ready = Boolean(env.DB) && databaseReady && authConfigured && registrationReady &&
+        superAdminMfaReady && (devBypass || licenseSigningConfigured);
       return json({
         status: ready ? 'ready' : 'degraded',
         databaseConfigured: Boolean(env.DB),
         databaseReady,
         authConfigured,
         posSessionConfigured,
+        mailConfigured,
+        captchaConfigured,
+        registrationReady,
+        superAdminMfaReady,
+        licenseSigningConfigured,
+        devAuthBypass: devBypass,
         timestamp: new Date().toISOString()
       }, ready ? 200 : 503);
     }
@@ -1758,8 +1790,8 @@ function validateInventoryItem(value: unknown): InventoryItemRecord {
       throw new HttpError(400, 'invalid_inventory_field', { field });
     }
   }
-  const imageUrl = optionalText('imageUrl', 2_048);
-  if (imageUrl && !imageUrl.startsWith('/') && !/^https:\/\//i.test(imageUrl)) {
+  const imageUrl = optionalText('imageUrl', 400_000);
+  if (imageUrl && !isSafeItemImageUrl(imageUrl)) {
     throw new HttpError(400, 'invalid_inventory_field', { field: 'imageUrl' });
   }
   const taxRateBps = minorAmount('taxRateBps');
@@ -2091,6 +2123,8 @@ async function resolveInventoryMovements(
 async function workforceRequest(request: Request, env: Env, url: URL): Promise<Response> {
   const user = await requireSession(request, env);
   const db = requireDatabase(env);
+  const hoursResponse = await handleWorkforceHoursRequest(request, env, url, user, db);
+  if (hoursResponse) return hoursResponse;
   const employeePath = url.pathname.match(/^\/api\/workforce\/employees\/([^/]+)$/);
   if (url.pathname === '/api/workforce/my-time' && request.method === 'GET') {
     if (!user.tenantId || !user.employeeId || user.role === 'platform_admin') {
@@ -2100,6 +2134,9 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     const entry = await db.prepare(
       `SELECT id, clock_in AS clockIn, break_minutes AS breakMinutes,
         break_started_at AS breakStartedAt, status,
+        clock_source AS clockSource, schedule_id AS scheduleId,
+        scheduled_start AS scheduledStart, scheduled_end AS scheduledEnd,
+        late_minutes AS lateMinutes, early_minutes AS earlyMinutes,
         overtime_minutes AS overtimeMinutes, overtime_status AS overtimeStatus,
         overtime_requested_at AS overtimeRequestedAt
        FROM time_entries WHERE tenant_id = ? AND employee_id = ? AND clock_out IS NULL`
@@ -2316,8 +2353,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     if (!isDate(from) || !isDate(to) || from! > to! || daysBetween(from!, to!) > 366) {
       throw new HttpError(400, 'invalid_date_range');
     }
-    const { results } = await db.prepare(
-      `SELECT te.id, te.employee_id AS employeeId, e.name AS employeeName, te.branch_id AS branchId, te.clock_in AS clockIn,
+    const entrySelect = `SELECT te.id, te.employee_id AS employeeId, e.name AS employeeName, te.branch_id AS branchId, te.clock_in AS clockIn,
         te.clock_out AS clockOut, te.break_minutes AS breakMinutes, te.notes, te.status,
         te.approved_by AS approvedBy, te.approved_at AS approvedAt,
         te.overtime_minutes AS overtimeMinutes, te.overtime_status AS overtimeStatus,
@@ -2328,12 +2364,39 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
         COALESCE(te.pay_period, e.pay_period) AS payPeriod,
         COALESCE(te.currency, e.currency) AS currency,
         te.clock_in_lat AS clockInLat, te.clock_in_lng AS clockInLng,
-        te.clock_in_distance_meters AS clockInDistanceMeters
+        te.clock_in_distance_meters AS clockInDistanceMeters,
+        te.clock_source AS clockSource, te.schedule_id AS scheduleId,
+        te.scheduled_start AS scheduledStart, te.scheduled_end AS scheduledEnd,
+        te.late_minutes AS lateMinutes, te.early_minutes AS earlyMinutes,
+        (SELECT r.status FROM workforce_time_reviews r
+          WHERE r.tenant_id = te.tenant_id AND r.entry_id = te.id
+          ORDER BY r.created_at DESC LIMIT 1) AS reviewStatus
        FROM time_entries te JOIN employees e ON e.id = te.employee_id AND e.tenant_id = te.tenant_id
-       WHERE te.tenant_id = ? AND te.clock_in >= ? AND te.clock_in < ?
+       WHERE te.tenant_id = ? AND te.clock_in >= ? AND te.clock_in < ?`;
+    const where: string[] = [];
+    const bindings: string[] = [tenantId, `${from}T00:00:00.000Z`, `${shiftDate(to!, 1)}T00:00:00.000Z`];
+    const hoursContext = await tenantHoursContext(db, tenantId);
+    if (hoursContext.businessType === 'supermarket') {
+      const requestedBranch = url.searchParams.get('branchId');
+      if (requestedBranch) {
+        const branchId = optionalId(requestedBranch);
+        await assertBranchAllowed(db, user, tenantId, branchId);
+        where.push('te.branch_id = ?');
+        bindings.push(branchId || '');
+      } else if (user.role !== 'owner' && user.role !== 'admin' && user.role !== 'platform_admin') {
+        const ownBranch = await employeeBranchId(db, user);
+        if (ownBranch) {
+          where.push('te.branch_id = ?');
+          bindings.push(ownBranch);
+        } else {
+          where.push('te.branch_id IS NULL');
+        }
+      }
+    }
+    const { results } = await db.prepare(
+      `${entrySelect} ${where.length ? `AND ${where.join(' AND ')}` : ''}
        ORDER BY te.clock_in DESC LIMIT 1000`
-    ).bind(tenantId, `${from}T00:00:00.000Z`, `${shiftDate(to!, 1)}T00:00:00.000Z`)
-      .all<Record<string, unknown>>();
+    ).bind(...bindings).all<Record<string, unknown>>();
     const mayViewPay = user.role === 'platform_admin' || user.role === 'owner' || user.role === 'admin';
     return json({
       success: true,
@@ -2365,7 +2428,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
   }
   if (url.pathname === '/api/workforce/clock' && request.method === 'POST') {
     requireSameOrigin(request);
-    const body = await readJson<{ tenantId?: unknown; action?: unknown; branchId?: unknown; breakMinutes?: unknown; notes?: unknown }>(request);
+    const body = await readJson<{ tenantId?: unknown; action?: unknown; branchId?: unknown; breakMinutes?: unknown; notes?: unknown; source?: unknown }>(request);
     if (user.role === 'platform_admin' || !user.tenantId || !user.employeeId || body.tenantId !== user.tenantId) {
       throw new HttpError(403, 'tenant_scope_mismatch');
     }
@@ -2375,7 +2438,8 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     }
     const active = await db.prepare(
       `SELECT id, clock_in AS clockIn, clock_out AS clockOut, break_started_at AS breakStartedAt,
-              break_minutes AS breakMinutes, status
+              break_minutes AS breakMinutes, status, branch_id AS branchId,
+              schedule_id AS scheduleId, scheduled_start AS scheduledStart, scheduled_end AS scheduledEnd
        FROM time_entries WHERE tenant_id = ? AND employee_id = ? AND clock_out IS NULL`
     ).bind(user.tenantId, user.employeeId).first<Record<string, unknown>>();
     const now = new Date();
@@ -2413,17 +2477,41 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
         }
       }
 
+      const tenantHours = await tenantHoursContext(db, user.tenantId);
+      let markers = { scheduleId: null as string | null, scheduledStart: null as string | null, scheduledEnd: null as string | null, lateMinutes: 0, earlyMinutes: 0 };
+      if (tenantHours.businessType === 'supermarket') {
+        const localDate = tenantCalendarDate(now, tenantHours.timeZone);
+        const branchId = optionalId(body.branchId) || await employeeBranchId(db, user);
+        const { results: schedules } = await db.prepare(
+          `SELECT id, tenant_id AS tenant_id, branch_id AS branch_id, employee_id AS employee_id,
+                  name, days_json AS days_json, start_time AS start_time, end_time AS end_time,
+                  active, effective_date AS effective_date
+           FROM workforce_schedules
+           WHERE tenant_id = ? AND active = 1
+             AND (employee_id IS NULL OR employee_id = ?)
+             AND (branch_id IS NULL OR branch_id = ?)
+             AND (effective_date IS NULL OR effective_date = ?)`
+        ).bind(user.tenantId, user.employeeId, branchId, localDate).all<ScheduleRow>();
+        const chosen = resolveSchedule(schedules, user.employeeId, branchId, localDate);
+        markers = computeScheduleMarkers(chosen, stamp, null, localDate, tenantHours.timeZone);
+      }
+
       const entryId = id();
       await db.prepare(
         `INSERT INTO time_entries
          (id, tenant_id, employee_id, branch_id, clock_in, status, created_at, updated_at,
           pay_type, pay_rate_minor, pay_period, currency,
-          clock_in_lat, clock_in_lng, clock_in_distance_meters)
+          clock_in_lat, clock_in_lng, clock_in_distance_meters,
+          clock_source, schedule_id, scheduled_start, scheduled_end, late_minutes, early_minutes)
          SELECT ?, e.tenant_id, e.id, ?, ?, 'open', ?, ?, e.pay_type, e.pay_rate_minor, e.pay_period, e.currency,
-                ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?, ?, ?
          FROM employees e
          WHERE e.tenant_id = ? AND e.id = ? AND e.active = 1`
-      ).bind(entryId, optionalId(body.branchId), stamp, stamp, stamp, clientLat, clientLng, distanceMeters, user.tenantId, user.employeeId).run();
+      ).bind(
+        entryId, optionalId(body.branchId), stamp, stamp, stamp, clientLat, clientLng, distanceMeters,
+        parseClockSource(body.source), markers.scheduleId, markers.scheduledStart, markers.scheduledEnd,
+        markers.lateMinutes, markers.earlyMinutes, user.tenantId, user.employeeId
+      ).run();
       const createdEntry = await db.prepare(
         'SELECT id FROM time_entries WHERE id = ? AND tenant_id = ?'
       ).bind(entryId, user.tenantId).first<{ id: string }>();
@@ -2451,12 +2539,35 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     }
     if (active.breakStartedAt) throw new HttpError(409, 'break_must_end_first');
     const notes = typeof body.notes === 'string' ? body.notes.slice(0, 500) : '';
+    let earlyMinutes = 0;
+    const tenantHours = await tenantHoursContext(db, user.tenantId);
+    if (tenantHours.businessType === 'supermarket') {
+      if (typeof active.scheduledEnd === 'string') {
+        earlyMinutes = Math.max(0, Math.floor((Date.parse(active.scheduledEnd) - now.getTime()) / 60_000));
+      } else {
+        const localDate = tenantCalendarDate(new Date(String(active.clockIn)), tenantHours.timeZone);
+        const branchId = typeof active.branchId === 'string' ? active.branchId : await employeeBranchId(db, user);
+        const { results: schedules } = await db.prepare(
+          `SELECT id, tenant_id AS tenant_id, branch_id AS branch_id, employee_id AS employee_id,
+                  name, days_json AS days_json, start_time AS start_time, end_time AS end_time,
+                  active, effective_date AS effective_date
+           FROM workforce_schedules
+           WHERE tenant_id = ? AND active = 1
+             AND (employee_id IS NULL OR employee_id = ?)
+             AND (branch_id IS NULL OR branch_id = ?)
+             AND (effective_date IS NULL OR effective_date = ?)`
+        ).bind(user.tenantId, user.employeeId, branchId, localDate).all<ScheduleRow>();
+        const chosen = resolveSchedule(schedules, user.employeeId, branchId, localDate);
+        const markers = computeScheduleMarkers(chosen, String(active.clockIn), stamp, localDate, tenantHours.timeZone);
+        earlyMinutes = markers.earlyMinutes;
+      }
+    }
     await db.prepare(
-      `UPDATE time_entries SET clock_out = ?, notes = ?, status = 'submitted', updated_at = ?
+      `UPDATE time_entries SET clock_out = ?, notes = ?, status = 'submitted', early_minutes = ?, updated_at = ?
        WHERE id = ? AND tenant_id = ? AND clock_out IS NULL`
-    ).bind(stamp, notes, stamp, active.id, user.tenantId).run();
-    await audit(db, user.id, user.tenantId, 'time.clock_out', 'time_entry', String(active.id), { at: stamp });
-    return json({ success: true, action: body.action, entryId: active.id, timestamp: stamp });
+    ).bind(stamp, notes, earlyMinutes, stamp, active.id, user.tenantId).run();
+    await audit(db, user.id, user.tenantId, 'time.clock_out', 'time_entry', String(active.id), { at: stamp, earlyMinutes });
+    return json({ success: true, action: body.action, entryId: active.id, timestamp: stamp, earlyMinutes });
   }
   if (url.pathname === '/api/workforce/overtime/request' && request.method === 'POST') {
     requireSameOrigin(request);
@@ -2571,21 +2682,26 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     if (!tenantId || !isDate(from) || !isDate(to) || from > to || daysBetween(from, to) > 366) {
       throw new HttpError(400, 'invalid_date_range');
     }
-    const { access } = await requireTenantAccess(request, env, tenantId, ['owner', 'admin'], { allowReadOnly: true });
+    const { access, user: actor } = await requireTenantAccess(request, env, tenantId, ['owner', 'admin'], { allowReadOnly: true });
     assertFeature(access.entitlements, 'reports', access.planName);
+    const hoursContext = await tenantHoursContext(db, tenantId);
+    const requestedBranch = url.searchParams.get('branchId');
+    const branchClause = hoursContext.businessType === 'supermarket' && requestedBranch ? ' AND te.branch_id = ?' : '';
+    const exportBindings = [tenantId, `${from}T00:00:00.000Z`, `${shiftDate(to, 1)}T00:00:00.000Z`];
+    if (branchClause) exportBindings.push(optionalId(requestedBranch) || '');
     const { results } = await db.prepare(
       `SELECT e.name, e.role, COALESCE(te.pay_type, e.pay_type) AS payType,
         COALESCE(te.pay_rate_minor, e.pay_rate_minor) AS payRateMinor,
         COALESCE(te.pay_period, e.pay_period) AS payPeriod, COALESCE(te.currency, e.currency) AS currency,
         te.clock_in AS clockIn, te.clock_out AS clockOut,
         te.break_minutes AS breakMinutes, te.status,
-        te.overtime_minutes AS overtimeMinutes, te.overtime_status AS overtimeStatus
+        te.overtime_minutes AS overtimeMinutes, te.overtime_status AS overtimeStatus,
+        te.clock_source AS clockSource, te.late_minutes AS lateMinutes, te.early_minutes AS earlyMinutes
        FROM time_entries te JOIN employees e ON e.id = te.employee_id AND e.tenant_id = te.tenant_id
-       WHERE te.tenant_id = ? AND te.clock_in >= ? AND te.clock_in < ? AND te.status = 'approved'
+       WHERE te.tenant_id = ? AND te.clock_in >= ? AND te.clock_in < ? AND te.status = 'approved'${branchClause}
        ORDER BY e.name, te.clock_in LIMIT 5000`
-    ).bind(tenantId, `${from}T00:00:00.000Z`, `${shiftDate(to, 1)}T00:00:00.000Z`)
-      .all<Record<string, unknown>>();
-    const rows: (string | number | null)[][] = [['Employee', 'Role', 'Clock in (UTC)', 'Clock out (UTC)', 'Break minutes', 'Regular hours', 'Overtime hours', 'Hours', 'Pay type', 'Configured rate (minor units)', 'Gross pay (minor units)', 'Currency']];
+    ).bind(...exportBindings).all<Record<string, unknown>>();
+    const rows: (string | number | null)[][] = [['Employee', 'Role', 'Clock in (UTC)', 'Clock out (UTC)', 'Break minutes', 'Regular hours', 'Overtime hours', 'Hours', 'Clock source', 'Late minutes', 'Early minutes', 'Pay type', 'Configured rate (minor units)', 'Gross pay (minor units)', 'Currency']];
     for (const entry of results) {
       const duration = entry.clockOut
         ? Math.max(0, Date.parse(String(entry.clockOut)) - Date.parse(String(entry.clockIn)) - Number(entry.breakMinutes) * 60_000)
@@ -2599,10 +2715,13 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       rows.push([
         String(entry.name || ''), String(entry.role || ''), String(entry.clockIn || ''),
         entry.clockOut === null ? '' : String(entry.clockOut || ''), Number(entry.breakMinutes || 0),
-        regularHours, overtimeHours, hours, String(entry.payType || ''), Number(entry.payRateMinor || 0), grossMinor, String(entry.currency || '')
+        regularHours, overtimeHours, hours, String(entry.clockSource || ''), Number(entry.lateMinutes || 0),
+        Number(entry.earlyMinutes || 0), String(entry.payType || ''), Number(entry.payRateMinor || 0), grossMinor, String(entry.currency || '')
       ]);
     }
     const csv = rows.map(row => row.map(csvCell).join(',')).join('\r\n');
+    await audit(db, actor.id, tenantId, 'time.payroll_exported', 'tenant', tenantId,
+      { from, to, rows: results.length, branchId: requestedBranch || null });
     return new Response(csv, {
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
@@ -3039,6 +3158,20 @@ async function inviteRequest(request: Request, env: Env, url: URL): Promise<Resp
 
 async function assertTenantWritable(db: D1Database, tenantId: string): Promise<void> {
   assertWritable(await loadTenantAccess(db, tenantId));
+}
+
+async function tenantHoursContext(db: D1Database, tenantId: string): Promise<{ businessType: string | null; timeZone: string }> {
+  const row = await db.prepare(
+    'SELECT business_type AS businessType, timezone AS timeZone FROM tenants WHERE id = ?'
+  ).bind(tenantId).first<{ businessType: string | null; timeZone: string | null }>();
+  return { businessType: row?.businessType ?? null, timeZone: row?.timeZone || 'UTC' };
+}
+
+async function employeeBranchId(db: D1Database, user: AuthenticatedUser): Promise<string | null> {
+  const row = await db.prepare(
+    'SELECT branch_id AS branchId FROM employees WHERE tenant_id = ? AND id = ? LIMIT 1'
+  ).bind(user.tenantId || '', user.employeeId || user.id).first<{ branchId: string | null }>();
+  return row?.branchId ?? null;
 }
 
 function safeJson(raw: string | null | undefined): unknown {

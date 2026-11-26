@@ -8,23 +8,31 @@ deployment: Pages Functions are in the repository-root `functions/` directory,
 not inside `dist/`. Deploy from the project root so Wrangler packages the
 functions together with the static output.
 
-The repeatable release command is:
+The reviewed release path is the manual `Deploy to Cloudflare Pages` workflow in
+`.github/workflows/deploy.yml`. Dispatch it with branch `preview` or `main`.
+Configure the matching GitHub environment (`preview` or `production`) with
+required reviewers plus the Cloudflare account/API-token secrets. The workflow
+runs `predeploy` without secrets, then deploys with `--commit-hash` recorded.
+A GitHub push never triggers it.
+
+The local equivalent is:
 
 ```powershell
 npm run deploy -- --confirm main
 ```
 
 The explicit `--confirm <branch>` argument is required. The script prints the
-equivalent Wrangler command. npm runs `predeploy` as a lifecycle hook in the
-same command invocation and starts the deployment script only if every local
-gate passes. It will not deploy without the confirmation argument. Run it from
-the intended release checkout and confirm the branch and Pages project before
-proceeding.
+equivalent Wrangler command, refuses a dirty checkout, records `git rev-parse
+HEAD`, and npm runs `predeploy` as a lifecycle hook in the same command
+invocation. It starts Wrangler only if every local gate passes. It will not
+deploy without the confirmation argument. Run it from the intended clean release
+checkout and confirm the branch and Pages project before proceeding.
 
 The pre-deploy gate fails if any required command cannot start or exits
-nonzero: TypeScript, unit/API tests, i18n, migrations, real-workerd HTTP,
-Playwright POS, release build, local Pages/D1 route verification, or dist
-security scan. `npm run release:build` verifies the generated manifests,
+nonzero: full dependency audit, TypeScript, ESLint, unit/API tests, i18n
+coverage and source-key scan, migrations, real-workerd HTTP, POS till/inventory/
+dashboard performance harnesses, the full Playwright suite, release build, local
+Pages/D1 route verification, or dist security scan. `npm run release:build` verifies the generated manifests,
 hashed assets, `_headers`, `_routes.json`, `dist/sw.js`, registration of
 `/sw.js`, and root `functions/` source. The route configuration includes
 `/api/*` for Functions while allowing static SPA fallback elsewhere.
@@ -45,7 +53,7 @@ must never fall back to the HTML app shell. SPA paths must return the app shell.
 ## Migrations (order matters)
 
 Apply migrations in filename order, `0001_core.sql` through
-`0020_pos_settings_admin.sql`. The full ordered list is:
+`0030_landing_default_copy_sync.sql`. The full ordered list is:
 
 ```text
 0001_core.sql
@@ -68,7 +76,20 @@ Apply migrations in filename order, `0001_core.sql` through
 0018_pos_tax_on_discounted_base.sql
 0019_pos_refund_tax.sql
 0020_pos_settings_admin.sql
+0021_shift_geofence.sql
+0022_tenant_business_type.sql
+0023_preview_schema_reconciliation.sql
+0024_password_reset.sql
+0025_google_oauth.sql
+0026_pos_dashboard_indices.sql
+0027_pos_sales_history.sql
+0028_workforce_hours.sql
+0029_inventory_scale.sql
+0030_landing_default_copy_sync.sql
 ```
+
+The release-route manifest in `docs/RELEASE-AUDIT.md` must match this list;
+`npm test` and `npm run release:verify-local` both fail on drift.
 
 To inspect applied migration state on remote D1, this is a read-only command;
 do not confuse it with `migrations apply`:
@@ -77,8 +98,10 @@ do not confuse it with `migrations apply`:
 npx wrangler d1 migrations list nilelink-stock-production --remote
 ```
 
-No remote migration command is part of `predeploy`. Apply migrations only in a
-separately approved release step, after a verified backup and restore plan.
+No remote migration command is part of `predeploy`. The deploy workflow applies
+remote migrations only when its `apply_migrations` input is explicitly selected
+in an approved dispatch; otherwise apply them only in a separately approved
+release step, after a verified backup and restore plan.
 
 | # | File | Adds |
 |---|------|------|
@@ -88,6 +111,16 @@ separately approved release step, after a verified backup and restore plan.
 | 0018 | `pos_tax_on_discounted_base.sql` | `pos_settings.tax_on_discounted_base` |
 | 0019 | `pos_refund_tax.sql` | `pos_refunds.tax_minor`, `pos_refund_items.tax_minor` + backfill (drops and restores the append-only trigger while it backfills) |
 | 0020 | `pos_settings_admin.sql` | `pos_settings.receipt_paper`, `receipt_footer`, `tax_number` |
+| 0021 | `shift_geofence.sql` | tenant location/radius settings and clock-in coordinates/distance |
+| 0022 | `tenant_business_type.sql` | `tenants.business_type` with cafe/restaurant/supermarket values |
+| 0023 | `preview_schema_reconciliation.sql` | forward-only reconciliation of billing/licensing tables for preview parity |
+| 0024 | `password_reset.sql` | hashed, expiring password-reset tokens |
+| 0025 | `google_oauth.sql` | `users.google_id` and its partial unique index |
+| 0026 | `pos_dashboard_indices.sql` | dashboard and sale-item lookup indices |
+| 0027 | `pos_sales_history.sql` | customer/barcode sale-history columns and lookup indices |
+| 0028 | `workforce_hours.sql` | schedules, shifts, time reviews, swaps and hour-summary columns |
+| 0029 | `inventory_scale.sql` | inventory catalog search/product-code read model and sync triggers |
+| 0030 | `landing_default_copy_sync.sql` | one-time sync of known legacy landing defaults in draft and published content |
 
 Local rehearsal (safe, uses `.wrangler/state`):
 
@@ -138,7 +171,7 @@ contains names only, never values.**
 | `APP_BASE_URL` | Optional canonical URL for generated links |
 | `BOOTSTRAP_ADMIN_EMAIL` | Bootstrap platform administrator identity |
 | `BOOTSTRAP_ADMIN_TOKEN` | One-time bootstrap token |
-| `BOOTSTRAP_ADMIN_TOTP_SECRET` | Declared in types/docs; currently not consumed by runtime auth |
+| `BOOTSTRAP_ADMIN_TOTP_SECRET` | Required TOTP secret for Super Admin setup, login and password change |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Email Sending account |
 | `EMAIL_API_TOKEN` | Cloudflare Email Sending API token |
 | `EMPLOYEE_PIN_PEPPER` | HMAC lookup pepper for employee PINs (32+ characters) |
@@ -147,7 +180,7 @@ contains names only, never values.**
 | `POS_SESSION_SECRET` | HMAC key for POS session/manager override tokens (32+ characters) |
 | `RESEND_API_KEY` | Optional Resend provider API key |
 | `SESSION_TTL_HOURS` | Optional session lifetime configuration |
-| `SUPER_ADMIN_PIN` | Platform administrator PIN |
+| `SUPER_ADMIN_PIN` | Platform administrator PIN (6–8 digits, same format as login) |
 | `SUPPORT_EMAIL` | Optional support address |
 | `TURNSTILE_SECRET_KEY` | Turnstile verification secret |
 | `TURNSTILE_SITE_KEY` | Public Turnstile widget key |

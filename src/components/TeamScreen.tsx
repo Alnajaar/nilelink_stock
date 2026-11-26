@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Users, UserPlus, Trash2, Shield, Coffee, Pencil, Check, X, Mail, MailCheck, MailWarning, Send } from 'lucide-react';
 import { Employee, UserRole } from '../types/stock';
 import { useI18n } from '../i18n/I18nProvider';
-import { getBusinessTypeCopyKey } from '../businessTypes';
+import { getBusinessTypeCopyKey, isRetailPosTeamEnabled } from '../businessTypes';
 
 type PayPeriod = 'weekly' | 'biweekly' | 'semimonthly' | 'monthly' | 'annual';
 
@@ -59,6 +59,15 @@ export const TeamScreen: React.FC<TeamScreenProps> = ({
   const [sendingTo, setSendingTo] = useState<string | null>(null);
   const [error, setError] = useState('');
   const { t } = useI18n();
+  const isRetail = isRetailPosTeamEnabled(businessType);
+
+  const roleLabel = (role: UserRole) => {
+    if (isRetail && (role === 'staff' || role === 'teamlead' || role === 'manager')) {
+      return t(getBusinessTypeCopyKey(businessType, `team.role.${role}`));
+    }
+    if (role === 'teamlead') return t('people:team.badge.teamlead');
+    return role;
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -152,13 +161,19 @@ export const TeamScreen: React.FC<TeamScreenProps> = ({
             <Users className="w-5 h-5 text-amber-600" />
             <span>{t('people:team.screen.title')}</span>
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">{t('people:team.screen.subtitle')}</p>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {isRetail
+              ? t(getBusinessTypeCopyKey(businessType, 'team.screenSubtitle'))
+              : t('people:team.screen.subtitle')}
+          </p>
         </div>
 
         {canManage && (
           <button
             onClick={() => setIsAdding(!isAdding)}
-            className="h-11 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center gap-1.5 transition-colors shadow-xs self-start sm:self-auto"
+            className={`${isRetail
+              ? 'retail-primary'
+              : 'h-11 rounded-xl bg-slate-900 hover:bg-slate-800 text-white'} px-4 text-sm font-semibold flex items-center gap-1.5 transition-colors shadow-xs self-start sm:self-auto`}
           >
             <UserPlus className="w-4 h-4 text-amber-400" />
             <span>{isAdding ? t('people:team.button.cancel') : t('people:team.button.addMember')}</span>
@@ -173,6 +188,11 @@ export const TeamScreen: React.FC<TeamScreenProps> = ({
           className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4 animate-in fade-in-50 duration-150"
         >
           <h3 className="text-sm font-bold text-slate-900">{t('people:team.form.title')}</h3>
+          {isRetail && (
+            <p data-testid="team-pos-access-hint" className="retail-card rounded-lg px-3 py-2 text-[11px] text-emerald-900">
+              {t(getBusinessTypeCopyKey(businessType, 'team.posAccessHint'))}
+            </p>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -183,6 +203,7 @@ export const TeamScreen: React.FC<TeamScreenProps> = ({
                 type="text"
                 value={name}
                 onChange={e => setName(e.target.value)}
+                data-testid="team-name-input"
                 placeholder={t(getBusinessTypeCopyKey(businessType, 'team.namePlaceholder'))}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm text-slate-800 focus:outline-none focus:border-slate-800 min-h-[44px]"
                 required
@@ -202,6 +223,7 @@ export const TeamScreen: React.FC<TeamScreenProps> = ({
                 minLength={import.meta.env.DEV ? 4 : 6}
                 value={pin}
                 onChange={e => setPin(e.target.value.replace(/[^0-9]/g, ''))}
+                data-testid="team-pin-input"
                 placeholder={t('people:team.input.pinPlaceholder', { digits: import.meta.env.DEV ? '4–8' : '6–8' })}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm text-slate-800 focus:outline-none focus:border-slate-800 font-mono min-h-[44px]"
                 required
@@ -215,11 +237,12 @@ export const TeamScreen: React.FC<TeamScreenProps> = ({
               <select
                 value={role}
                 onChange={e => setRole(e.target.value as UserRole)}
+                data-testid="team-role-select"
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm text-slate-800 focus:outline-none focus:border-slate-800 min-h-[44px]"
               >
-                <option value="staff">{t('people:team.role.staff')}</option>
-                <option value="teamlead">{t('people:team.role.teamlead')}</option>
-                <option value="manager">{t('people:team.role.manager')}</option>
+                <option value="staff">{roleLabel('staff')}</option>
+                <option value="teamlead">{roleLabel('teamlead')}</option>
+                <option value="manager">{roleLabel('manager')}</option>
               </select>
             </div>
           </div>
@@ -273,6 +296,7 @@ export const TeamScreen: React.FC<TeamScreenProps> = ({
           <button
             type="submit"
             disabled={submitting}
+            data-testid="team-add-submit"
             className="w-full h-10 bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs rounded-xl transition-colors shadow-xs disabled:opacity-50"
           >
             {submitting ? t('people:team.button.saving') : t('people:team.button.createStaffProfile')}
@@ -324,7 +348,7 @@ export const TeamScreen: React.FC<TeamScreenProps> = ({
                           : 'bg-slate-100 text-slate-600'
                       }`}
                     >
-                      {emp.role === 'teamlead' ? t('people:team.badge.teamlead') : emp.role}
+                      <span data-testid={`team-role-${emp.id}`}>{roleLabel(emp.role)}</span>
                     </span>
                   </div>
                   <div className="text-xs text-slate-400 font-mono mt-0.5 flex items-center gap-2">

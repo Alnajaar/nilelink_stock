@@ -161,7 +161,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               return (
                 <button
                   key={item.id}
-                  data-testid={`nav-${item.id}`}
+                  data-testid={`nav-desktop-${item.id}`}
                   onClick={() => onSelectTab(item.id)}
                   className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
                     isActive
@@ -194,6 +194,7 @@ export const Navigation: React.FC<NavigationProps> = ({
             return (
               <button
                 key={item.id}
+                data-testid={`nav-mobile-${item.id}`}
                 onClick={() => {
                   setShowMobileMore(false);
                   onSelectTab(item.id);
@@ -219,6 +220,7 @@ export const Navigation: React.FC<NavigationProps> = ({
 
           {secondaryMobileTabs.length > 0 && (
             <button
+              data-testid="nav-more"
               onClick={() => setShowMobileMore(!showMobileMore)}
               className={`flex flex-col items-center justify-center py-1 rounded-lg min-h-[44px] ${
                 isCurrentInSecondary || showMobileMore
@@ -256,6 +258,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                 return (
                   <button
                     key={item.id}
+                    data-testid={`nav-drawer-${item.id}`}
                     onClick={() => {
                       onSelectTab(item.id);
                       setShowMobileMore(false);

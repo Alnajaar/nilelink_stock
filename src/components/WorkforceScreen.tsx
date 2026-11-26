@@ -7,12 +7,15 @@ import { Employee, ShiftSchedule } from '../types/stock';
 import { ApiService, WorkforceTimeEntry } from '../services/apiService';
 import { phaseFromMinutes, ShiftPhase } from '../services/shiftService';
 import { useI18n } from '../i18n/I18nProvider';
+import { isBusinessTypeEnabled } from '../businessTypes';
+import { SupermarketWorkforcePanel } from './SupermarketWorkforcePanel';
 
 interface WorkforceScreenProps {
   tenantId: string;
   user: Employee;
   cafeName?: string;
   schedules?: ShiftSchedule[];
+  businessType?: string | null;
   onShowToast: (message: string, type?: 'ok' | 'err') => void;
 }
 
@@ -49,7 +52,8 @@ function localDateTimeInput(value: string | null | undefined): string {
   return local.toISOString().slice(0, 16);
 }
 
-export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user, cafeName = 'Store', schedules = [], onShowToast }) => {
+export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user, cafeName = 'Store', schedules = [], businessType = null, onShowToast }) => {
+  const supermarketHours = isBusinessTypeEnabled(businessType, 'workforce');
   const canManage = ['admin', 'manager', 'superadmin'].includes(user.role);
   const canClock = user.role !== 'superadmin';
   const [range, setRange] = useState(initialRange);
@@ -516,6 +520,18 @@ export const WorkforceScreen: React.FC<WorkforceScreenProps> = ({ tenantId, user
           {pending.length > 0 && <p className="text-xs text-amber-700">{t('people:workforce.pendingApprovals', { count: pending.length })}</p>}
           {pendingOvertime.length > 0 && <p className="text-xs text-amber-700">{t('people:workforce.pendingOvertime', { count: pendingOvertime.length })}</p>}
         </section>
+      )}
+
+      {supermarketHours && (
+        <SupermarketWorkforcePanel
+          tenantId={tenantId}
+          user={user}
+          businessType={businessType}
+          canManage={canManage}
+          entries={entries}
+          onShowToast={onShowToast}
+          onChanged={() => void refresh()}
+        />
       )}
     </div>
   );

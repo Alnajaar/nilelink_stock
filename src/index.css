@@ -202,6 +202,129 @@
   color: #f1f5f9;
 }
 
+/*
+ * Retail design tokens.
+ *
+ * The workspace carries `data-business-type="supermarket"` only for retail
+ * tenants, so these tokens — and the palette mapping below — cannot affect
+ * cafe or restaurant screens. Semantic app variables resolve in both light and
+ * dark mode; the accent and status tones get explicit dark values for contrast.
+ */
+[data-business-type='supermarket'] {
+  --retail-surface: var(--app-surface);
+  --retail-surface-raised: var(--app-surface-raised);
+  --retail-border: var(--app-border);
+  --retail-text: var(--app-text);
+  --retail-text-muted: var(--app-text-muted);
+
+  --retail-accent: var(--color-brand-600);
+  --retail-accent-strong: var(--color-brand-700);
+  --retail-accent-soft: var(--color-brand-50);
+  --retail-on-accent: #ffffff;
+
+  --retail-positive: #047857;
+  --retail-positive-soft: #ecfdf5;
+  --retail-negative: #b91c1c;
+
+  --retail-radius: var(--radius-xl2);
+  --retail-touch: var(--spacing-touch);
+
+  /* Existing retail utilities keep their class names but now draw from the
+     semantic tokens above, including the dark variants. */
+  --color-white: var(--retail-surface-raised);
+  --color-slate-50: var(--retail-surface);
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: var(--retail-border);
+  --color-slate-800: var(--retail-text);
+  --color-slate-900: var(--retail-text);
+  --color-amber-500: var(--retail-accent);
+  --color-amber-600: var(--retail-accent);
+  --color-amber-700: var(--retail-accent-strong);
+  --color-emerald-600: var(--retail-positive);
+  --color-emerald-700: var(--retail-positive);
+  --color-red-600: var(--retail-negative);
+}
+
+.dark [data-business-type='supermarket'] {
+  --retail-accent: #fbbf24;
+  --retail-accent-strong: #fcd34d;
+  --retail-accent-soft: #2a2009;
+  --retail-on-accent: #1c1403;
+  --retail-positive: #34d399;
+  --retail-positive-soft: #052e24;
+  --retail-negative: #f87171;
+
+  --color-slate-100: #16213a;
+}
+
+/* Unlayered on purpose: these helpers beat the Tailwind utilities they
+   replace, so a component only needs the class to pick up the token. */
+.retail-card {
+  border: 1px solid var(--retail-border);
+  border-radius: var(--retail-radius);
+  background-color: var(--retail-surface-raised);
+  color: var(--retail-text);
+}
+
+.retail-card-link {
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.retail-card-link:hover {
+  border-color: var(--retail-accent);
+  background-color: var(--retail-accent-soft);
+}
+
+.retail-primary {
+  min-height: var(--retail-touch);
+  border-radius: 0.75rem;
+  background-color: var(--retail-accent);
+  color: var(--retail-on-accent);
+  font-weight: 600;
+  transition: background-color 150ms ease;
+}
+
+.retail-primary:hover {
+  background-color: var(--retail-accent-strong);
+}
+
+.retail-primary:focus-visible {
+  outline: 3px solid var(--retail-accent-strong);
+  outline-offset: 2px;
+}
+
+.retail-input {
+  min-height: var(--retail-touch);
+  border: 1px solid var(--retail-border);
+  border-radius: 0.75rem;
+  background-color: var(--retail-surface-raised);
+  color: var(--retail-text);
+}
+
+.retail-input::placeholder {
+  color: var(--retail-text-muted);
+}
+
+.retail-input:focus-visible {
+  border-color: var(--retail-accent);
+  outline: 2px solid var(--retail-accent);
+  outline-offset: 1px;
+}
+
+.retail-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  padding: 0.125rem 0.5rem;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--retail-positive);
+  background-color: var(--retail-positive-soft);
+}
+
+.retail-accent-text {
+  color: var(--retail-accent);
+}
 
 /* Custom scrollbar for clean POS experience */
 ::-webkit-scrollbar {

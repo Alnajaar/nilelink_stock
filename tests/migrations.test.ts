@@ -19,13 +19,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readdirSync, readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 
 import {
+  applyMigrations,
   createPosBackend,
   POS_BRANCH_ID,
   POS_CASHIER_PIN,
   POS_TENANT_ID
 } from '../scripts/e2e-pos-backend';
+import { DEFAULT_PUBLIC_SITE_CONTENT } from '../src/types/content';
 
 const REGISTER_SESSION_ID = 'register-session-front';
 
@@ -47,7 +50,7 @@ const TRACKED_TABLES = [
   'tenants', 'users', 'employees', 'pos_settings', 'pos_registers',
   'pos_register_sessions', 'pos_sales', 'pos_sale_items', 'pos_refunds',
   'pos_refund_items', 'pos_payments', 'pos_audit_log', 'pos_cash_movements',
-  'inventory_items'
+  'inventory_items', 'workforce_schedules', 'workforce_shift_swaps', 'workforce_time_reviews'
 ];
 
 test('migration files are numbered, unique and ordered', () => {
@@ -56,6 +59,14 @@ test('migration files are numbered, unique and ordered', () => {
   assert.equal(new Set(prefixes).size, prefixes.length, `duplicate migration prefix: ${prefixes.join(', ')}`);
   const sorted = [...prefixes].sort();
   assert.deepEqual(prefixes, sorted, 'migration files are not in numeric order');
+});
+
+test('release route manifest lists every migration exactly once', () => {
+  const audit = readFileSync('docs/RELEASE-AUDIT.md', 'utf8');
+  const block = audit.match(/```release-routes\s*\n([\s\S]*?)\n```/);
+  assert.ok(block, 'no release-routes manifest found in docs/RELEASE-AUDIT.md');
+  const manifest = JSON.parse(block[1]) as { migrations?: unknown };
+  assert.deepEqual(manifest.migrations, MIGRATION_FILES);
 });
 
 test('every migration is safe to re-apply on a database that already holds data', async t => {
@@ -172,4 +183,27 @@ test('every migration is safe to re-apply on a database that already holds data'
     'SELECT total_minor AS totalMinor FROM pos_sales WHERE id = ?'
   ).get(saleId) as { totalMinor: number };
   assert.equal(salesTotal.totalMinor, 678, 'the sale total was rewritten by a migration re-run');
+});
+
+/**
+ * LandingPage translates CMS copy only while it equals DEFAULT_PUBLIC_SITE_CONTENT.
+ * A stale seed therefore silently leaves the Arabic landing page in English,
+ * so keep the two in lockstep here instead of rediscovering it in the browser.
+ */
+test('seeded landing content matches the shipped translation defaults', () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    applyMigrations(sqlite);
+    const row = sqlite
+      .prepare('SELECT published_json FROM site_content WHERE id = ?')
+      .get('landing') as { published_json: string } | undefined;
+    assert.ok(row, 'landing site_content row is missing');
+    assert.deepEqual(
+      JSON.parse(row.published_json),
+      DEFAULT_PUBLIC_SITE_CONTENT,
+      'seeded CMS copy drifted from the translated defaults'
+    );
+  } finally {
+    sqlite.close();
+  }
 });

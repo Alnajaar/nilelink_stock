@@ -1,0 +1,149 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+
+/**
+ * Durable supermarket till queue. The POS backend is the real production
+ * handler mounted by server.ts; only the browser connection is interrupted.
+ */
+const SCREENSHOT_DIR = join(process.cwd(), 'test-results', 'pos-offline-first-screens');
+const CASHIER_PIN = '123456';
+const CHARGE = /charge|تحصيل المبلغ/i;
+const COMPLETE_SALE = /complete sale|إتمام البيع/i;
+
+const VIEWPORTS = [
+  { id: '360', width: 360, height: 800 },
+  { id: '1280', width: 1280, height: 800 }
+] as const;
+
+const LANGUAGES = [
+  { id: 'en', direction: 'ltr', pinLabel: /cashier pin/i, signIn: /sign in/i },
+  { id: 'ar', direction: 'rtl', pinLabel: /رمز أمين الصندوق/i, signIn: /تسجيل الدخول/i }
+] as const;
+
+async function openPos(
+  page: Page,
+  context: BrowserContext,
+  baseURL: string | undefined,
+  language: (typeof LANGUAGES)[number],
+  viewport: (typeof VIEWPORTS)[number]
+): Promise<void> {
+  mkdirSync(SCREENSHOT_DIR, { recursive: true });
+  const origin = baseURL as string;
+
+  const reset = await context.request.post(`${origin}/api/e2e/pos/reset`, {
+    data: { registerOpen: true }
+  });
+  expect(reset.ok()).toBeTruthy();
+  await context.request.post(`${origin}/api/e2e/session`, { data: { role: 'owner' } });
+  await context.request.put(`${origin}/api/tenants/nile-flagship`, {
+    data: { businessType: 'supermarket', currency: 'USD' }
+  });
+  await context.request.put(`${origin}/api/me/preferences`, {
+    data: { language: language.id, numerals: 'latn', calendar: 'gregory' }
+  });
+  await page.addInitScript(languageId => {
+    window.localStorage.setItem(
+      'nilelink.preferences',
+      JSON.stringify({ language: languageId, numerals: 'latn', calendar: 'gregory' })
+    );
+  }, language.id);
+  await page.setViewportSize({ width: viewport.width, height: viewport.height });
+
+  await page.goto(`${origin}/pos`, { waitUntil: 'domcontentloaded' });
+  await page.getByLabel(language.pinLabel).waitFor();
+  await page.getByLabel(language.pinLabel).fill(CASHIER_PIN);
+  await page.getByRole('button', { name: language.signIn }).click();
+  await page.getByRole('button', { name: /Citrus Juice/ }).waitFor();
+}
+
+async function readDurableOutbox(page: Page): Promise<{ count: number; serialized: string }> {
+  return page.evaluate(() => new Promise<{ count: number; serialized: string }>((resolve, reject) => {
+    const open = indexedDB.open('BarStockPro_PWA_DB');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('pos_outbox', 'readonly');
+      const request = tx.objectStore('pos_outbox').getAll();
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const entries = request.result ?? [];
+        db.close();
+        resolve({ count: entries.length, serialized: JSON.stringify(entries) });
+      };
+    };
+  }));
+}
+
+async function cachedCatalogCount(page: Page): Promise<number> {
+  return page.evaluate(() => new Promise<number>((resolve, reject) => {
+    const open = indexedDB.open('BarStockPro_PWA_DB');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('pos_cache', 'readonly');
+      const request = tx.objectStore('pos_cache').count();
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const count = request.result;
+        db.close();
+        resolve(count);
+      };
+    };
+  }));
+}
+
+for (const language of LANGUAGES) {
+  for (const viewport of VIEWPORTS) {
+    const tag = `offline-${language.id}-${viewport.id}`;
+
+    test(`${tag}: queues an offline sale durably and drains it on reconnect`, async ({
+      page,
+      context,
+      baseURL
+    }) => {
+      await openPos(page, context, baseURL, language, viewport);
+      expect(await cachedCatalogCount(page)).toBeGreaterThan(0);
+
+      await context.setOffline(true);
+      await expect(page.getByTestId('pos-offline-indicator')).toBeVisible();
+
+      await page.getByRole('button', { name: /Citrus Juice/ }).click();
+      await page.getByRole('button', { name: /Sourdough Bread/ }).click();
+      await expect(page.getByTestId('cart-total')).toContainText('3.63');
+      await screenshot(page, `${tag}-offline-cart`);
+
+      await page.getByRole('button', { name: CHARGE }).click();
+      await page.getByRole('button', { name: COMPLETE_SALE }).click();
+
+      await expect(page.getByTestId('pos-offline-sale')).toHaveCount(1);
+      const durable = await readDurableOutbox(page);
+      expect(durable.count).toBe(1);
+      expect(durable.serialized).toContain('"schemaVersion":1');
+      expect(durable.serialized).not.toContain('Bearer ');
+      await screenshot(page, `${tag}-queued`);
+
+      const salePosted = page.waitForRequest(
+        request => request.url().includes('/api/pos/sales') && request.method() === 'POST',
+        { timeout: 20_000 }
+      );
+      await context.setOffline(false);
+      const request = await salePosted;
+      const response = await request.response();
+      expect(response?.ok()).toBeTruthy();
+
+      await expect(page.getByTestId('pos-offline-sale')).toHaveCount(0);
+      expect((await readDurableOutbox(page)).count).toBe(0);
+      expect(await page.evaluate(() => document.documentElement.dir)).toBe(language.direction);
+      await screenshot(page, `${tag}-synced`);
+    });
+  }
+}
+
+async function screenshot(page: Page, name: string): Promise<void> {
+  await page.screenshot({
+    path: join(SCREENSHOT_DIR, `${name}.png`),
+    fullPage: false,
+    timeout: 30_000
+  });
+}

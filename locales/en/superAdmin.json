@@ -243,6 +243,7 @@
   "security.description": "Set or rotate your platform administrator password. Your Super Admin PIN is required and other active sessions will be revoked.",
   "security.newPassword": "New password (14–256 characters)",
   "security.pin": "Super Admin PIN",
+  "security.totp": "Authenticator code (Super Admin)",
   "security.title": "Administrator password",
   "security.update": "Update password",
   "security.updating": "Updating password…",

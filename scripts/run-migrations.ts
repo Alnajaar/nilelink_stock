@@ -36,4 +36,11 @@ export const guards: Guard[] = [
   { table: 'time_entries', column: 'overtime_requested_at', sql: "ALTER TABLE time_entries ADD COLUMN overtime_requested_at TEXT;" },
   { table: 'time_entries', column: 'overtime_reviewed_by', sql: "ALTER TABLE time_entries ADD COLUMN overtime_reviewed_by TEXT;" },
   { table: 'time_entries', column: 'overtime_reviewed_at', sql: "ALTER TABLE time_entries ADD COLUMN overtime_reviewed_at TEXT;" },
+  // 0028: supermarket working-hours metadata
+  { table: 'time_entries', column: 'clock_source', sql: "ALTER TABLE time_entries ADD COLUMN clock_source TEXT CHECK (clock_source IN ('web', 'mobile', 'pos', 'kiosk', 'qr', 'missed_punch'));" },
+  { table: 'time_entries', column: 'schedule_id', sql: "ALTER TABLE time_entries ADD COLUMN schedule_id TEXT;" },
+  { table: 'time_entries', column: 'scheduled_start', sql: "ALTER TABLE time_entries ADD COLUMN scheduled_start TEXT;" },
+  { table: 'time_entries', column: 'scheduled_end', sql: "ALTER TABLE time_entries ADD COLUMN scheduled_end TEXT;" },
+  { table: 'time_entries', column: 'late_minutes', sql: "ALTER TABLE time_entries ADD COLUMN late_minutes INTEGER NOT NULL DEFAULT 0 CHECK (late_minutes >= 0);" },
+  { table: 'time_entries', column: 'early_minutes', sql: "ALTER TABLE time_entries ADD COLUMN early_minutes INTEGER NOT NULL DEFAULT 0 CHECK (early_minutes >= 0);" },
 ];

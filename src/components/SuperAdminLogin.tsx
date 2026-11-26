@@ -3,7 +3,7 @@ import { ArrowLeft, KeyRound, ShieldCheck } from 'lucide-react';
 import { useI18n } from '../i18n/I18nProvider';
 
 interface SuperAdminLoginProps {
-  onSubmit: (email: string, password: string, pin: string) => Promise<void>;
+  onSubmit: (email: string, password: string, pin: string, totp: string) => Promise<void>;
   onBack: () => void;
 }
 
@@ -12,6 +12,7 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onSubmit, onBa
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [pin, setPin] = useState('');
+  const [totp, setTotp] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -20,7 +21,7 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onSubmit, onBa
     setBusy(true);
     setError('');
     try {
-      await onSubmit(email.trim(), password, pin);
+      await onSubmit(email.trim(), password, pin, totp);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t('shell:adminLogin.error.failed'));
     } finally {
@@ -53,8 +54,14 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onSubmit, onBa
         </label>
         <label className="block text-xs font-semibold text-slate-300">
           {t('shell:adminLogin.input.pin')}
-          <input autoComplete="one-time-code" required inputMode="numeric" pattern="[0-9]{4,8}" minLength={4} maxLength={8}
+          <input autoComplete="off" required inputMode="numeric" pattern="[0-9]{6,8}" minLength={6} maxLength={8}
             value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
+            className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm font-mono tracking-[0.3em]" />
+        </label>
+        <label className="block text-xs font-semibold text-slate-300">
+          {t('shell:adminLogin.input.totp')}
+          <input autoComplete="one-time-code" required inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6}
+            value={totp} onChange={event => setTotp(event.target.value.replace(/\D/g, '').slice(0, 6))}
             className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm font-mono tracking-[0.3em]" />
         </label>
         {error && <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
