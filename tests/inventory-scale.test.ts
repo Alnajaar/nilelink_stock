@@ -20,6 +20,58 @@ test('supermarket inventory catalog search, scan lookup, bulk edit and reports a
   try {
     const timestamp = new Date().toISOString();
     const expiryDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+    const categoryCreate = await backend.call('/api/inventory/categories', {
+      method: 'POST',
+      headers: { ...headers(), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        tenantId: POS_TENANT_ID,
+        name: 'Fresh Produce',
+        nameAr: 'خضروات طازجة',
+        color: '#16A34A',
+        imageUrl: 'https://example.test/produce.webp',
+        sortOrder: 2
+      })
+    });
+    assert.equal(categoryCreate.status, 200, await categoryCreate.clone().text());
+    const createdCategory = (await categoryCreate.json() as { category: { id: string; color: string } }).category;
+    assert.match(createdCategory.id, /^[a-zA-Z0-9_-]+$/);
+    assert.equal(createdCategory.color, '#16A34A');
+
+    const categoriesResponse = await backend.call(
+      `/api/inventory/categories?tenantId=${POS_TENANT_ID}`,
+      { headers: headers() }
+    );
+    assert.equal(categoriesResponse.status, 200);
+    const categories = (await categoriesResponse.json() as { categories: Array<{ id: string }> }).categories;
+    assert.equal(categories.some(category => category.id === createdCategory.id), true);
+
+    const unsafeCategoryImage = await backend.call('/api/inventory/categories', {
+      method: 'POST',
+      headers: { ...headers(), 'content-type': 'application/json' },
+      body: JSON.stringify({ tenantId: POS_TENANT_ID, name: 'Unsafe', color: '#123456', imageUrl: 'javascript:alert(1)' })
+    });
+    assert.equal(unsafeCategoryImage.status, 400);
+
+    const cashierCategoryWrite = await backend.call('/api/inventory/categories', {
+      method: 'POST',
+      headers: { ...headers(CASHIER_COOKIE), 'content-type': 'application/json' },
+      body: JSON.stringify({ tenantId: POS_TENANT_ID, name: 'Cashier category', color: '#123456' })
+    });
+    assert.equal(cashierCategoryWrite.status, 403);
+
+    const crossTenantCategories = await backend.call(
+      `/api/inventory/categories?tenantId=${POS_TENANT_ID}`,
+      { headers: headers(CAFE_COOKIE) }
+    );
+    assert.equal(crossTenantCategories.status, 403);
+
+    const categoryDelete = await backend.call(
+      `/api/inventory/categories/${createdCategory.id}?tenantId=${POS_TENANT_ID}`,
+      { method: 'DELETE', headers: headers() }
+    );
+    assert.equal(categoryDelete.status, 200);
+
     backend.sqlite.prepare(
       `INSERT INTO inventory_items (tenant_id, id, name, current_stock, data_json, updated_at)
        VALUES (?, ?, ?, ?, ?, ?)`
@@ -59,8 +111,8 @@ test('supermarket inventory catalog search, scan lookup, bulk edit and reports a
       queryMs: number;
     };
     assert.equal(search.success, true);
-    assert.equal(search.total, 1);
-    assert.equal(search.items[0]?.id, 'arabic-milk-01');
+    assert.equal(search.total, 2);
+    assert.equal(search.items.some(item => item.id === 'arabic-milk-01'), true);
     assert.equal(search.page, 1);
     assert.equal(search.pageSize, 100);
     assert.equal(typeof search.queryMs, 'number');

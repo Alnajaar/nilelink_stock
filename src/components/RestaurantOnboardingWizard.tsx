@@ -910,10 +910,11 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
 
                 <div className="grid grid-cols-1 gap-3">
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
+                    <label htmlFor="wizard-owner-pin" className="block text-[11px] text-slate-400 mb-1">
                       {t('shell:wizard.pin.label')}
                     </label>
                     <input
+                      id="wizard-owner-pin"
                       type="text"
                       inputMode="numeric"
                       minLength={6}

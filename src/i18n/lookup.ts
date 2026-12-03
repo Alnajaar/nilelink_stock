@@ -39,6 +39,7 @@ const CATEGORY_KEYS: Record<string, string> = {
   condiments: 'category.condiments',
   bakery: 'category.bakery',
   cleaning: 'category.cleaning',
+  drinks: 'category.beverages',
   beverages: 'category.beverages',
   produce: 'category.produce',
   meat: 'category.meat',

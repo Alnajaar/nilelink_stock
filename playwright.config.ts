@@ -12,7 +12,9 @@ const baseURL = `http://${HOST}:${PORT}`;
  */
 export default defineConfig({
   testDir: './tests/e2e',
-  testMatch: '**/*.spec.ts',
+  // hostinger-smoke.spec.ts targets the PHP router in
+  // playwright.hostinger.config.ts; it must not run against Express.
+  testIgnore: '**/hostinger-smoke.spec.ts',
   outputDir: './test-results/playwright',
   fullyParallel: false,
   workers: 1,
@@ -48,6 +50,11 @@ export default defineConfig({
     stderr: 'pipe',
     env: {
       E2E_MODE: '1',
+      E2E_MAIL_CAPTURE: '1',
+      // Real Turnstile cannot be solved in the browser suite; local dev auth
+      // bypass covers registration and the wizard still tests its own gating.
+      TURNSTILE_SITE_KEY: '',
+      TURNSTILE_SECRET_KEY: '',
       PORT: String(PORT),
       NODE_ENV: 'development'
     }

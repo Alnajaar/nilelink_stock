@@ -20,7 +20,6 @@ const bindings = {
   BOOTSTRAP_ADMIN_EMAIL: 'platform@local.test',
   BOOTSTRAP_ADMIN_TOKEN: 'local-only-bootstrap-token-not-for-any-other-environment',
   BOOTSTRAP_ADMIN_TOTP_SECRET: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
-  CLOUDFLARE_ACCOUNT_ID: 'local-only-account-placeholder',
   EMPLOYEE_PIN_PEPPER: POS_EMPLOYEE_PIN_PEPPER,
   LICENSE_SIGNING_SECRET: 'local-only-license-signing-secret-not-for-any-other-environment',
   MAIL_FROM: 'NileLink <no-reply@example.invalid>',

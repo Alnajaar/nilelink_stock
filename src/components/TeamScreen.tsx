@@ -62,6 +62,11 @@ export const TeamScreen: React.FC<TeamScreenProps> = ({
   const isRetail = isRetailPosTeamEnabled(businessType);
 
   const roleLabel = (role: UserRole) => {
+    if (role === 'cashier') {
+      return isRetail
+        ? t(getBusinessTypeCopyKey(businessType, 'team.role.cashier'))
+        : t('enums:role.cashier');
+    }
     if (isRetail && (role === 'staff' || role === 'teamlead' || role === 'manager')) {
       return t(getBusinessTypeCopyKey(businessType, `team.role.${role}`));
     }
@@ -240,6 +245,7 @@ export const TeamScreen: React.FC<TeamScreenProps> = ({
                 data-testid="team-role-select"
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm text-slate-800 focus:outline-none focus:border-slate-800 min-h-[44px]"
               >
+                {isRetail && <option value="cashier">{roleLabel('cashier')}</option>}
                 <option value="staff">{roleLabel('staff')}</option>
                 <option value="teamlead">{roleLabel('teamlead')}</option>
                 <option value="manager">{roleLabel('manager')}</option>

@@ -384,7 +384,7 @@ export default function App() {
         ApiService.getTenants().then(setTenants).catch(error => {
           console.error('Could not load managed tenants:', error);
         });
-      } else if (user?.tenantId && ['owner', 'admin', 'manager', 'teamlead', 'staff'].includes(user.role)) {
+      } else if (user?.tenantId && ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff'].includes(user.role)) {
         ApiService.getTenants().then(accountTenants => {
           const tenant = accountTenants.find(entry => entry.id === user.tenantId);
           if (!tenant) throw new Error('The signed-in account has no accessible business.');
@@ -1816,6 +1816,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
         suppliers={suppliers}
         businessType={activeCafe.businessType}
         initialBarcode={addItemBarcode}
+        tenantId={activeCafe.id}
       />
 
       {/* Subscription Upgrade Modal — Owner only. */}

@@ -53,7 +53,8 @@ must never fall back to the HTML app shell. SPA paths must return the app shell.
 ## Migrations (order matters)
 
 Apply migrations in filename order, `0001_core.sql` through
-`0030_landing_default_copy_sync.sql`. The full ordered list is:
+`0030_landing_default_copy_sync.sql`, `0031_free_capacity_write_reduction.sql`,
+`0032_cashier_role.sql`, `0033_inventory_categories.sql`. The full ordered list is:
 
 ```text
 0001_core.sql
@@ -86,6 +87,9 @@ Apply migrations in filename order, `0001_core.sql` through
 0028_workforce_hours.sql
 0029_inventory_scale.sql
 0030_landing_default_copy_sync.sql
+0031_free_capacity_write_reduction.sql
+0032_cashier_role.sql
+0033_inventory_categories.sql
 ```
 
 The release-route manifest in `docs/RELEASE-AUDIT.md` must match this list;
@@ -121,6 +125,47 @@ release step, after a verified backup and restore plan.
 | 0028 | `workforce_hours.sql` | schedules, shifts, time reviews, swaps and hour-summary columns |
 | 0029 | `inventory_scale.sql` | inventory catalog search/product-code read model and sync triggers |
 | 0030 | `landing_default_copy_sync.sql` | one-time sync of known legacy landing defaults in draft and published content |
+| 0031 | `free_capacity_write_reduction.sql` | JSON sale documents, stateless sessions/rate limits, bounded dashboard summary tables, drops redundant sale/inventory indexes and 0029 sync triggers |
+| 0032 | `cashier_role.sql` | Adds a `cashier_role` flag to user/employee/invite rows and exposes compatibility views whose effective `role` is `cashier` when the flag is set; no table is dropped and every row is preserved |
+| 0033 | `inventory_categories.sql` | Adds tenant-scoped supermarket category names, Arabic labels, POS color/image styling and sort order |
+
+### Measured Workers Free capacity
+
+`POS_LOAD_SALES=2000 npm run test:http:workerd` ran 2,000 sales through the real
+Pages worker and real D1, using `meta.rows_written` and `meta.rows_read` from the
+local metering wrapper (production metering stays off). The saved report is
+`stocksystem-d1-capacity.json` in the approved temp directory.
+
+| Path | Rows read | Rows written |
+|---|---:|---:|
+| 2,000 sales | 57,992 | 32,006 |
+| Per sale (steady state) | 29 | 16 |
+| Cashier PIN sign-in | 3 | 0 |
+| Email sign-in | 2 | 0 |
+| Legacy PIN sign-in | 3 | 0 |
+| Catalog, cold / warm | 12 / 8 | 0 / 0 |
+| Cashier dashboard, per request | 7 | 0 |
+| Manager dashboard, per request | 62 | 0 |
+
+Before this work the ledger formula was `18 + 9N + 25U` rows per sale; the same
+three-item test shape cost about 120 D1 rows versus 16 now. Dashboard reads no
+longer scan the sales ledger or the audit log; they read four bounded summary
+tables maintained in the sale batch. At the 80,000-row sales-write budget this is
+4,999 sales/day at the measured steady-state cost. A first write of each
+day/hour/item/cashier-summary key costs 22 rows, so the conservative all-new-key
+ceiling is 3,636 sales/day. The project's supported target is 2,000 sales/day,
+which used 32,006 of the 80,000 sales-write rows and 57,992 of 5,000,000 read
+rows. Refunds, cash movements and admin writes are not included in the
+per-sale measurement. The account-wide 100,000-request/day limit is separate:
+50 cashiers polling the dashboard every 60 seconds already consume about 72,000
+requests/day before sales and other API calls.
+
+There is no enforced in-app daily quota. If a Cloudflare Free daily limit is
+reached, Cloudflare rejects further requests (D1 write/read failures or HTTP
+429); sales that did not commit stay in the client outbox and can be retried,
+while committed sales keep their summary rows because the sale and summaries are
+in the same D1 batch. Deployments must monitor the dashboards and stop intake
+before the limit rather than assume silent degradation.
 
 Local rehearsal (safe, uses `.wrangler/state`):
 
@@ -172,23 +217,24 @@ contains names only, never values.**
 | `BOOTSTRAP_ADMIN_EMAIL` | Bootstrap platform administrator identity |
 | `BOOTSTRAP_ADMIN_TOKEN` | One-time bootstrap token |
 | `BOOTSTRAP_ADMIN_TOTP_SECRET` | Required TOTP secret for Super Admin setup, login and password change |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Email Sending account |
-| `EMAIL_API_TOKEN` | Cloudflare Email Sending API token |
 | `EMPLOYEE_PIN_PEPPER` | HMAC lookup pepper for employee PINs (32+ characters) |
 | `LICENSE_SIGNING_SECRET` | Server-side license-code signing key (32+ characters) |
 | `MAIL_FROM` | Transactional email sender |
 | `POS_SESSION_SECRET` | HMAC key for POS session/manager override tokens (32+ characters) |
-| `RESEND_API_KEY` | Optional Resend provider API key |
+| `RESEND_API_KEY` | Required Resend API key; the only transactional mail provider |
 | `SESSION_TTL_HOURS` | Optional session lifetime configuration |
 | `SUPER_ADMIN_PIN` | Platform administrator PIN (6–8 digits, same format as login) |
 | `SUPPORT_EMAIL` | Optional support address |
 | `TURNSTILE_SECRET_KEY` | Turnstile verification secret |
 | `TURNSTILE_SITE_KEY` | Public Turnstile widget key |
 
-`RESEND_API_KEY` is preferred when present; otherwise the Cloudflare email
-provider needs `EMAIL_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Both require
-`MAIL_FROM`. Do not put secret values in Vite variables, source control, logs,
-or chat.
+`RESEND_API_KEY` and `MAIL_FROM` are both required in preview and production.
+Registration and verification fail closed when either is absent or delivery
+fails. `EMAIL_API_TOKEN` is not used; `CLOUDFLARE_ACCOUNT_ID` is only needed by
+the GitHub deploy workflow for Wrangler authentication, not as a Pages value.
+`TURNSTILE_SITE_KEY` is a public widget key and must be configured as a plain
+Pages variable; `TURNSTILE_SECRET_KEY` stays secret-only. Do not put secret
+values in Vite variables, source control, logs, or chat.
 
 Rotating `EMPLOYEE_PIN_PEPPER` invalidates every PIN lookup hash — re-seed PINs
 in the same release.
@@ -268,7 +314,9 @@ the browser test asserts the cashier never even renders those controls.
    `npx wrangler d1 export nilelink-stock-production --remote --output backup.sql`.
 3. Migrations 0017–0019 are additive (columns with defaults); leaving them in
    place is safe for older code. To undo manually, drop the added columns —
-   SQLite requires a table rebuild, so prefer restoring the export.
+   SQLite requires a table rebuild, so prefer restoring the export. Migration
+   0032 replaces the three role tables with compatibility views; older code
+   expects tables, so reverting that migration also requires the export.
 4. Append-only triggers must never be dropped while the app is live: they are
    the only guard against editing posted sales.
 

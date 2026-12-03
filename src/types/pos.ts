@@ -50,6 +50,58 @@ export interface ReceiptRefund {
   taxMinor: number;
 }
 
+/** A receipt captured before a sale leaves the device, online or offline. */
+export interface PosLocalReceipt {
+  schemaVersion: 1;
+  /** The client sale id; replay-safe even before the server assigns an id. */
+  id: string;
+  scope: string;
+  status: 'pending' | 'synced';
+  createdAt: string;
+  canonicalSaleId?: string;
+  receipt: ReceiptSnapshot;
+}
+
+export type PosPaymentMethod = 'cash' | 'card' | 'other' | 'store_credit';
+
+export interface PosHeldCartLine {
+  id: string;
+  itemId: string;
+  quantityMilli: number;
+  priceOverrideMinor: number | null;
+  note: string | null;
+}
+
+export interface PosHeldCartPayment {
+  id: string;
+  method: PosPaymentMethod;
+  amount: string;
+}
+
+export interface PosHeldCartDiscount {
+  kind: 'percent' | 'amount';
+  /** Percent discounts are stored as basis points. */
+  rateBps: number | null;
+  /** Amount discounts are stored as integer minor units. */
+  amountMinor: number | null;
+  reason: string;
+  /** Short-lived manager approval evidence; never persisted with a held cart. */
+  overrideToken?: string;
+  approvedByName?: string;
+}
+
+/** Durable till cart. Manager override tokens are stripped before storage. */
+export interface PosHeldCart {
+  schemaVersion: 1;
+  id: string;
+  createdAt: string;
+  itemCount: number;
+  totalMinor: number;
+  lines: PosHeldCartLine[];
+  payments: PosHeldCartPayment[];
+  discount: PosHeldCartDiscount | null;
+}
+
 export type ZReportPaper = 'a4' | '80mm';
 
 export interface ZReportMovement {

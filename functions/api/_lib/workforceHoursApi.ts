@@ -208,7 +208,7 @@ export async function handleWorkforceHoursRequest(
     const tenantId = url.searchParams.get('tenantId') || user.tenantId || '';
     const employeeId = await requireOwnEmployee(user, tenantId);
     await hoursTenant(db, tenantId);
-    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff'], { allowReadOnly: true });
+    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff'], { allowReadOnly: true });
     const from = url.searchParams.get('from');
     const to = url.searchParams.get('to');
     if (!isDate(from) || !isDate(to) || from > to || daysBetween(from, to) > 366) {
@@ -247,7 +247,7 @@ export async function handleWorkforceHoursRequest(
     const tenantId = url.searchParams.get('tenantId') || user.tenantId || '';
     if (!tenantId) throw new HttpError(400, 'tenant_id_required');
     await hoursTenant(db, tenantId);
-    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff'], { allowReadOnly: true });
+    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff'], { allowReadOnly: true });
     const date = url.searchParams.get('date');
     if (date && !isDate(date)) throw new HttpError(400, 'invalid_date_range');
     const clauses = ['tenant_id = ?', 'active = 1'];
@@ -368,7 +368,7 @@ export async function handleWorkforceHoursRequest(
     const tenantId = url.searchParams.get('tenantId') || user.tenantId || '';
     if (!tenantId) throw new HttpError(400, 'tenant_id_required');
     await hoursTenant(db, tenantId);
-    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff'], { allowReadOnly: true });
+    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff'], { allowReadOnly: true });
     const clauses = ['tenant_id = ?'];
     const params: string[] = [tenantId];
     if (!isOwnerLevel(user) && user.role !== 'manager') {
@@ -399,7 +399,7 @@ export async function handleWorkforceHoursRequest(
     const tenantId = String(body.tenantId || '');
     const employeeId = await requireOwnEmployee(user, tenantId);
     await hoursTenant(db, tenantId);
-    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff']);
+    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff']);
     await assertHoursWritable(db, tenantId);
     const scheduleId = bounded(body.scheduleId, 'scheduleId', 1, 64);
     const schedule = await db.prepare(
@@ -469,7 +469,7 @@ export async function handleWorkforceHoursRequest(
     const tenantId = url.searchParams.get('tenantId') || user.tenantId || '';
     const employeeId = await requireOwnEmployee(user, tenantId);
     await hoursTenant(db, tenantId);
-    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff'], { allowReadOnly: true });
+    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff'], { allowReadOnly: true });
     const { results } = await db.prepare(
       `${REVIEW_SELECT} WHERE r.tenant_id = ? AND r.employee_id = ? ORDER BY r.created_at DESC LIMIT 100`
     ).bind(tenantId, employeeId).all<Record<string, unknown>>();
@@ -515,7 +515,7 @@ export async function handleWorkforceHoursRequest(
     const tenantId = String(body.tenantId || '');
     const employeeId = await requireOwnEmployee(user, tenantId);
     await hoursTenant(db, tenantId);
-    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff']);
+    await requireTenantAccess(request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff']);
     await assertHoursWritable(db, tenantId);
     const kind = String(body.kind || '');
     if (!['missed_clock_in', 'missed_clock_out', 'correction'].includes(kind)) {

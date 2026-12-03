@@ -120,8 +120,8 @@ async function recordCash(page: Page, mode: 'pay_in' | 'pay_out', amount: string
 
 async function addThreeProducts(page: Page): Promise<void> {
   await page.getByRole('button', { name: /Citrus Juice/ }).click();
-  await page.getByRole('button', { name: /Sourdough Bread/ }).click();
-  await page.getByRole('button', { name: /Whole Milk/ }).click();
+  await page.locator('[data-testid="pos-product"][data-product-id="bread-01"]').click();
+  await page.locator('[data-testid="pos-product"][data-product-id="milk-01"]').click();
 }
 
 async function payAndComplete(page: Page, tender?: string): Promise<void> {
@@ -203,7 +203,7 @@ for (const language of LANGUAGES) {
       await openPos(page, context, baseURL, language, viewport);
 
       await page.getByRole('button', { name: /Citrus Juice/ }).click();
-      await page.getByRole('button', { name: /Sourdough Bread/ }).click();
+      await page.locator('[data-testid="pos-product"][data-product-id="bread-01"]').click();
       await expect(page.getByTestId('cart-total')).toContainText(HOLD_TOTAL_TEXT);
 
       await page.getByTestId('hold-cart').click();
@@ -259,7 +259,7 @@ for (const language of LANGUAGES) {
     test(`${tag}: voids a line with a reason and records who did it`, async ({ page, context, baseURL }) => {
       await openPos(page, context, baseURL, language, viewport);
       await page.getByRole('button', { name: /Citrus Juice/ }).click();
-      await page.getByRole('button', { name: /Sourdough Bread/ }).click();
+      await page.locator('[data-testid="pos-product"][data-product-id="bread-01"]').click();
 
       await page.getByTitle(/void line|إلغاء السطر/i).first().click();
       await page.getByLabel(REASON_LABEL).fill('Customer changed mind');

@@ -75,6 +75,33 @@ async function readDurableOutbox(page: Page): Promise<{ count: number; serialize
   }));
 }
 
+async function readDurableLocalState(
+  page: Page
+): Promise<{ heldCarts: unknown[]; receipts: Array<{ id: string; status: string; canonicalSaleId?: string }> }> {
+  return page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('BarStockPro_PWA_DB');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('pos_cache', 'readonly');
+      const request = tx.objectStore('pos_cache').getAll();
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const rows = (request.result ?? []) as Array<{ key: string; value: unknown }>;
+        const heldRow = rows.find(row => row.key.startsWith('nilelink.pos.held.'));
+        const receiptRow = rows.find(row => row.key.startsWith('nilelink.pos.receipts.'));
+        db.close();
+        resolve({
+          heldCarts: Array.isArray(heldRow?.value) ? heldRow.value : [],
+          receipts: Array.isArray(receiptRow?.value)
+            ? receiptRow.value as Array<{ id: string; status: string; canonicalSaleId?: string }>
+            : []
+        });
+      };
+    };
+  }));
+}
+
 async function cachedCatalogCount(page: Page): Promise<number> {
   return page.evaluate(() => new Promise<number>((resolve, reject) => {
     const open = indexedDB.open('BarStockPro_PWA_DB');
@@ -109,7 +136,7 @@ for (const language of LANGUAGES) {
       await expect(page.getByTestId('pos-offline-indicator')).toBeVisible();
 
       await page.getByRole('button', { name: /Citrus Juice/ }).click();
-      await page.getByRole('button', { name: /Sourdough Bread/ }).click();
+      await page.locator('[data-testid="pos-product"][data-product-id="bread-01"]').click();
       await expect(page.getByTestId('cart-total')).toContainText('3.63');
       await screenshot(page, `${tag}-offline-cart`);
 
@@ -121,6 +148,11 @@ for (const language of LANGUAGES) {
       expect(durable.count).toBe(1);
       expect(durable.serialized).toContain('"schemaVersion":1');
       expect(durable.serialized).not.toContain('Bearer ');
+      await expect(page.getByTestId('pos-local-receipt')).toHaveCount(1);
+      const queuedLocal = await readDurableLocalState(page);
+      expect(queuedLocal.receipts.length).toBe(1);
+      expect(queuedLocal.receipts[0].status).toBe('pending');
+      expect(queuedLocal.receipts[0].canonicalSaleId).toBeUndefined();
       await screenshot(page, `${tag}-queued`);
 
       const salePosted = page.waitForRequest(
@@ -134,8 +166,43 @@ for (const language of LANGUAGES) {
 
       await expect(page.getByTestId('pos-offline-sale')).toHaveCount(0);
       expect((await readDurableOutbox(page)).count).toBe(0);
+      await expect(page.getByTestId('pos-local-receipt')).toContainText(
+        language.id === 'en' ? 'Synced' : 'تمت المزامنة'
+      );
+      const syncedLocal = await readDurableLocalState(page);
+      expect(syncedLocal.receipts.length).toBe(1);
+      expect(syncedLocal.receipts[0].status).toBe('synced');
+      expect(syncedLocal.receipts[0].canonicalSaleId).toBeTruthy();
       expect(await page.evaluate(() => document.documentElement.dir)).toBe(language.direction);
       await screenshot(page, `${tag}-synced`);
+    });
+
+    test(`${tag}: keeps held carts across reload and cashier switch`, async ({
+      page,
+      context,
+      baseURL
+    }) => {
+      await openPos(page, context, baseURL, language, viewport);
+      await page.getByRole('button', { name: /Citrus Juice/ }).click();
+      await page.getByTestId('hold-cart').click();
+      await expect(page.getByTestId('pos-held-carts')).toBeVisible();
+
+      const stored = await readDurableLocalState(page);
+      expect(stored.heldCarts.length).toBe(1);
+      expect(JSON.stringify(stored.heldCarts)).not.toContain('overrideToken');
+      await screenshot(page, `${tag}-held`);
+
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByLabel(language.pinLabel).fill(CASHIER_PIN);
+      await page.getByRole('button', { name: language.signIn }).click();
+      await page.getByTestId('pos-held-carts').waitFor();
+      await expect(page.getByTestId('recall-held')).toHaveCount(1);
+
+      await page.getByTestId('recall-held').click();
+      await expect(page.getByTestId('pos-held-carts')).toHaveCount(0);
+      await expect(page.getByTestId('cart-total')).toBeVisible();
+      expect((await readDurableLocalState(page)).heldCarts.length).toBe(0);
+      await screenshot(page, `${tag}-recalled`);
     });
   }
 }

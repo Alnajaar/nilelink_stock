@@ -1,7 +1,7 @@
 # NileLink Stock — Pre-upgrade audit
 
 Stack: React 19 + TypeScript + Tailwind v4 + Vite (SPA) on Cloudflare Pages Functions + D1 (SQLite).
-Roles: `platform_admin` (SaaS operator) · `owner`/`admin` (business Owner) · `manager` · `teamlead` · `staff` (Employee).
+Roles: `platform_admin` (SaaS operator) · `owner`/`admin` (business Owner) · `manager` · `teamlead` · `cashier` (POS till) · `staff` (Employee).
 The UI maps API `owner` → UI `admin`; the UI's "admin" is the business Owner.
 
 ---

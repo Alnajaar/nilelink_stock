@@ -24,6 +24,7 @@
   "header.returnToHub": "Return to SaaS Hub",
   "header.returnToLanding": "Return to the public landing page",
   "header.reviewSyncQueue": "Review sync queue",
+  "header.role.cashier": "Cashier",
   "header.role.manager": "Manager",
   "header.role.owner": "Owner",
   "header.role.platform": "Platform Admin",

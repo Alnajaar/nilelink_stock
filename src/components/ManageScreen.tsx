@@ -802,6 +802,7 @@ export const ManageScreen: React.FC<ManageScreenProps> = ({
         tenantId={tenant.id}
         employees={employees}
         canManage={canManagePeople && ['admin', 'superadmin'].includes(user.role)}
+        businessType={tenant.businessType}
         onShowToast={onShowToast}
       />
 

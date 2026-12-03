@@ -114,8 +114,8 @@ async function recordCustomerSale(
   await page.getByRole('button', { name: /Citrus Juice/ }).waitFor();
 
   await page.getByRole('button', { name: /Citrus Juice/ }).click();
-  await page.getByRole('button', { name: /Sourdough Bread/ }).click();
-  await page.getByRole('button', { name: /Whole Milk/ }).click();
+  await page.locator('[data-testid="pos-product"][data-product-id="bread-01"]').click();
+  await page.locator('[data-testid="pos-product"][data-product-id="milk-01"]').click();
   await page.getByRole('button', { name: language.charge }).click();
   await page.getByTestId('pos-customer').fill('Browser Customer');
   await page.getByRole('button', { name: language.completeSale }).click();

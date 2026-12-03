@@ -1,6 +1,12 @@
 export interface D1Result<T> {
   results: T[];
   success: boolean;
+  meta?: {
+    changes?: number;
+    duration?: number;
+    rows_read?: number;
+    rows_written?: number;
+  };
 }
 
 export interface D1Statement {
@@ -27,8 +33,6 @@ export interface AuthEnv {
   TURNSTILE_SITE_KEY?: string;
   SESSION_TTL_HOURS?: string;
   EMPLOYEE_PIN_PEPPER?: string;
-  EMAIL_API_TOKEN?: string;
-  CLOUDFLARE_ACCOUNT_ID?: string;
   RESEND_API_KEY?: string;
   MAIL_FROM?: string;
   APP_BASE_URL?: string;
@@ -37,13 +41,15 @@ export interface AuthEnv {
   LICENSE_SIGNING_SECRET?: string;
   POS_SESSION_SECRET?: string;
   SUPPORT_EMAIL?: string;
+  /** Local-only load-test flag. Never set this in preview or production. */
+  POS_METER_D1?: string;
 }
 
 export interface AuthenticatedUser {
   id: string;
   email: string;
   name: string;
-  role: 'platform_admin' | 'owner' | 'admin' | 'manager' | 'teamlead' | 'staff';
+  role: 'platform_admin' | 'owner' | 'admin' | 'manager' | 'teamlead' | 'cashier' | 'staff';
   tenantId: string | null;
   employeeId?: string | null;
   emailVerified?: boolean;
@@ -111,7 +117,9 @@ export function verificationHtmlHeaders(): Record<string, string> {
 export function json(data: unknown, status = 200, extraHeaders?: HeadersInit): Response {
   const headers = new Headers(extraHeaders);
   headers.set('Content-Type', 'application/json; charset=utf-8');
-  headers.set('Cache-Control', 'no-store');
+  // Callers that serve cached public data supply their own policy; never turn a
+  // Cache API response back into a no-store response by overwriting it here.
+  if (!headers.has('Cache-Control')) headers.set('Cache-Control', 'no-store');
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Referrer-Policy', 'same-origin');
   headers.set('Strict-Transport-Security', HSTS);
@@ -231,14 +239,71 @@ export function clearSessionCookie(): string {
   return 'nl_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
 }
 
+function sessionSigningSecret(env: AuthEnv): string {
+  if (typeof env.POS_SESSION_SECRET === 'string' && env.POS_SESSION_SECRET.length >= 32) {
+    return env.POS_SESSION_SECRET;
+  }
+  // Local/development only. Strict health refuses to report ready with this
+  // fallback, and preview/production must set POS_SESSION_SECRET explicitly.
+  if (devAuthBypassEnabled(env)) return 'dev-only-session-secret-at-least-32-characters';
+  throw new HttpError(503, 'session_signing_not_configured');
+}
+
+function encodeBase64Url(value: string): string {
+  let binary = '';
+  const bytes = encoder.encode(value);
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeBase64Url(value: string): string {
+  const padded = value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return new TextDecoder().decode(bytes);
+}
+
+interface SignedSessionClaims {
+  sub: string;
+  pw: string;
+  exp: number;
+  v: 1;
+}
+
+async function signSession(env: AuthEnv, claims: SignedSessionClaims): Promise<string> {
+  const payload = encodeBase64Url(JSON.stringify(claims));
+  return `v2.${payload}.${await hmacSha256(sessionSigningSecret(env), payload)}`;
+}
+
+async function readSignedSession(env: AuthEnv, token: string): Promise<SignedSessionClaims | null> {
+  const [prefix, payload, signature, extra] = token.split('.');
+  if (prefix !== 'v2' || !payload || !signature || extra !== undefined) return null;
+  if (!constantTimeEqual(signature, await hmacSha256(sessionSigningSecret(env), payload))) return null;
+  try {
+    const claims = JSON.parse(decodeBase64Url(payload)) as Partial<SignedSessionClaims>;
+    const exp = claims.exp;
+    if (claims.v !== 1 || typeof claims.sub !== 'string' || !claims.sub ||
+        typeof claims.pw !== 'string' || !claims.pw ||
+        typeof exp !== 'number' || !Number.isSafeInteger(exp) || exp <= Math.floor(Date.now() / 1000)) return null;
+    return { sub: claims.sub, pw: claims.pw, exp, v: 1 };
+  } catch {
+    return null;
+  }
+}
+
+/** Stateless signed cookie: zero D1 writes per login or refresh. */
 export async function createSession(db: D1Database, env: AuthEnv, user: AuthenticatedUser): Promise<Response> {
-  const token = randomToken();
   const hours = Math.max(1, Math.min(24, Number(env.SESSION_TTL_HOURS) || 8));
-  const now = new Date();
-  const expires = new Date(now.getTime() + hours * 60 * 60 * 1000).toISOString();
-  await db.prepare(
-    'INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
-  ).bind(await sha256(token), user.id, now.toISOString(), expires).run();
+  const password = await db.prepare(
+    'SELECT password_hash AS passwordHash FROM users WHERE id = ?'
+  ).bind(user.id).first<{ passwordHash: string | null }>();
+  const token = await signSession(env, {
+    sub: user.id,
+    pw: (password?.passwordHash || '').slice(0, 12),
+    exp: Math.floor(Date.now() / 1000) + hours * 60 * 60,
+    v: 1
+  });
   return json({ success: true, user }, 200, { 'Set-Cookie': sessionCookie(token, hours * 60 * 60) });
 }
 
@@ -246,6 +311,20 @@ export async function getSession(request: Request, env: AuthEnv): Promise<Authen
   const token = cookieValue(request, 'nl_session');
   if (!token) return null;
   const db = requireDatabase(env);
+  const claims = token.startsWith('v2.') ? await readSignedSession(env, token) : null;
+  if (claims) {
+    const row = await db.prepare(
+      `SELECT u.id, u.email, u.name, u.role, u.tenant_id AS tenantId, u.employee_id AS employeeId,
+              u.email_verified AS emailVerified, u.password_hash AS passwordHash
+         FROM users u LEFT JOIN tenants t ON t.id = u.tenant_id
+        WHERE u.id = ? AND u.active = 1
+          AND (u.tenant_id IS NULL OR t.status != 'SUSPENDED')`
+    ).bind(claims.sub).first<(AuthenticatedUser & { emailVerified?: number; passwordHash?: string }) | null>();
+    if (!row || (row.passwordHash || '').slice(0, 12) !== claims.pw) return null;
+    return { ...row, emailVerified: Number(row.emailVerified) === 1 };
+  }
+  // Legacy database-backed cookies remain valid until they expire. No new
+  // legacy session is written after this migration.
   const row = await db.prepare(
     `SELECT u.id, u.email, u.name, u.role, u.tenant_id AS tenantId, u.employee_id AS employeeId,
             u.email_verified AS emailVerified
@@ -254,11 +333,7 @@ export async function getSession(request: Request, env: AuthEnv): Promise<Authen
      WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1
        AND (u.tenant_id IS NULL OR t.status != 'SUSPENDED')`
   ).bind(await sha256(token), new Date().toISOString()).first<AuthenticatedUser & { emailVerified?: number }>();
-  if (!row) return null;
-  // Billing-expired tenants keep a valid session so they can access read-only data and
-  // exports; mutating endpoints enforce writability via entitlements. Suspended tenants
-  // are administratively banned and are rejected above.
-  return { ...row, emailVerified: Number(row.emailVerified) === 1 };
+  return row ? { ...row, emailVerified: Number(row.emailVerified) === 1 } : null;
 }
 
 /** The configured PIN must match the same 6–8 digit format the verifier accepts. */
@@ -317,43 +392,86 @@ export async function requireTenantRole(
   return user;
 }
 
+interface RateCounter {
+  windowStartedAt: number;
+  attempts: number;
+}
+
+interface RateCounters {
+  login: Map<string, RateCounter>;
+  send: Map<string, RateCounter>;
+}
+
+/** Isolate-local counters: zero D1 writes and no DO RPC budget impact.
+ *
+ *  workerd hands each request a fresh D1 binding proxy, so the proxy identity
+ *  cannot key a shared counter. Pages publishes a stable CF_PAGES_URL/BRANCH
+ *  inside the isolate; Node test shims do not, and fall back to the DB object
+ *  so separate test databases never share attempt totals.
+ */
+const RATE_COUNTERS = new Map<string, RateCounters>();
+const DB_RATE_SCOPE = new WeakMap<D1Database, string>();
+let currentRateScope: string | null = null;
+
+export function setRateLimitScope(scope: string | null): void {
+  currentRateScope = scope;
+}
+
+function rateCounters(db: D1Database): RateCounters {
+  let key = currentRateScope;
+  if (!key) {
+    key = DB_RATE_SCOPE.get(db) ?? null;
+    if (!key) {
+      key = `db-${RATE_COUNTERS.size + 1}`;
+      DB_RATE_SCOPE.set(db, key);
+    }
+  }
+  let counters = RATE_COUNTERS.get(key);
+  if (!counters) {
+    counters = { login: new Map(), send: new Map() };
+    RATE_COUNTERS.set(key, counters);
+  }
+  return counters;
+}
+
+/** Bounded in-isolate counters: zero D1 writes and no DO RPC budget impact. */
+function bumpRateCounter(
+  counters: Map<string, RateCounter>,
+  key: string,
+  maxAttempts: number,
+  windowSeconds: number,
+  errorCode: string
+): void {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (counters.size > 10_000) {
+    for (const [entryKey, entry] of counters) {
+      if (nowSeconds - entry.windowStartedAt >= windowSeconds) counters.delete(entryKey);
+    }
+  }
+  const current = counters.get(key);
+  const fresh = !current || nowSeconds - current.windowStartedAt >= windowSeconds;
+  const startedAt = current && !fresh ? current.windowStartedAt : nowSeconds;
+  const attempts = current && !fresh ? current.attempts + 1 : 1;
+  counters.set(key, { windowStartedAt: startedAt, attempts });
+  if ((counters.get(key)?.attempts || 0) > maxAttempts) throw new HttpError(429, errorCode);
+}
+
 export async function enforceLoginRateLimit(
   db: D1Database,
   subject: string,
   maxAttempts = 10
 ): Promise<void> {
-  const subjectHash = await sha256(subject);
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  const attempt = await db.prepare(
-    `INSERT INTO auth_attempts (subject_hash, window_started_at, attempts) VALUES (?, ?, 1)
-     ON CONFLICT(subject_hash) DO UPDATE SET
-       attempts = CASE
-         WHEN excluded.window_started_at - auth_attempts.window_started_at >= 900 THEN 1
-         ELSE auth_attempts.attempts + 1
-       END,
-       window_started_at = CASE
-         WHEN excluded.window_started_at - auth_attempts.window_started_at >= 900 THEN excluded.window_started_at
-         ELSE auth_attempts.window_started_at
-       END
-     RETURNING attempts`
-  ).bind(subjectHash, nowSeconds).first<{ attempts: number }>();
-  if (!attempt || attempt.attempts > maxAttempts) throw new HttpError(429, 'rate_limited');
+  bumpRateCounter(rateCounters(db).login, await sha256(subject), maxAttempts, 900, 'rate_limited');
 }
 
-/** Clears the failure counter after a successful credential check. */
+/** Clears the in-isolate failure counter after a successful credential check. */
 export async function clearLoginRateLimit(db: D1Database, subject: string): Promise<void> {
-  const subjectHash = await sha256(subject);
-  try {
-    await db.prepare('DELETE FROM auth_attempts WHERE subject_hash = ?').bind(subjectHash).run();
-  } catch {
-    // Never block a successful login because the limiter table is unavailable.
-  }
+  rateCounters(db).login.delete(await sha256(subject));
 }
 
 /**
- * Throttle for outbound verification emails. Uses its own window table so a
- * flood of "send me a verification link" calls cannot exhaust the login
- * attempt budget, and so the limit can be much tighter than the login limit.
+ * Throttle for outbound verification emails. Separate counters keep a flood of
+ * "send me a verification link" calls out of the login-attempt budget.
  */
 export async function enforceSendRateLimit(
   db: D1Database,
@@ -361,31 +479,13 @@ export async function enforceSendRateLimit(
   maxAttempts: number,
   windowSeconds: number
 ): Promise<void> {
-  const subjectHash = await sha256(subject);
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  try {
-    const attempt = await db.prepare(
-      `INSERT INTO email_verification_sends (subject_hash, window_started_at, attempts) VALUES (?, ?, 1)
-       ON CONFLICT(subject_hash) DO UPDATE SET
-         attempts = CASE
-           WHEN excluded.window_started_at - email_verification_sends.window_started_at >= ? THEN 1
-           ELSE email_verification_sends.attempts + 1
-         END,
-         window_started_at = CASE
-           WHEN excluded.window_started_at - email_verification_sends.window_started_at >= ? THEN excluded.window_started_at
-           ELSE email_verification_sends.window_started_at
-         END
-       RETURNING attempts`
-    ).bind(subjectHash, nowSeconds, windowSeconds, windowSeconds).first<{ attempts: number }>();
-    if (!attempt || attempt.attempts > maxAttempts) {
-      throw new HttpError(429, 'verification_email_rate_limited');
-    }
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    // The throttle table is missing (migration not applied yet): fall back to the
-    // shared login limiter so the endpoint still cannot be used as a mail pump.
-    await enforceLoginRateLimit(db, `verification-send:${subject}`);
-  }
+  bumpRateCounter(
+    rateCounters(db).send,
+    `send:${await sha256(subject)}`,
+    maxAttempts,
+    windowSeconds,
+    'verification_email_rate_limited'
+  );
 }
 
 function decodeBase32(secret: string): Uint8Array {

@@ -1,6 +1,6 @@
 import type { BusinessType } from '../businessTypes';
 
-export type UserRole = 'superadmin' | 'admin' | 'manager' | 'teamlead' | 'staff';
+export type UserRole = 'superadmin' | 'admin' | 'manager' | 'teamlead' | 'cashier' | 'staff';
 
 export interface Employee {
   id: string;
@@ -52,6 +52,18 @@ export interface StockItem {
   imageUrl?: string;
   archived?: boolean;
   lastUpdated: string;
+}
+
+export interface StockCategory {
+  id: string;
+  name: string;
+  nameAr?: string;
+  /** Normalised #RRGGBB accent used by the POS category filter and tiles. */
+  color: string;
+  imageUrl?: string;
+  sortOrder: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface StockOutLog {

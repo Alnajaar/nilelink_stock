@@ -7,6 +7,7 @@ import {
   ClipboardList,
   Layers3,
   PackagePlus,
+  Palette,
   ScanLine,
   Search,
   Tags,
@@ -15,11 +16,12 @@ import {
 } from 'lucide-react';
 import { ApiService, type InventoryBatchRow, type InventoryPriceHistoryRow, type InventoryVarianceRow } from '../services/apiService';
 import { CameraScannerModal } from './CameraScannerModal';
+import { CategoryManagerModal } from './CategoryManagerModal';
 import { useI18n } from '../i18n/I18nProvider';
-import { localizedProductName } from '../i18n/lookup';
+import { localizedProductName, translateCategory, translateUnit } from '../i18n/lookup';
 import { can } from '../../shared/permissions';
 import { SUPERMARKET_CATEGORIES } from '../data/supermarketSeed';
-import type { StockItem, UserRole } from '../types/stock';
+import type { StockCategory, StockItem, UserRole } from '../types/stock';
 
 type ScaleView = 'catalog' | 'receiving' | 'count' | 'waste' | 'variance' | 'batches' | 'prices';
 
@@ -123,6 +125,8 @@ export const SupermarketInventoryScreen: React.FC<SupermarketInventoryScreenProp
   const [varianceRows, setVarianceRows] = useState<InventoryVarianceRow[]>([]);
   const [batchRows, setBatchRows] = useState<InventoryBatchRow[]>([]);
   const [priceRows, setPriceRows] = useState<InventoryPriceHistoryRow[]>([]);
+  const [categories, setCategories] = useState<StockCategory[]>([]);
+  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
 
   const canManage = can(role, 'stock.catalog');
   const canReceive = can(role, 'stock.in');
@@ -162,6 +166,12 @@ export const SupermarketInventoryScreen: React.FC<SupermarketInventoryScreenProp
   useEffect(() => {
     if (view === 'catalog') void loadCatalog();
   }, [view, loadCatalog]);
+
+  useEffect(() => {
+    void ApiService.getInventoryCategories(tenantId)
+      .then(setCategories)
+      .catch(() => setCategories([]));
+  }, [tenantId]);
 
   useEffect(() => {
     if (view !== 'variance' || !canReport) return;
@@ -313,7 +323,17 @@ export const SupermarketInventoryScreen: React.FC<SupermarketInventoryScreenProp
     setSelectedItem(null);
   }, [selectedItem, language, wasteQty, wasteReason, wasteShift, onRecordWaste, onShowToast, t]);
 
-  const categories = useMemo(() => ['', ...SUPERMARKET_CATEGORIES], []);
+  const categoryOptions = useMemo(() => {
+    const names = new Set<string>(SUPERMARKET_CATEGORIES);
+    for (const entry of categories) names.add(entry.name);
+    for (const item of items) if (item.category) names.add(item.category);
+    return ['', ...Array.from(names).sort((a, b) => a.localeCompare(b))];
+  }, [categories, items]);
+  const categoryColors = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of categories) map.set(entry.name.toLowerCase(), entry.color);
+    return map;
+  }, [categories]);
   const selectedName = selectedItem ? localizedProductName(selectedItem, language) : '';
 
   const renderProductResolver = (target: 'receiving' | 'count' | 'waste') => (
@@ -422,7 +442,7 @@ export const SupermarketInventoryScreen: React.FC<SupermarketInventoryScreenProp
                 className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
               >
                 <option value="">{t('stock:inventoryScale.search.categoryAll')}</option>
-                {categories.map(entry => <option key={entry} value={entry}>{entry}</option>)}
+                {categoryOptions.filter(Boolean).map(entry => <option key={entry} value={entry}>{entry}</option>)}
               </select>
             </label>
             <label>
@@ -445,9 +465,22 @@ export const SupermarketInventoryScreen: React.FC<SupermarketInventoryScreenProp
             <span data-testid="inventory-scale-results">
               {t('stock:inventoryScale.results', { total: formatNumber(total), ms: formatNumber(queryMs) })}
             </span>
-            <span data-testid="inventory-scale-page">
-              {t('stock:inventoryScale.page.label', { page: formatNumber(page), pages: formatNumber(pageCount) })}
-            </span>
+            <div className="flex items-center gap-2">
+              <span data-testid="inventory-scale-page">
+                {t('stock:inventoryScale.page.label', { page: formatNumber(page), pages: formatNumber(pageCount) })}
+              </span>
+              {canManage && (
+                <button
+                  type="button"
+                  data-testid="inventory-scale-manage-categories"
+                  onClick={() => setCategoryManagerOpen(true)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Palette className="h-3.5 w-3.5 text-amber-600" />
+                  {t('stock:inventoryScale.category.manage')}
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="inventory-scale-bulk-bar">
@@ -503,11 +536,19 @@ export const SupermarketInventoryScreen: React.FC<SupermarketInventoryScreenProp
                       />
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-semibold text-slate-800">{displayName}</div>
-                        <div className="truncate text-xs text-slate-500">{item.sku || item.barcode || item.id} · {item.category}</div>
+                        <div className="flex min-w-0 items-center gap-1.5 text-xs text-slate-500">
+                          <span className="truncate">{item.sku || item.barcode || item.id} ·</span>
+                          <span
+                            aria-hidden="true"
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: categoryColors.get(item.category.toLowerCase()) || '#94A3B8' }}
+                          />
+                          <span className="truncate">{translateCategory(t, item.category)}</span>
+                        </div>
                       </div>
                       <div className="shrink-0 text-end">
                         <div data-testid="inventory-scale-row-stock" className={`text-sm font-bold ${low ? 'text-rose-600' : 'text-emerald-700'}`}>
-                          {formatNumber(item.currentStock)} {item.unit}
+                          {formatNumber(item.currentStock)} {translateUnit(t, item.unit)}
                         </div>
                         <div className="text-[11px] text-slate-400">{low ? t('stock:inventoryScale.stockLow') : t('stock:inventoryScale.stockOk')}</div>
                       </div>
@@ -640,6 +681,18 @@ export const SupermarketInventoryScreen: React.FC<SupermarketInventoryScreenProp
           </tbody></table></div>
         </section>
       )}
+
+      <CategoryManagerModal
+        isOpen={categoryManagerOpen}
+        tenantId={tenantId}
+        categories={categories}
+        onClose={() => setCategoryManagerOpen(false)}
+        onChanged={next => {
+          setCategories(next);
+          void loadCatalog();
+        }}
+        onShowToast={onShowToast}
+      />
 
       <CameraScannerModal
         isOpen={scannerOpen}

@@ -29,6 +29,7 @@ const LANGUAGES = [
       owner: 'Owner',
       manager: 'Manager',
       teamlead: 'Team lead',
+      cashier: 'Cashier',
       staff: 'Employee'
     }
   },
@@ -43,6 +44,7 @@ const LANGUAGES = [
       owner: 'مالك',
       manager: 'مدير',
       teamlead: 'مشرف فريق',
+      cashier: 'أمين الصندوق',
       staff: 'موظف'
     }
   }
@@ -52,7 +54,7 @@ const ROLES = [
   { id: 'owner', pin: '654321', shellRole: 'admin', labelKey: 'owner' },
   { id: 'manager', pin: '789012', shellRole: 'manager', labelKey: 'manager' },
   { id: 'teamlead', pin: '567890', shellRole: 'teamlead', labelKey: 'teamlead' },
-  { id: 'staff', pin: '123456', shellRole: 'staff', labelKey: 'staff' }
+  { id: 'staff', pin: '123456', shellRole: 'staff', labelKey: 'cashier' }
 ] as const;
 
 type Language = (typeof LANGUAGES)[number];
@@ -91,6 +93,13 @@ async function openPinScreen(
     data: { registerOpen: true }
   });
   expect(reset.ok()).toBeTruthy();
+
+  // The built Hostinger app resolves shared links through the tenant API, so
+  // seed the requested business type on the server as well as in localStorage.
+  const tenant = await context.request.put(`${origin}/api/tenants/${TENANT_ID}`, {
+    data: { businessType, currency: 'USD' }
+  });
+  expect(tenant.ok()).toBeTruthy();
 
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.addInitScript(data => {
@@ -173,8 +182,16 @@ for (const language of LANGUAGES) {
         await openPinScreen(page, context, baseURL, language, viewport, businessType, false);
 
         await expect(page.getByTestId('pin-role-hint')).toHaveCount(0);
-        await expect(page.getByText(language.quickSignIn)).toBeVisible();
-        await page.getByTestId('pin-demo-admin').click();
+        const demoAdmin = page.getByTestId('pin-demo-admin');
+        if (await demoAdmin.count() > 0) {
+          // Vite dev build keeps the legacy demo shortcuts.
+          await expect(page.getByText(language.quickSignIn)).toBeVisible();
+          await demoAdmin.click();
+        } else {
+          // Production builds hide DEV shortcuts; the seeded owner PIN still
+          // exercises the same non-supermarket sign-in path.
+          await pressPin(page, '654321');
+        }
         await expect(page.getByTestId('store-workspace')).toHaveAttribute('data-user-role', 'admin');
         await screenshot(page, `${tag}-${businessType}-legacy`);
       });

@@ -38,6 +38,46 @@ async function main(): Promise<void> {
       insertItem.run(`perf-item-${index}`, POS_TENANT_ID, `perf-sale-${index}`);
     }
     sqlite.exec('COMMIT');
+    // 0031 dashboards read the bounded summary tables. This harness seeds the
+    // ledger directly for scale, so populate those tables with the same
+    // one-time backfill shape the migration uses for pre-0031 sale rows.
+    sqlite.exec('BEGIN');
+    sqlite.prepare(
+      `INSERT OR IGNORE INTO pos_sales_day_summary
+         (tenant_id, branch_id, day, sale_count, revenue_minor, tax_minor)
+       SELECT tenant_id, branch_id, substr(created_at, 1, 10), COUNT(*),
+              COALESCE(SUM(total_minor), 0), COALESCE(SUM(tax_minor), 0)
+         FROM pos_sales GROUP BY 1, 2, 3`
+    ).run();
+    sqlite.prepare(
+      `INSERT OR IGNORE INTO pos_sales_hour_summary
+         (tenant_id, branch_id, day, hour, sale_count, total_minor)
+       SELECT tenant_id, branch_id, substr(created_at, 1, 10),
+              CAST(strftime('%H', created_at) AS INTEGER), COUNT(*),
+              COALESCE(SUM(total_minor), 0)
+         FROM pos_sales GROUP BY 1, 2, 3, 4`
+    ).run();
+    sqlite.prepare(
+      `INSERT OR IGNORE INTO pos_sales_item_summary
+         (tenant_id, branch_id, day, item_id, item_name, quantity_milli, total_minor)
+       SELECT s.tenant_id, s.branch_id, substr(s.created_at, 1, 10), si.item_id,
+              COALESCE(MAX(si.item_name), ''), SUM(si.quantity_milli),
+              COALESCE(SUM(si.line_total_minor), 0)
+         FROM pos_sale_items si
+         JOIN pos_sales s ON s.tenant_id = si.tenant_id AND s.id = si.sale_id
+        GROUP BY 1, 2, 3, 4`
+    ).run();
+    sqlite.prepare(
+      `INSERT OR IGNORE INTO pos_sales_cashier_summary
+         (tenant_id, branch_id, day, cashier_id, shift_id, cashier_name, sale_count, total_minor)
+       SELECT s.tenant_id, s.branch_id, substr(s.created_at, 1, 10), s.cashier_id,
+              COALESCE(s.shift_id, ''), COALESCE(MAX(u.name), ''), COUNT(*),
+              COALESCE(SUM(s.total_minor), 0)
+         FROM pos_sales s
+         LEFT JOIN users u ON u.id = s.cashier_id AND u.tenant_id = s.tenant_id
+        GROUP BY 1, 2, 3, 4, 5`
+    ).run();
+    sqlite.exec('COMMIT');
     const seedMs = performance.now() - seedStart;
 
     const row = sqlite.prepare('SELECT COUNT(*) AS count FROM pos_sales WHERE tenant_id = ?')

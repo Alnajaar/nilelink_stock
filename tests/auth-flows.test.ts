@@ -74,7 +74,8 @@ test('Password reset flow: forgot password, token generation, reset, and login w
     RESEND_API_KEY: 'resend-test-key',
     MAIL_FROM: 'NileLink <no-reply@nilelink.app>',
     APP_BASE_URL: 'https://app.example',
-    GOOGLE_CLIENT_ID: 'test-google-client-id.apps.googleusercontent.com'
+    GOOGLE_CLIENT_ID: 'test-google-client-id.apps.googleusercontent.com',
+    POS_SESSION_SECRET: 'test-pos-session-signing-secret-minimum-32'
   };
 
   const originalFetch = globalThis.fetch;
@@ -166,6 +167,25 @@ test('Password reset flow: forgot password, token generation, reset, and login w
       newPassword: 'another-password-14'
     });
     assert.equal(reuseFail.status, 400);
+
+    env.RESEND_API_KEY = '';
+    env.MAIL_FROM = '';
+    const originalLog = console.log;
+    const loggedMessages: string[] = [];
+    console.log = (...values: unknown[]) => loggedMessages.push(values.join(' '));
+    try {
+      const unavailableMail = await call('/api/auth/forgot-password', 'POST', {
+        email: 'owner@example.com'
+      });
+      assert.equal(unavailableMail.status, 200);
+      const remainingTokens = sqlite.prepare(
+        'SELECT COUNT(*) AS count FROM password_reset_tokens WHERE user_id = ?'
+      ).get('u-1') as { count: number };
+      assert.equal(remainingTokens.count, 0, 'a reset token must not remain usable without email delivery');
+      assert.equal(loggedMessages.some(message => message.includes('reset-token=')), false);
+    } finally {
+      console.log = originalLog;
+    }
 
     // 7. Config endpoint includes googleClientId
     const configRes = await call('/api/auth/config', 'GET');

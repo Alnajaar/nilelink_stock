@@ -118,11 +118,11 @@ export const POS_PRODUCTS: SeededProduct[] = [
     imageUrl: '/item-images/citrus.svg'
   },
   {
-    id: 'bread-01', name: 'Sourdough Bread', sellPriceMinor: 100, taxRateBps: 0,
+    id: 'bread-01', name: 'Sourdough Bread', nameAr: 'خبز العجين المخمر', sellPriceMinor: 100, taxRateBps: 0,
     costMinor: 40, currentStock: 500, category: 'Bakery', unit: 'loaf'
   },
   {
-    id: 'milk-01', name: 'Whole Milk', sellPriceMinor: 300, taxRateBps: 500,
+    id: 'milk-01', name: 'Whole Milk', nameAr: 'حليب كامل الدسم', sellPriceMinor: 300, taxRateBps: 500,
     costMinor: 120, currentStock: 500, category: 'Dairy', unit: 'bottle'
   },
   {
@@ -144,6 +144,31 @@ export interface PosBackend {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+/**
+ * Wrangler applies each D1 migration inside a transaction. Mirror that here so
+ * `PRAGMA defer_foreign_keys` behaves the same as it will in production; running
+ * migration SQL in autocommit mode would make deferred constraints immediate.
+ */
+export function applyMigrationSql(sqlite: DatabaseSync, sql: string): void {
+  sqlite.exec('BEGIN');
+  try {
+    sqlite.exec(sql);
+    sqlite.exec('COMMIT');
+  } catch (error) {
+    try {
+      sqlite.exec('PRAGMA defer_foreign_keys = OFF;');
+    } catch {
+      // The failed statement may have left no pragmas to reset.
+    }
+    try {
+      sqlite.exec('ROLLBACK');
+    } catch {
+      // The transaction may already have been rolled back by SQLite.
+    }
+    throw error;
+  }
 }
 
 /** Applies every migration file in order, exactly once per statement. */
@@ -189,7 +214,7 @@ export function applyMigrations(sqlite: DatabaseSync): void {
   for (const file of readdirSync('migrations').filter(name => name.endsWith('.sql')).sort()) {
     const sql = readFileSync(`migrations/${file}`, 'utf8');
     try {
-      sqlite.exec(sql);
+      applyMigrationSql(sqlite, sql);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       // "duplicate column name" / "already exists" means the guard already added the
@@ -213,6 +238,12 @@ export async function seedDemoData(
   const registerOpen = options.registerOpen !== false;
   const timestamp = nowIso();
   sqlite.exec('PRAGMA foreign_keys = ON;');
+  sqlite.prepare(
+    `UPDATE plans
+     SET max_terminals = 3,
+         entitlements_json = json_set(entitlements_json, '$.limits.max_terminals', 3)
+     WHERE id = 'plan-starter'`
+  ).run();
 
   const tenant = sqlite.prepare(
     `INSERT INTO tenants
@@ -240,11 +271,11 @@ export async function seedDemoData(
   sqlite.prepare(
     `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, created_at)
      VALUES (?, ?, ?, 'unchanged', 'unchanged', ?, ?, 1, ?)`
-  ).run('user-cashier', 'cashier@e2e.test', 'Omar Nasser', 'staff', POS_TENANT_ID, timestamp);
+  ).run('user-cashier', 'cashier@e2e.test', 'Omar Nasser', 'cashier', POS_TENANT_ID, timestamp);
   sqlite.prepare(
     `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, created_at)
      VALUES (?, ?, ?, 'unchanged', 'unchanged', ?, ?, 1, ?)`
-  ).run('user-cashier-b', 'cashier-b@e2e.test', 'Nadia Saleh', 'staff', POS_TENANT_ID, timestamp);
+  ).run('user-cashier-b', 'cashier-b@e2e.test', 'Nadia Saleh', 'cashier', POS_TENANT_ID, timestamp);
   sqlite.prepare(
     `INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, created_at)
      VALUES (?, ?, ?, 'unchanged', 'unchanged', ?, ?, 1, ?)`
@@ -262,7 +293,7 @@ export async function seedDemoData(
     'INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
   );
   for (const [label, userId] of [
-    ['manager', 'user-manager'], ['teamlead', 'user-teamlead'], ['cashier', 'user-cashier'],
+    ['owner', 'user-owner'], ['manager', 'user-manager'], ['teamlead', 'user-teamlead'], ['cashier', 'user-cashier'],
     ['platform', 'user-platform'], ['cafe', 'user-other']
   ] as const) {
     session.run(demoSessionTokenHash(label), userId, timestamp, '2999-01-01T00:00:00.000Z');
@@ -271,8 +302,8 @@ export async function seedDemoData(
   const employees: Array<{ id: string; userId: string; name: string; pin: string; role: string }> = [
     { id: 'emp-owner', userId: 'user-owner', name: 'Demo Owner', pin: POS_OWNER_PIN, role: 'admin' },
     { id: 'emp-manager', userId: 'user-manager', name: 'Layla Haddad', pin: POS_MANAGER_PIN, role: 'manager' },
-    { id: 'emp-cashier', userId: 'user-cashier', name: 'Omar Nasser', pin: POS_CASHIER_PIN, role: 'staff' },
-    { id: 'emp-cashier-b', userId: 'user-cashier-b', name: 'Nadia Saleh', pin: POS_CASHIER_B_PIN, role: 'staff' },
+    { id: 'emp-cashier', userId: 'user-cashier', name: 'Omar Nasser', pin: POS_CASHIER_PIN, role: 'cashier' },
+    { id: 'emp-cashier-b', userId: 'user-cashier-b', name: 'Nadia Saleh', pin: POS_CASHIER_B_PIN, role: 'cashier' },
     { id: 'emp-teamlead', userId: 'user-teamlead', name: 'Supervisor Lane', pin: POS_TEAMLEAD_PIN, role: 'teamlead' }
   ];
   for (const employee of employees) {

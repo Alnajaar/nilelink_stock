@@ -67,7 +67,7 @@ export const SupermarketWorkforcePanel: React.FC<SupermarketWorkforcePanelProps>
       const [serverSchedules, serverSwaps, serverReviews, ownHistory, roster] = await Promise.all([
         ApiService.getSchedules(tenantId),
         ApiService.getShiftSwaps(tenantId),
-        canManage ? ApiService.getTimeReviews(tenantId, 'requested') : ApiService.getMyTimeReviews(tenantId),
+        canManage ? ApiService.getTimeReviews(tenantId) : ApiService.getMyTimeReviews(tenantId),
         canManage ? Promise.resolve([]) : ApiService.getMyTimeHistory(tenantId, `${today().slice(0, 8)}01`, today()),
         canManage ? ApiService.getEmployees(tenantId) : Promise.resolve([])
       ]);

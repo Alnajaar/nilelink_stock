@@ -514,8 +514,9 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
       undefined,
       managerCookie
     );
+    const managerRosterText = await managerRoster.clone().text();
     const roster = await managerRoster.json() as { employees: Array<Record<string, unknown>> };
-    assert.equal(managerRoster.status, 200);
+    assert.equal(managerRoster.status, 200, managerRosterText);
     assert.equal(roster.employees.length, 2);
     assert.equal('payRateMinor' in roster.employees.find(employee => employee.name === 'Manager User')!, false);
 
@@ -541,24 +542,28 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     }, managerCookie);
     assert.equal(managerCompensationUpdate.status, 403);
 
-    const staffCreate = await call('/api/workforce/employees', 'POST', {
+    const cashierCreate = await call('/api/workforce/employees', 'POST', {
       tenantId: registrationData.tenant.id,
-      name: 'Staff User',
-      role: 'staff',
+      name: 'Cashier User',
+      role: 'cashier',
       pin: '482916',
       payType: 'hourly',
       payRateMinor: 1500,
       payPeriod: 'monthly',
       currency: 'USD'
     }, cookie);
-    assert.equal(staffCreate.status, 201);
-    const staffLogin = await call('/api/auth/pin', 'POST', {
+    assert.equal(cashierCreate.status, 201, await cashierCreate.clone().text());
+    const createdCashier = (await cashierCreate.json() as { employee: { role: string } }).employee;
+    assert.equal(createdCashier.role, 'cashier');
+    const cashierLogin = await call('/api/auth/pin', 'POST', {
       tenantId: registrationData.tenant.id,
       pin: '482916'
     });
-    assert.equal(staffLogin.status, 200);
-    const staffCookie = staffLogin.headers.get('set-cookie')?.split(';')[0];
-    assert.ok(staffCookie);
+    assert.equal(cashierLogin.status, 200);
+    const cashierLoginBody = await cashierLogin.clone().json() as { user: { role: string } };
+    assert.equal(cashierLoginBody.user.role, 'cashier');
+    const cashierCookie = cashierLogin.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(cashierCookie);
 
     const pricedInventory = await call('/api/inventory', 'PUT', {
       tenantId: registrationData.tenant.id,
@@ -617,8 +622,15 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
       pin: '482916'
     });
     assert.equal(cashierPosSession.status, 201, await cashierPosSession.clone().text());
-    const cashierToken = (await cashierPosSession.json() as { token: string }).token;
+    const cashierPosBody = await cashierPosSession.json() as { token: string; user: { role: string } };
+    assert.equal(cashierPosBody.user.role, 'cashier');
+    const cashierToken = cashierPosBody.token;
 
+    sqlite.prepare(
+      `UPDATE plans SET max_terminals = 1,
+         entitlements_json = '{"features":{},"limits":{"max_terminals":1}}'
+       WHERE id = ?`
+    ).run('plan-starter');
     const registerCreate = await callPos('/api/pos/registers', 'POST', {
       tenantId: registrationData.tenant.id,
       branchId,
@@ -645,6 +657,14 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     assert.equal(cashierRegister.registerSessionId, registerSessionId);
     assert.equal('openingFloatMinor' in cashierRegister, false);
 
+    const overLimitRegister = await callPos('/api/pos/registers', 'POST', {
+      tenantId: registrationData.tenant.id,
+      branchId,
+      name: 'Extra Register'
+    }, managerToken);
+    assert.equal(overLimitRegister.status, 409, await overLimitRegister.clone().text());
+    assert.equal((await overLimitRegister.json() as { error: string }).error, 'limit_exceeded');
+
     const cashierCatalog = await callPos(
       `/api/pos/catalog?tenantId=${registrationData.tenant.id}&branchId=${branchId}&registerSessionId=${registerSessionId}`,
       'GET', undefined, cashierToken
@@ -653,7 +673,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     const catalogItem = (await cashierCatalog.json() as { items: Array<Record<string, unknown>> }).items[0];
     assert.equal('costMinor' in catalogItem, false);
     assert.equal('profitMinor' in catalogItem, false);
-    const cashierInventory = await call(`/api/inventory?tenantId=${registrationData.tenant.id}`, 'GET', undefined, staffCookie);
+    const cashierInventory = await call(`/api/inventory?tenantId=${registrationData.tenant.id}`, 'GET', undefined, cashierCookie);
     const cashierInventoryItem = (await cashierInventory.json() as { items: Array<Record<string, unknown>> }).items[0];
     assert.equal('unitCost' in cashierInventoryItem, false);
     assert.equal('costMinor' in cashierInventoryItem, false);
@@ -730,7 +750,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
       .get(registrationData.tenant.id, 'milk-item-1') as { currentStock: number };
     assert.equal(saleStock.currentStock, 7);
 
-    const saleItem = sqlite.prepare('SELECT id FROM pos_sale_items WHERE sale_id = ?').get(saleBody.saleId) as { id: string };
+    const saleItem = sqlite.prepare('SELECT id FROM pos_sale_items_read WHERE sale_id = ?').get(saleBody.saleId) as { id: string };
     const refundBody = {
       tenantId: registrationData.tenant.id,
       branchId,
@@ -778,17 +798,18 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
       'SELECT current_stock AS currentStock FROM inventory_items WHERE tenant_id = ? AND id = ?'
     ).get(registrationData.tenant.id, 'milk-item-1') as { currentStock: number };
     assert.equal(restoredStock.currentStock, 8);
-    const refundAudit = sqlite.prepare(
-      `SELECT actor_id AS actorId, approver_id AS approverId, reason, before_json AS beforeJson, after_json AS afterJson
-       FROM pos_audit_log WHERE tenant_id = ? AND action = 'sale.refunded' LIMIT 1`
-    ).get(registrationData.tenant.id) as {
-      actorId: string; approverId: string; reason: string; beforeJson: string; afterJson: string;
+    const refundRecord = sqlite.prepare(
+      `SELECT requested_by AS actorId, approved_by AS approverId, reason,
+              sale_id AS saleId, amount_minor AS amountMinor
+       FROM pos_refunds WHERE tenant_id = ? AND sale_id = ? LIMIT 1`
+    ).get(registrationData.tenant.id, saleBody.saleId) as {
+      actorId: string; approverId: string; reason: string; saleId: string; amountMinor: number;
     };
-    assert.ok(refundAudit.actorId);
-    assert.ok(refundAudit.approverId);
-    assert.equal(refundAudit.reason, refundBody.reason);
-    assert.ok(JSON.parse(refundAudit.beforeJson).saleTotalMinor);
-    assert.ok(JSON.parse(refundAudit.afterJson).amountMinor);
+    assert.ok(refundRecord.actorId);
+    assert.ok(refundRecord.approverId);
+    assert.equal(refundRecord.reason, refundBody.reason);
+    assert.equal(refundRecord.saleId, saleBody.saleId);
+    assert.ok(refundRecord.amountMinor > 0);
 
     // --- Cart discount: ceiling, manager override and voided-line audit -----
     // 131 minor at 16% -> 21 discount -> 110 charged.
@@ -821,7 +842,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     assert.equal(discountedRow.discountMinor, 20);
     assert.equal(discountedRow.totalMinor, 110);
     const discountAudit = sqlite.prepare(
-      `SELECT approver_id AS approverId, reason FROM pos_audit_log
+      `SELECT approver_id AS approverId, reason FROM pos_audit_log_read
        WHERE tenant_id = ? AND action = 'sale.discount' AND entity_id = ?`
     ).get(registrationData.tenant.id, aboveLimitSale.saleId) as { approverId: string; reason: string };
     assert.ok(discountAudit.approverId);
@@ -845,7 +866,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     const smallDiscount = await callPos('/api/pos/sales', 'POST', voidedSale, cashierToken);
     assert.equal(smallDiscount.status, 201, await smallDiscount.clone().text());
     const voidAudit = sqlite.prepare(
-      `SELECT actor_id AS actorId, reason FROM pos_audit_log
+      `SELECT actor_id AS actorId, reason FROM pos_audit_log_read
        WHERE tenant_id = ? AND action = 'sale.line_voided' AND entity_id = ?`
     ).get(registrationData.tenant.id, voidedSale.saleId) as { actorId: string; reason: string };
     assert.ok(voidAudit.actorId);
@@ -879,9 +900,10 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
       /pos_sales_are_append_only/
     );
     const mismatchAudit = sqlite.prepare(
-      `SELECT COUNT(*) AS count FROM pos_audit_log WHERE tenant_id = ? AND action = 'sale.total_mismatch'`
+      `SELECT COUNT(*) AS count FROM pos_audit_log_read WHERE tenant_id = ? AND action = 'sale.total_mismatch'`
     ).get(registrationData.tenant.id) as { count: number };
-    assert.equal(mismatchAudit.count, 1);
+    // Non-sale audit events go to Workers Logs; only sale facts live in D1 JSON.
+    assert.equal(mismatchAudit.count, 0);
 
     for (const actionType of ['UPDATE_ITEM', 'ADD_ITEM']) {
       const catalogMutation = await call('/api/sync', 'POST', {
@@ -891,7 +913,7 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
           actionType,
           payload: { item: {} }
         }]
-      }, staffCookie);
+      }, cashierCookie);
       assert.equal(catalogMutation.status, 403);
     }
 
@@ -1266,6 +1288,7 @@ test('registration defers trial activation until the email link is verified', as
     BOOTSTRAP_ADMIN_TOKEN: 'test-bootstrap-token-that-is-long-enough-32',
     SUPER_ADMIN_PIN: '426850',
     EMPLOYEE_PIN_PEPPER: 'test-pin-pepper-that-is-at-least-32-characters',
+    POS_SESSION_SECRET: 'test-pos-session-signing-secret-minimum-32',
     TURNSTILE_SECRET_KEY: 'test-turnstile-secret',
     TURNSTILE_SITE_KEY: 'test-turnstile-site',
     RESEND_API_KEY: 'resend-test-key',
@@ -1436,7 +1459,7 @@ test('entitlements, invite links, PIN lockout, and expired-trial read-only mode 
 
     // Starter allows 3 employees; the owner is 1, so two more new-hire invites fit and a third is refused.
     const firstInvite = await call('/api/workforce/invites', 'POST', {
-      tenantId, name: 'New Barista', role: 'staff'
+      tenantId, name: 'New Cashier', role: 'cashier'
     }, cookie);
     assert.equal(firstInvite.status, 201, await firstInvite.clone().text());
     const firstInviteData = await firstInvite.json() as { invite: { token: string; requiresSetup: boolean; employeeId: string | null } };
@@ -1458,7 +1481,7 @@ test('entitlements, invite links, PIN lockout, and expired-trial read-only mode 
     const inviteInfo = await call(`/api/invite/${encodeURIComponent(firstInviteData.invite.token)}`);
     assert.equal(inviteInfo.status, 200, await inviteInfo.clone().text());
     const inviteInfoData = await inviteInfo.json() as { invite: { employeeName: string; requiresPinSetup: boolean } };
-    assert.equal(inviteInfoData.invite.employeeName, 'New Barista');
+    assert.equal(inviteInfoData.invite.employeeName, 'New Cashier');
     assert.equal(inviteInfoData.invite.requiresPinSetup, true);
 
     // First open: the invitee chooses a PIN, which creates the employee and signs them in.
@@ -1468,6 +1491,7 @@ test('entitlements, invite links, PIN lockout, and expired-trial read-only mode 
     assert.ok(setupCookie, 'invite setup should return a session cookie');
     const setupUser = (await setup.json() as { user: { role: string; tenantId: string } }).user;
     assert.equal(setupUser.tenantId, tenantId);
+    assert.equal(setupUser.role, 'cashier', 'invite redemption must preserve the cashier role');
 
     // Wrong PINs accumulate until the fifth failure locks the account.
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -1565,10 +1589,12 @@ test('supermarket working-hours schedules, time reviews, swaps and audit are ten
     const pinCookie = pinLogin.headers.get('set-cookie')?.split(';')[0];
     assert.ok(pinCookie);
 
+    const today = new Date().toISOString().slice(0, 10);
+    const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date().getUTCDay()];
     const createSchedule = await call('/api/workforce/schedules', 'POST', {
       tenantId: tenant.id,
       name: 'Morning',
-      days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+      days: [weekday],
       startTime: '08:00',
       endTime: '16:00'
     }, cookie);
@@ -1624,7 +1650,6 @@ test('supermarket working-hours schedules, time reviews, swaps and audit are ten
       tenantId: tenant.id, action: 'clock_out'
     }, pinCookie)).status, 200);
 
-    const today = new Date().toISOString().slice(0, 10);
     const from = `${today.slice(0, 8)}01`;
     const history = await call(
       `/api/workforce/my-time/history?tenantId=${tenant.id}&from=${from}&to=${today}`,

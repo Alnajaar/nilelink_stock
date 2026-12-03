@@ -159,6 +159,7 @@ for (const language of LANGUAGES) {
       await page.getByTestId('team-name-input').fill(`Cashier ${language.id}`);
       await page.getByTestId('team-pin-input').fill(EMPLOYEE_PIN);
       await expect(page.getByTestId('team-role-select')).toContainText(language.cashier);
+      await page.getByTestId('team-role-select').selectOption('cashier');
       await page.locator('input[type="number"]').first().fill('12');
       await page.getByTestId('team-add-submit').click();
       await expect(page.locator('[data-testid^="team-role-"]').filter({ hasText: language.cashier }).last()).toBeVisible();

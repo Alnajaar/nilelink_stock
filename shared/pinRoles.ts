@@ -8,12 +8,12 @@ import type { ApiRole } from './permissions';
 
 /** Roles allowed to sign in on a store terminal with a tenant employee PIN. */
 export const TERMINAL_PIN_ROLES: readonly ApiRole[] = [
-  'owner', 'admin', 'manager', 'teamlead', 'staff'
+  'owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff'
 ];
 
 /** Roles allowed to open a POS till. Mirrors functions/api/_lib/pos.ts. */
 export const POS_PIN_ROLES: readonly ApiRole[] = [
-  'owner', 'admin', 'manager', 'teamlead', 'staff'
+  'owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff'
 ];
 
 /** Localized label used for each PIN session role. */
@@ -23,6 +23,7 @@ export const PIN_ROLE_LABEL_KEYS: Record<ApiRole, string> = {
   admin: 'enums:role.owner',
   manager: 'enums:role.manager',
   teamlead: 'enums:role.teamlead',
+  cashier: 'enums:role.cashier',
   staff: 'enums:role.staff'
 };
 

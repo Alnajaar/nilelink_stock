@@ -5,6 +5,9 @@ name = "nilelink-stock"
 compatibility_date = "2026-06-02"
 pages_build_output_dir = "./dist"
 
+[vars]
+TURNSTILE_SITE_KEY = "0x4AAAAAAF3q79U08aGri4O9"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "nilelink-stock-production"
@@ -12,6 +15,8 @@ database_id = "c81e26e6-fa15-4093-b24c-f404f50293cc"
 migrations_dir = "migrations"
 
 [env.preview]
+[env.preview.vars]
+TURNSTILE_SITE_KEY = "0x4AAAAAAF3q79U08aGri4O9"
 [[env.preview.d1_databases]]
 binding = "DB"
 database_name = "nilelink-stock-staging"

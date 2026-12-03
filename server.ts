@@ -12,6 +12,48 @@ import { INITIAL_EMPLOYEES, INITIAL_STOCK_ITEMS, INITIAL_SUPPLIERS, INITIAL_TENA
 
 dotenv.config();
 
+interface E2eCapturedEmail {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}
+
+// Local browser tests need to follow the real verification link. Capture the
+// Resend request inside this dev server only; no production code or remote mail
+// provider is involved, and no captured message is ever written to the logs.
+const e2eMailCapture = process.env.E2E_MODE === '1' && process.env.E2E_MAIL_CAPTURE === '1';
+const e2eCapturedEmails: E2eCapturedEmail[] = [];
+if (e2eMailCapture) {
+  const nativeFetch = globalThis.fetch.bind(globalThis);
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const target = typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+    if (target === 'https://api.resend.com/emails') {
+      const payload = JSON.parse(String(init?.body ?? '{}')) as {
+        to?: string | string[];
+        subject?: string;
+        html?: string;
+        text?: string;
+      };
+      e2eCapturedEmails.push({
+        to: Array.isArray(payload.to) ? String(payload.to[0] ?? '') : String(payload.to ?? ''),
+        subject: String(payload.subject ?? ''),
+        html: String(payload.html ?? ''),
+        text: String(payload.text ?? '')
+      });
+      return new Response(JSON.stringify({ id: `e2e-mail-${e2eCapturedEmails.length}` }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    return nativeFetch(input, init);
+  };
+}
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -19,8 +61,11 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
-// Parse JSON bodies
+// Parse JSON bodies. Form posts are kept as raw text so the API proxy can
+// forward them unchanged to the Cloudflare handler (verification forms rely
+// on this).
 app.use(express.json());
+app.use(express.text({ type: 'application/x-www-form-urlencoded' }));
 
 app.use(cookieParser());
 
@@ -159,7 +204,7 @@ const env = {
   EMPLOYEE_PIN_PEPPER: process.env.EMPLOYEE_PIN_PEPPER || 'a3ff4533973133d422adffacb0c7dc73a2b900dafc4c2cc80f63bcbe4685b352',
   TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY,
   TURNSTILE_SITE_KEY: process.env.TURNSTILE_SITE_KEY,
-  RESEND_API_KEY: process.env.RESEND_API_KEY,
+  RESEND_API_KEY: e2eMailCapture ? 'e2e-local-mail-capture' : process.env.RESEND_API_KEY,
   MAIL_FROM: process.env.MAIL_FROM || 'NileLink <no-reply@nilelink.app>',
   APP_BASE_URL: process.env.APP_BASE_URL || `http://localhost:${PORT}`,
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
@@ -180,7 +225,8 @@ async function startServer() {
       POS_MANAGER_PIN,
       POS_TEAMLEAD_PIN,
       POS_CASHIER_PIN,
-      POS_CASHIER_B_PIN
+      POS_CASHIER_B_PIN,
+      demoSessionCookie
     } = await import('./scripts/e2e-pos-backend');
     let backend = await createPosBackend();
     interface E2eSchedule {
@@ -222,6 +268,11 @@ async function startServer() {
         if (Array.isArray(value)) headers.set(name, value.join(', '));
         else if (value !== undefined) headers.set(name, value);
       }
+      const shellRole = req.cookies?.[E2E_COOKIE];
+      if (shellRole && E2E_USERS[shellRole]) {
+        const backendRole = shellRole === 'employee' ? 'cashier' : shellRole === 'platform_admin' ? 'platform' : shellRole;
+        headers.set('cookie', demoSessionCookie(backendRole));
+      }
       const request = new Request(`${origin}${req.originalUrl}`, {
         method: req.method,
         headers,
@@ -245,6 +296,7 @@ async function startServer() {
     // The inventory-scale endpoints read the same seeded tenant/session data as
     // the POS routes so browser tests exercise the production handler end to end.
     app.all('/api/inventory/catalog/*', proxyToBackend);
+    app.all(['/api/inventory/categories', '/api/inventory/categories/*'], proxyToBackend);
 
     const E2E_COOKIE = 'nilelink_e2e_session';
     const tenantsDb = INITIAL_TENANTS.map(t => ({ ...t }));
@@ -322,6 +374,16 @@ async function startServer() {
           emailVerified: true
         }
       });
+    });
+
+    app.get('/api/e2e/mail', (req, res) => {
+      if (!e2eMailCapture) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      const to = String(req.query.to ?? '').toLowerCase();
+      const emails = e2eCapturedEmails.filter(entry => entry.to.toLowerCase() === to);
+      res.json({ emails });
     });
 
     // Supermarket working-hours fixtures for the browser suite. The real
@@ -448,7 +510,15 @@ async function startServer() {
       });
     });
 
-    app.get('/api/auth/me', (req, res) => {
+    app.get('/api/auth/me', (req, res, next) => {
+      // A real password login sets a signed v2. nl_session. Let only those
+      // requests reach the Cloudflare auth handler so the lifecycle test sees
+      // the real verification state; seeded demo-session cookies keep using
+      // the local role fixtures.
+      if (req.cookies?.nl_session?.startsWith('v2.')) {
+        next();
+        return;
+      }
       const role = readSessionRole(req);
       if (!role) {
         res.status(401).json({ error: 'authentication_required' });
@@ -505,7 +575,12 @@ async function startServer() {
       res.json({ preferences });
     });
 
-    app.get('/api/tenants', (_req, res) => {
+    app.get('/api/tenants', (req, res, next) => {
+      // Signed sessions must resolve their own workspace through the real API.
+      if (req.cookies?.nl_session?.startsWith('v2.')) {
+        next();
+        return;
+      }
       res.json({ success: true, tenants: tenantsDb });
     });
 
@@ -683,7 +758,13 @@ async function startServer() {
 
       const setCookie = response.headers.get('set-cookie');
       if (setCookie) {
-        res.setHeader('Set-Cookie', setCookie);
+        // Chromium will not replay a Secure cookie over the plain-HTTP local
+        // E2E origin. Only the local dev server may relax that attribute;
+        // production responses keep the original session cookie unchanged.
+        res.setHeader(
+          'Set-Cookie',
+          process.env.E2E_MODE === '1' ? setCookie.replace(/;\s*Secure\b/gi, '') : setCookie
+        );
       }
 
       const contentType = response.headers.get('content-type') || '';

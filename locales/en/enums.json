@@ -100,6 +100,7 @@
   "riskLevel.OVERSTOCKED": "Overstocked",
   "riskLevel.PREDICTED_LOW_SOON": "Predicted to run low",
   "role.admin": "Administrator",
+  "role.cashier": "Cashier",
   "role.manager": "Manager",
   "role.owner": "Owner",
   "role.platform_admin": "Platform admin",

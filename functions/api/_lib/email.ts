@@ -1,7 +1,7 @@
 import { AuthEnv } from './security';
 import { ServerLanguage, normalizeLanguage, translateDocument } from './i18n';
 
-export type EmailProvider = 'resend' | 'cloudflare';
+export type EmailProvider = 'resend';
 
 export interface TransactionalEmail {
   to: string;
@@ -22,25 +22,12 @@ interface ResendConfig {
   from: string;
 }
 
-interface CloudflareConfig {
-  provider: 'cloudflare';
-  apiToken: string;
-  accountId: string;
-  from: string;
-}
-
-type EmailConfig = ResendConfig | CloudflareConfig;
+type EmailConfig = ResendConfig;
 
 function resolveConfig(env: AuthEnv): EmailConfig | null {
   const from = env.MAIL_FROM?.trim();
-  if (!from) return null;
-  if (env.RESEND_API_KEY && env.RESEND_API_KEY.trim()) {
-    return { provider: 'resend', apiKey: env.RESEND_API_KEY.trim(), from };
-  }
-  if (env.EMAIL_API_TOKEN && env.EMAIL_API_TOKEN.trim() && env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_ACCOUNT_ID.trim()) {
-    return { provider: 'cloudflare', apiToken: env.EMAIL_API_TOKEN.trim(), accountId: env.CLOUDFLARE_ACCOUNT_ID.trim(), from };
-  }
-  return null;
+  if (!from || !env.RESEND_API_KEY?.trim()) return null;
+  return { provider: 'resend', apiKey: env.RESEND_API_KEY.trim(), from };
 }
 
 export function emailDeliveryConfigured(env: AuthEnv): boolean {
@@ -59,48 +46,24 @@ export async function sendTransactionalEmail(env: AuthEnv, email: TransactionalE
   if (!config) return { sent: false, error: 'email_not_configured' };
 
   try {
-    if (config.provider === 'resend') {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${config.apiKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          from: config.from,
-          to: [email.to],
-          subject: email.subject,
-          html: email.html,
-          text: email.text
-        })
-      });
-      if (!response.ok) {
-        return { sent: false, provider: 'resend', error: `resend_status_${response.status}` };
-      }
-      return { sent: true, provider: 'resend' };
-    }
-
-    const response = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/email/sending/send`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${config.apiToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          from: config.from,
-          to: [email.to],
-          subject: email.subject,
-          html: email.html,
-          text: email.text
-        })
-      }
-    );
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        from: config.from,
+        to: [email.to],
+        subject: email.subject,
+        html: email.html,
+        text: email.text
+      })
+    });
     if (!response.ok) {
-      return { sent: false, provider: 'cloudflare', error: `cloudflare_email_status_${response.status}` };
+      return { sent: false, provider: 'resend', error: `resend_status_${response.status}` };
     }
-    return { sent: true, provider: 'cloudflare' };
+    return { sent: true, provider: 'resend' };
   } catch (error) {
     return {
       sent: false,

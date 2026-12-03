@@ -9,6 +9,11 @@ import {
   outboxContainsToken,
   sortPosOutboxEntries
 } from '../src/services/posOutbox';
+import {
+  heldCartContainsOverrideToken,
+  sanitizeHeldCarts,
+  sanitizeLocalReceipts
+} from '../src/services/posLocalState';
 import type { PosOutboxEntry } from '../src/types/pos';
 
 function queuedSale(overrides: Partial<PosOutboxEntry> = {}): PosOutboxEntry {
@@ -109,4 +114,68 @@ test('outbox order follows the device sequence, never wall-clock insertion order
 test('outbox entries never carry a bearer token', () => {
   assert.equal(outboxContainsToken(queuedSale()), false);
   assert.equal(outboxContainsToken({ ...queuedSale(), token: 'secret' } as never), true);
+});
+
+test('held carts drop short-lived manager override tokens before persistence', () => {
+  const carts = sanitizeHeldCarts([{
+    schemaVersion: 1,
+    id: 'held-1',
+    createdAt: '2026-11-27T10:00:00.000Z',
+    itemCount: 1,
+    totalMinor: 500,
+    lines: [],
+    payments: [],
+    discount: {
+      kind: 'percent',
+      rateBps: 2_000,
+      amountMinor: null,
+      reason: 'Manager approved',
+      overrideToken: 'short-lived-approval',
+      approvedByName: 'Store Manager'
+    }
+  }]);
+
+  assert.equal(carts.length, 1);
+  assert.ok(carts[0].discount);
+  assert.equal(carts[0].discount.approvedByName, 'Store Manager');
+  assert.equal('overrideToken' in carts[0].discount, false);
+  assert.equal(heldCartContainsOverrideToken(carts[0]), false);
+});
+
+test('local receipts keep the newest snapshot first', () => {
+  const snapshot = {
+    saleId: 'sale-1',
+    createdAt: '2026-11-27T10:00:00.000Z',
+    currency: 'USD',
+    lines: [],
+    subtotalMinor: 0,
+    taxMinor: 0,
+    discountMinor: 0,
+    totalMinor: 500,
+    discount: null,
+    payments: [],
+    changeMinor: 0,
+    voidedLines: []
+  };
+  const receipts = sanitizeLocalReceipts([
+    {
+      schemaVersion: 1,
+      id: 'older',
+      scope: 'tenant|branch|device',
+      status: 'synced',
+      createdAt: '2026-11-27T09:00:00.000Z',
+      receipt: { ...snapshot, createdAt: '2026-11-27T09:00:00.000Z' }
+    },
+    {
+      schemaVersion: 1,
+      id: 'newer',
+      scope: 'tenant|branch|device',
+      status: 'pending',
+      createdAt: '2026-11-27T11:00:00.000Z',
+      receipt: { ...snapshot, createdAt: '2026-11-27T11:00:00.000Z' }
+    }
+  ], 'tenant|branch|device');
+
+  assert.deepEqual(receipts.map(receipt => receipt.id), ['newer', 'older']);
+  assert.equal(receipts[0].status, 'pending');
 });

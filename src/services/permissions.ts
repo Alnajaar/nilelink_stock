@@ -51,12 +51,12 @@ export function isPlatformRole(role: string | null | undefined): boolean {
 
 /** Everything except the SaaS operator: the tenant's own people. */
 export function isTenantPerson(role: string | null | undefined): boolean {
-  return role === 'admin' || role === 'manager' || role === 'teamlead' || role === 'staff';
+  return role === 'admin' || role === 'manager' || role === 'teamlead' || role === 'cashier' || role === 'staff';
 }
 
 /** The default landing view for a role. */
 export function defaultViewFor(role: string | null | undefined): ViewId {
-  if (role === 'staff' || role === 'teamlead') return 'take';
+  if (role === 'cashier' || role === 'staff' || role === 'teamlead') return 'take';
   if (role === 'superadmin') return 'superadmin';
   return 'overview';
 }

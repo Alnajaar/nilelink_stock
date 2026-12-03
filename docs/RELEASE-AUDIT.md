@@ -105,9 +105,10 @@ implemented. Dynamic `:id` and `:token` segments below are placeholders.
 | Tenant billing | `GET /api/tenant/entitlements`, `GET /api/tenant/billing`, `POST /api/tenant/activate-code`, `POST /api/tenant/renewal-request` | Owner-level plan permission; activation is tenant-bound. |
 | Support | `POST /api/support/tickets`, `GET /api/support/tickets`, `POST /api/support/tickets/:id/replies` | Tenant support access is permission-gated and tenant-scoped. |
 | Tenant/content administration | `GET /api/tenants`, `PUT /api/tenants/:id`, `GET/PUT /api/inventory`, `POST /api/sync`, `GET /api/content/draft`, `PUT /api/content`, `POST /api/plans`, `PUT /api/plans/:id` | Shared role rules plus handler checks; platform content/plan writes require platform administration. |
+| Supermarket inventory scale | `GET/POST /api/inventory/categories`, `DELETE /api/inventory/categories/:id`, `/api/inventory/catalog/*` | Tenant-scoped; category changes require catalog permission, safe image validation and writable subscription status. POS catalog tiles receive the saved category colors and images. |
 | Super Admin | `GET /api/superadmin/audit`, `/analytics`, `/license-codes`, `/renewal-requests`, `/support-tickets`; `POST /api/superadmin/license-codes`, `/license-codes/:id/revoke`, `/renewal-requests/:id/resolve`, `/support-tickets/:id/reply`, `/support-tickets/:id/status` | Platform-admin-only. Some sensitive reads and support reply/status writes do not create audit records. |
 | Workforce | `/api/workforce/my-time`, `/clock`, `/overtime/request`, `/overtime/review`, `/time-entries`, `/time-entries/:id`, `/timesheets/approve`, `/payroll/export`, `/employees`, `/employees/:id`, `/employees/:id/pin`, `/employees/:id/verification`, `/invites`, `/invites/:id`, `/invites/:id/revoke`, `/invites/:id/regenerate`, `/verify-email` | Permission matrix distinguishes own time, team/employee management, approvals, export and owner-only payroll. Employee verification exposes limited data to owner/manager. |
-| POS | `POST /api/pos/pin-session`; `GET /api/pos/catalog`, `/settings`, `/registers`, `/register-sessions/:id/summary`; `PUT /api/pos/settings`; `POST /api/pos/registers`, `/registers/:id/open`, `/sales`, `/refunds`, `/manager-override`, `/cash-movements`, `/register-sessions/:id/close` | Signed bearer POS token backed by a D1 session, active employee, tenant/branch validation, per-operation role checks, open-register checks and sale idempotency. |
+| POS | `POST /api/pos/pin-session`; `GET /api/pos/catalog`, `/settings`, `/registers`, `/register-sessions/:id/summary`; `PUT /api/pos/settings`; `POST /api/pos/registers`, `/registers/:id/open`, `/sales`, `/refunds`, `/manager-override`, `/cash-movements`, `/register-sessions/:id/close` | Stateless signed POS bearer token (no D1 session row), active employee, tenant/branch validation, per-operation role checks, open-register checks and sale idempotency. |
 
 `POST /api/tenants/register` returns a retired-route response; new registration
 uses `/api/auth/register`. The local Express E2E routes require `E2E_MODE=1`.
@@ -155,7 +156,10 @@ not the SPA shell.
     "0027_pos_sales_history.sql",
     "0028_workforce_hours.sql",
     "0029_inventory_scale.sql",
-    "0030_landing_default_copy_sync.sql"
+    "0030_landing_default_copy_sync.sql",
+    "0031_free_capacity_write_reduction.sql",
+    "0032_cashier_role.sql",
+    "0033_inventory_categories.sql"
   ],
   "spa": [
     { "path": "/", "status": 200 },
@@ -176,6 +180,7 @@ not the SPA shell.
     { "method": "GET", "path": "/api/support/tickets", "status": 401 },
     { "method": "GET", "path": "/api/tenants", "status": 401 },
     { "method": "GET", "path": "/api/inventory?tenantId=release-probe", "status": 401 },
+    { "method": "GET", "path": "/api/inventory/categories?tenantId=release-probe", "status": 401 },
     { "method": "GET", "path": "/api/workforce/my-time", "status": 401 },
     { "method": "GET", "path": "/api/workforce/employees?tenantId=release-probe", "status": 401 },
     { "method": "GET", "path": "/api/workforce/time-entries?tenantId=release-probe", "status": 401 },
@@ -197,8 +202,8 @@ not the SPA shell.
 ## Role and page manifest
 
 Backend roles are `platform_admin`, `owner`/legacy `admin`, `manager`,
-`teamlead`, and `staff`. There is no separate backend `cashier` role; the
-cashier experience uses `staff`. `platform_admin` receives every permission;
+`teamlead`, `cashier`, and `staff`. `cashier` is the dedicated till role;
+legacy `staff` remains available for store employees. `platform_admin` receives every permission;
 the tenant permission matrix is in `shared/permissions.ts`. In broad terms:
 
 | Role | Main capabilities |
@@ -207,7 +212,11 @@ the tenant permission matrix is in `shared/permissions.ts`. In broad terms:
 | Owner / legacy admin | Tenant and team administration, plan/billing, payroll and owner POS actions. |
 | Manager | Stock administration, team verification/view, workforce review/export and manager POS actions. |
 | Team lead | Team-level stock-in/waste and workforce self-service; POS sales but not manager overrides. |
+| Cashier | POS sale, own receipt/sales history, stock view/take/count and own workforce actions; no refunds, drawer control, overrides, reports or staff management. |
 | Staff | Stock take/view, own workforce actions, support contact and POS sale; no Plan/Billing UI or API permission. |
+
+`cashier` is offered in the team and invite role selectors only for supermarket
+tenants; cafe/restaurant selectors keep their original role choices.
 
 The supermarket view allow-list in `src/businessTypes.ts` contains POS,
 overview, stock, stock-in, count, waste, history, suppliers, team, workforce,
@@ -220,17 +229,32 @@ onboarding screen.
 
 ## Database and runtime configuration
 
-The repository has 30 ordered migrations, `0001_core.sql` through
-`0030_landing_default_copy_sync.sql`. The release-route manifest, the migration
+The repository has 33 ordered migrations, `0001_core.sql` through
+`0033_inventory_categories.sql`. The release-route manifest, the migration
 directory and a unit test now all use the same list; `release:verify-local`
 requires Wrangler to apply every listed migration instead of a hard-coded count.
 Migrations `0015`–`0020` add the POS ledger, cash-change support, discount limit,
 discounted-base tax behavior, refund tax and POS settings administration;
 `0021`–`0030` add shift geofence, tenant business type, preview schema
 reconciliation, password reset, Google OAuth, POS dashboard indices, sales
-history, workforce hours, inventory scale and landing default-copy sync. Local
+history, workforce hours, inventory scale and landing default-copy sync. `0031`
+drops redundant write-path indexes and the 0029 sync triggers, and stores new
+sale documents as JSON on the sale row so Free-plan checkout stays inside the
+daily D1 row budget. Local
 migration idempotency is part of `npm test`. No claim is made about which
 migrations have been applied remotely.
+
+A real workerd + D1 run of 2,000 sales measured 32,006 rows written and 57,992
+rows read (`meta.rows_written` / `meta.rows_read`), i.e. 16 writes and 29 reads
+per sale at steady state. The same run measured 0 writes for valid email, legacy
+PIN and POS PIN sign-ins; 12 cold / 8 warm catalog reads; and 7 cashier / 62
+manager dashboard reads per request after replacing ledger scans with bounded
+summary tables. The steady-state sales budget supports 4,999 sales/day; the
+conservative first-write-of-every-summary-key ceiling is 3,636 sales/day, and
+the supported operating target is 2,000 sales/day. There is no in-app enforced
+quota: once a Cloudflare Free daily limit is hit, Cloudflare rejects requests;
+uncommitted sales remain in the client outbox, and committed sale/summary rows
+are atomic. Refund writes are separate and were not part of this load shape.
 
 Runtime binding and environment-variable names used by Pages Functions:
 
@@ -239,8 +263,6 @@ DB
 APP_BASE_URL
 BOOTSTRAP_ADMIN_EMAIL
 BOOTSTRAP_ADMIN_TOKEN
-CLOUDFLARE_ACCOUNT_ID
-EMAIL_API_TOKEN
 EMPLOYEE_PIN_PEPPER
 LICENSE_SIGNING_SECRET
 MAIL_FROM
@@ -334,10 +356,11 @@ Super Admin login are configured and usable.
 
 ## Email and domain checklist
 
-The server prefers Resend when `RESEND_API_KEY` is configured; otherwise it can
-use Cloudflare Email Sending API when the account ID and email API token are
-configured. Both require `MAIL_FROM`. The code supplies a sender and recipient
-but does not set Reply-To. Existing bilingual transactional templates cover
+Resend is the only transactional mail provider: both `RESEND_API_KEY` and
+`MAIL_FROM` are required, and registration fails closed when delivery is
+unavailable. `EMAIL_API_TOKEN` is not used. `CLOUDFLARE_ACCOUNT_ID` is only a
+deploy-workflow authentication input, not a Pages environment value. The code
+supplies a sender and recipient but does not set Reply-To. Existing bilingual transactional templates cover
 owner verification, employee verification, activation codes and support
 acknowledgement. No invite email, password/PIN reset email, renewal notification
 or low-stock/expiry email path was found.
@@ -364,18 +387,22 @@ provider; none were queried or guessed here.
 | Production safety: E2E routes absent | **Gated** | Local Express E2E endpoints require `E2E_MODE=1`; `release:scan-dist` now runs against a fresh `release:build` in CI and predeploy and rejects `/api/e2e/` markers. |
 | Production safety: no demo PINs | **Gated** | Four source PIN literals are behind development-only UI/storage paths; the fresh bundle scan rejects exact quoted demo PIN values. |
 | PIN policy | **Resolved** | Shared PIN policy is applied during owner setup; both POS PIN paths now enforce per-employee `failed_pin_attempts` / `pin_locked_until` in addition to the IP/tenant/branch throttle. |
+| Offline receipts | **Resolved** | `src/services/posLocalState.ts` stores a receipt snapshot with the offline outbox entry before the cart clears, shows it for print/PDF while offline, and marks it synced with the canonical sale id after reconnect. D1 writes are unchanged. |
+| Held carts and switch parking | **Resolved** | Held carts persist in `pos_cache` with a localStorage mirror, survive reload, and the current cart is parked instead of discarded on cashier switch. Manager override tokens are stripped before persistence. |
+| Backend cashier role | **Resolved** | Migration `0032` adds a `cashier_role` flag and compatibility views that expose the effective `role` as `cashier` without dropping tables or cascading child rows. The shared matrix grants till permissions only; POS PIN sessions, branch scoping, dashboard scoping and team/invite selectors recognise the role. Refund writes remain separate and still require manager evidence. |
 | `npm run predeploy` fails rather than skips | **Present** | `package.json` defines `predeploy`; it fails on audit, TypeScript, ESLint, tests, i18n, migrations, workerd, performance, full Playwright, release build, Pages/D1 route verification or dist scan failure. |
 | Security headers | **Resolved** | Static `_headers` and JSON responses set CSP/HSTS and other headers; custom HTML verification pages use the same set, and `geolocation=(self)` supports the shipped shift geofence. |
 | `docs/DEPLOYMENT-POS.md` | **Present** | Contains migration, environment, functions, workerd, smoke-test and rollback guidance. It now documents the manual deploy workflow; no remote command was run for this audit. |
 | `scripts/smoke-pos.mjs` | **Present** | Script exists and is documented; no live smoke test was run. |
 
-Other POS observations: cashier switching clears the current cart; held carts
-exist but are not automatically parked on switch. No POS inactivity auto-lock
+Other POS observations: cashier switching now parks the current cart, and held
+carts plus receipt snapshots survive reload. No POS inactivity auto-lock
 was found. Barcode scanning uses browser `BarcodeDetector` with a `jsQR`
 fallback (QR fallback, not broad-format ZXing). Shift QR links enter the normal
 store/PIN flow rather than providing shift-specific authentication. Shift
-schedules are localStorage-only and no shift-swap workflow was found. Failed
-offline sales are retryable, but not manager-routed. Supermarket prediction is
+schedules are localStorage-only and no shift-swap workflow was found. Offline
+receipts are captured locally and reconciled after sync; failed offline sales
+are retryable, but not manager-routed. Supermarket prediction is
 available, but there is no dedicated Reports screen. Plan activation is based
 on manually issued/redeemed codes and renewal requests; no payment processor
 was found.

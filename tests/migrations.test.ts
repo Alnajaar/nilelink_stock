@@ -6,9 +6,9 @@
  * so `wrangler d1 migrations apply` failed on any database that already held a
  * refund. An empty test database hid it.
  *
- * So: build a database, put real rows in it through the real API, then apply
- * every migration file again. Re-applying DDL is not free in SQLite, therefore
- * the rule is narrower and still meaningful:
+ * So: build a database, put real rows in it through the real API, then replay
+ * the migrations that can still be pending on a current database. Re-applying
+ * DDL is not free in SQLite, therefore the rule is narrower and still meaningful:
  *
  *   - every second application must fail only with a "already exists" /
  *     "duplicate column" class error, never with a constraint violation caused
@@ -22,6 +22,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import {
+  applyMigrationSql,
   applyMigrations,
   createPosBackend,
   POS_BRANCH_ID,
@@ -134,11 +135,19 @@ test('every migration is safe to re-apply on a database that already holds data'
   ).get(POS_TENANT_ID);
   const before = counts();
 
+  // D1 applies each migration once and in order. Replaying migrations that predate
+  // 0032 against the current schema is not a production path: 0032 turns the three
+  // role tables into compatibility views, so older DDL that creates an index on
+  // `users` is no longer valid. Replay the migrations that can still be pending on
+  // a current database, starting with 0032 itself.
+  const REPLAY_FILES = MIGRATION_FILES.filter(file => file >= '0032_cashier_role.sql');
   const replayed: Array<{ file: string; outcome: string }> = [];
-  for (const file of MIGRATION_FILES) {
+  for (const file of REPLAY_FILES) {
     const sql = readFileSync(`migrations/${file}`, 'utf8');
     try {
-      backend.sqlite.exec(sql);
+      // D1 wraps every migration in a transaction; replay with the same rule so
+      // deferred foreign keys are exercised the way production will exercise them.
+      applyMigrationSql(backend.sqlite, sql);
       replayed.push({ file, outcome: 're-applied cleanly' });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

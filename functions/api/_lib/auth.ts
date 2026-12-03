@@ -237,11 +237,7 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       ).bind(
         id(), user.id, 'auth.password_changed', 'user', user.id, '{}', new Date().toISOString(),
         user.id, credentials.hash, credentials.salt
-      ),
-      db.prepare(
-        `DELETE FROM sessions WHERE user_id = ?
-         AND EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash = ? AND password_salt = ?)`
-      ).bind(user.id, user.id, credentials.hash, credentials.salt)
+      )
     ]);
     const authenticated = await authenticate(db, user.email, newPassword);
     if (!authenticated || authenticated.id !== user.id) {
@@ -292,15 +288,16 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       : null;
     const link = `${appBaseUrl(env, request)}/?reset-token=${encodeURIComponent(token)}`;
 
-    if (emailDeliveryConfigured(env)) {
-      await sendPasswordResetEmail(env, {
+    const delivery = emailDeliveryConfigured(env)
+      ? await sendPasswordResetEmail(env, {
         to: user.email,
         name: user.name,
         link,
         businessName: tenant?.name
-      });
-    } else {
-      console.log(`\n========================================\n🔑 [PASSWORD RESET LINK]\nUser: ${user.email}\nLink: ${link}\n========================================\n`);
+      })
+      : { sent: false };
+    if (!delivery.sent) {
+      await db.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').bind(user.id).run();
     }
 
     return json({ success: true });
@@ -333,7 +330,6 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       db.prepare(
         'UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?'
       ).bind(credentials.hash, credentials.salt, resetRow.userId),
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(resetRow.userId),
       db.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').bind(resetRow.userId),
       db.prepare(
         `INSERT INTO audit_events (id, tenant_id, actor_id, action, entity_type, entity_id, created_at)
@@ -500,9 +496,8 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     }
     await clearLoginRateLimit(db, deviceSubject);
     await clearLoginRateLimit(db, tenantSubject);
-    await db.prepare(
-      'UPDATE employees SET failed_pin_attempts = 0, pin_locked_until = NULL WHERE tenant_id = ? AND user_id = ?'
-    ).bind(body.tenantId, employee.id).run();
+    // A valid PIN never writes: failed-attempt state is only persisted after a
+    // wrong PIN, and the dashboard cookie is stateless.
     return createSession(db, env, {
       ...asSessionUser(employee),
       employeeId: employee.employeeId
@@ -661,8 +656,7 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
   }
 
   if (request.method === 'POST' && pathname === '/api/auth/logout') {
-    const token = getCookie(request, 'nl_session');
-    if (token) await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(token)).run();
+    // Stateless sessions are revoked client-side by clearing the signed cookie.
     return json({ success: true }, 200, { 'Set-Cookie': clearSessionCookie() });
   }
 

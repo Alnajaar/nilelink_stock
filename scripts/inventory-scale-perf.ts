@@ -47,7 +47,7 @@ async function main(): Promise<void> {
     backend.sqlite.exec('COMMIT');
     const seedMs = performance.now() - seedStarted;
 
-    const path = `/api/inventory/catalog/search?tenantId=${POS_TENANT_ID}&q=${encodeURIComponent('حليب')}&pageSize=20`;
+    const path = `/api/inventory/catalog/search?tenantId=${POS_TENANT_ID}&q=${encodeURIComponent('طازج كامل الدسم')}&pageSize=20`;
     const search = async (): Promise<{ queryMs: number; total: number; firstId: string | undefined }> => {
       const response = await backend.call(path, { headers: { cookie: demoSessionCookie('manager') } });
       if (!response.ok) throw new Error(`search failed with ${response.status}: ${await response.text()}`);

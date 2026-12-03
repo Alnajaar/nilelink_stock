@@ -1,6 +1,7 @@
 import { handleAuthRequest } from './_lib/auth';
 import { handlePosRequest } from './_lib/pos';
 import { handleInventoryScaleRequest } from './_lib/inventoryScaleApi';
+import { beginD1Metering } from './_lib/d1Metering';
 import {
   AuthEnv,
   AuthenticatedUser,
@@ -12,6 +13,7 @@ import {
   json,
   randomToken,
   readJson,
+  setRateLimitScope,
   requireDatabase,
   requireRole,
   requireSameOrigin,
@@ -141,6 +143,23 @@ export async function onRequest(context: {
   env: Env;
   params: unknown;
 }): Promise<Response> {
+  const runtimeEnv = context.env as unknown as Record<string, unknown>;
+  const runtimeScope = runtimeEnv.CF_PAGES_URL ?? runtimeEnv.CF_PAGES_BRANCH;
+  setRateLimitScope(typeof runtimeScope === 'string' ? runtimeScope : null);
+  const metering = beginD1Metering(context.env);
+  const response = await routeRequest({
+    ...context,
+    env: metering?.env ?? context.env
+  });
+  return metering ? metering.finish(response) : response;
+}
+
+/** The production route handler; the outer function only adds local metering. */
+async function routeRequest(context: {
+  request: Request;
+  env: Env;
+  params: unknown;
+}): Promise<Response> {
   const { request, env } = context;
   const url = new URL(request.url);
 
@@ -174,12 +193,12 @@ export async function onRequest(context: {
       try {
         const probe = await requireDatabase(env).prepare(
           `SELECT COUNT(*) AS count FROM sqlite_master
-           WHERE type = 'table' AND name IN (
-             'users', 'tenants', 'plans', 'time_entries', 'inventory_items',
+           WHERE type IN ('table', 'view') AND name IN (
+               'users', 'tenants', 'plans', 'time_entries', 'inventory_items', 'inventory_categories',
              'pos_sales', 'pos_registers', 'pos_register_sessions'
            )`
         ).first<{ count: number }>();
-        databaseReady = Number(probe?.count) === 8;
+             databaseReady = Number(probe?.count) === 9;
       } catch (error) {
         console.error('Health check could not verify D1 readiness.', {
           error: error instanceof Error ? error.message : 'Unknown error'
@@ -932,7 +951,7 @@ export async function onRequest(context: {
     if (url.pathname === '/api/inventory' && request.method === 'GET') {
       const tenantId = url.searchParams.get('tenantId') || '';
       const { user } = await requireTenantAccess(
-        request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff'], { allowReadOnly: true }
+        request, env, tenantId, ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff'], { allowReadOnly: true }
       );
       const { results } = await requireDatabase(env).prepare(
         'SELECT data_json AS dataJson FROM inventory_items WHERE tenant_id = ? ORDER BY name COLLATE NOCASE'
@@ -983,7 +1002,7 @@ export async function onRequest(context: {
           body.actions.length < 1 || body.actions.length > 20) {
         throw new HttpError(400, 'tenant_and_operations_required');
       }
-      const { user } = await requireTenantAccess(request, env, body.cafeId, ['owner', 'admin', 'manager', 'teamlead', 'staff']);
+      const { user } = await requireTenantAccess(request, env, body.cafeId, ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff']);
       return await persistSyncOperations(requireDatabase(env), body.cafeId, user, body.actions);
     }
 
@@ -1842,8 +1861,8 @@ async function persistSyncOperations(
   actions: unknown[]
 ): Promise<Response> {
   const allowedRoles: Record<string, AuthenticatedUser['role'][]> = {
-    STOCK_OUT: ['platform_admin', 'owner', 'admin', 'manager', 'teamlead', 'staff'],
-    STOCK_COUNT: ['platform_admin', 'owner', 'admin', 'manager', 'teamlead', 'staff'],
+    STOCK_OUT: ['platform_admin', 'owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff'],
+    STOCK_COUNT: ['platform_admin', 'owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff'],
     STOCK_IN: ['platform_admin', 'owner', 'admin', 'manager', 'teamlead'],
     WASTE: ['platform_admin', 'owner', 'admin', 'manager', 'teamlead'],
     UPDATE_ITEM: ['platform_admin', 'owner', 'admin', 'manager'],
@@ -2130,7 +2149,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     if (!user.tenantId || !user.employeeId || user.role === 'platform_admin') {
       throw new HttpError(403, 'employee_account_required');
     }
-    await requireTenantAccess(request, env, user.tenantId, ['owner', 'admin', 'manager', 'teamlead', 'staff'], { allowReadOnly: true });
+    await requireTenantAccess(request, env, user.tenantId, ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff'], { allowReadOnly: true });
     const entry = await db.prepare(
       `SELECT id, clock_in AS clockIn, break_minutes AS breakMinutes,
         break_started_at AS breakStartedAt, status,
@@ -2199,7 +2218,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     if (!newEmployeePin.valid) throw new HttpError(400, pinErrorCode(newEmployeePin.problem));
     const name = boundedString(body.name, 'employeeName', 2, 120);
     const role = body.role;
-    if (!['manager', 'teamlead', 'staff'].includes(String(role))) throw new HttpError(400, 'invalid_employee_role');
+    if (!['manager', 'teamlead', 'cashier', 'staff'].includes(String(role))) throw new HttpError(400, 'invalid_employee_role');
     if (!['hourly', 'salary'].includes(String(body.payType))) throw new HttpError(400, 'invalid_pay_type');
     const payRateMinor = positiveIntegerOrZero(body.payRateMinor, 'payRateMinor');
     const payPeriod = body.payPeriod || 'monthly';
@@ -2305,13 +2324,18 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       values.push(value);
     }
     if (!fields.length) throw new HttpError(400, 'no_employee_fields');
+    // `employees` is a compatibility view after 0032, so SQLite reports zero
+    // direct changes for INSTEAD OF trigger writes. Check existence first.
+    const existing = await db.prepare(
+      'SELECT id FROM employees WHERE id = ? AND tenant_id = ?'
+    ).bind(employeePath[1], body.tenantId).first<{ id: string }>();
+    if (!existing) throw new HttpError(404, 'employee_not_found');
     const now = new Date().toISOString();
     fields.push('updated_at = ?');
     values.push(now, employeePath[1], body.tenantId);
-    const employeeUpdate = await db.prepare(
+    await db.prepare(
       `UPDATE employees SET ${fields.join(', ')} WHERE id = ? AND tenant_id = ?`
     ).bind(...values).run();
-    if (changedRows(employeeUpdate) === 0) throw new HttpError(404, 'employee_not_found');
     if ('active' in body) {
       await db.prepare('UPDATE users SET active = ? WHERE id = ? AND tenant_id = ?')
         .bind(body.active ? 1 : 0, employeePath[1], body.tenantId).run();
@@ -2767,6 +2791,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     let employeeId: string | null;
     let requiresSetup = 0;
     let previewName: string;
+    let inviteRole = 'staff';
 
     if (typeof body.employeeId === 'string' && body.employeeId) {
       const existing = await db.prepare(
@@ -2775,10 +2800,14 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       if (!existing) throw new HttpError(404, 'employee_not_found');
       employeeId = existing.id;
       previewName = existing.name;
+      inviteRole = ['admin', 'manager', 'teamlead', 'cashier', 'staff'].includes(existing.role)
+        ? existing.role
+        : 'staff';
     } else {
       const name = boundedString(body.name, 'employeeName', 2, 120);
       const role = body.role;
-      if (!['manager', 'teamlead', 'staff'].includes(String(role))) throw new HttpError(400, 'invalid_employee_role');
+      if (!['manager', 'teamlead', 'cashier', 'staff'].includes(String(role))) throw new HttpError(400, 'invalid_employee_role');
+      inviteRole = String(role);
       previewName = name;
       const hasPin = typeof body.pin === 'string' && /^\d{6,8}$/.test(body.pin);
       // Reserve a slot now: existing active employees + other pending new-hire invites.
@@ -2841,7 +2870,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       inviteId, body.tenantId, employeeId, previewName, tokenHash,
-      typeof body.role === 'string' ? body.role : 'staff', expiresAt, requiresSetup, actor.id, now
+      inviteRole, expiresAt, requiresSetup, actor.id, now
     ).run();
     await audit(db, actor.id, body.tenantId, 'invite.created', 'employee_invite', inviteId, { employeeId, requiresSetup });
 
@@ -2854,7 +2883,7 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
         url: `${base}/?invite=${encodeURIComponent(token)}`,
         employeeId,
         name: previewName,
-        role: typeof body.role === 'string' ? body.role : 'staff',
+        role: inviteRole,
         expiresAt,
         requiresSetup: requiresSetup === 1
       }
@@ -2903,9 +2932,14 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
     if (typeof body.tenantId !== 'string')       throw new HttpError(400, 'tenant_id_required');
     const { user: actor } = await requireTenantAccess(request, env, body.tenantId, ['owner', 'admin']);
     const inviteId = url.pathname.split('/').pop() || '';
-    const result = await db.prepare('DELETE FROM employee_invites WHERE id = ? AND tenant_id = ?')
+    // `employee_invites` is a compatibility view after 0032; INSTEAD OF trigger
+    // writes report zero direct changes, so verify the row before deleting it.
+    const existing = await db.prepare(
+      'SELECT id FROM employee_invites WHERE id = ? AND tenant_id = ?'
+    ).bind(inviteId, body.tenantId).first<{ id: string }>();
+    if (!existing) throw new HttpError(404, 'invite_not_found');
+    await db.prepare('DELETE FROM employee_invites WHERE id = ? AND tenant_id = ?')
       .bind(inviteId, body.tenantId).run();
-    if (changedRows(result) === 0) throw new HttpError(404, 'invite_not_found');
     await audit(db, actor.id, body.tenantId, 'invite.deleted', 'employee_invite', inviteId, {});
     return json({ success: true, deleted: true });
   }
@@ -3082,7 +3116,7 @@ async function inviteRequest(request: Request, env: Env, url: URL): Promise<Resp
         plan: access.planName
       });
     }
-    const role = ['admin', 'manager', 'teamlead', 'staff'].includes(invite.role) ? invite.role : 'staff';
+    const role = ['admin', 'manager', 'teamlead', 'cashier', 'staff'].includes(invite.role) ? invite.role : 'staff';
     const credentials = await hashPassword(pin);
     const lookupHash = await hmacSha256(pinPepper, `${invite.tenantId}:${pin}`);
     const duplicate = await db.prepare(

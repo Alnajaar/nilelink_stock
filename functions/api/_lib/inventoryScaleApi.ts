@@ -21,12 +21,14 @@ import {
 } from './security';
 import { assertWritable, loadTenantAccess, requireTenantAccess } from './entitlements';
 import { can } from '../../../shared/permissions';
+import { isSafeItemImageUrl } from '../../../shared/itemImage';
 import { normalizeProductCode, normalizeProductSearchText } from '../../../shared/productSearchText';
 
 interface ScaleEnv extends AuthEnv {}
 
 const BASE_PATH = '/api/inventory/catalog';
-const ALL_TENANT_ROLES = ['owner', 'admin', 'manager', 'teamlead', 'staff'] as const;
+const CATEGORY_PATH = '/api/inventory/categories';
+const ALL_TENANT_ROLES = ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff'] as const;
 
 function boundedText(value: unknown, field: string, min: number, max: number): string {
   if (typeof value !== 'string' || value.trim().length < min || value.trim().length > max) {
@@ -83,6 +85,102 @@ async function scaleTenant(db: D1Database, tenantId: string): Promise<void> {
 
 async function assertWritableTenant(db: D1Database, tenantId: string): Promise<void> {
   assertWritable(await loadTenantAccess(db, tenantId));
+}
+
+async function handleCategories(
+  request: Request,
+  env: ScaleEnv,
+  url: URL,
+  user: AuthenticatedUser,
+  db: D1Database
+): Promise<Response> {
+  const path = url.pathname;
+  const categoryId = path === CATEGORY_PATH ? null : path.slice(CATEGORY_PATH.length + 1);
+  const body = request.method === 'GET' || request.method === 'DELETE'
+    ? null
+    : await readJson<Record<string, unknown>>(request, 450_000);
+  const tenantId = url.searchParams.get('tenantId') ||
+    (typeof body?.tenantId === 'string' ? body.tenantId : '');
+
+  if (request.method === 'GET' && categoryId === null) {
+    await requireTenantAccess(request, env, tenantId, [...ALL_TENANT_ROLES], { allowReadOnly: true });
+    await scaleTenant(db, tenantId);
+    if (!can(user.role, 'stock.view')) throw new HttpError(403, 'action_not_allowed');
+    const { results } = await db.prepare(
+      `SELECT id, name, name_ar AS nameAr, color, image_url AS imageUrl,
+              sort_order AS sortOrder, created_at AS createdAt, updated_at AS updatedAt
+       FROM inventory_categories WHERE tenant_id = ? ORDER BY sort_order ASC, name COLLATE NOCASE ASC`
+    ).bind(tenantId).all<Record<string, unknown>>();
+    return json({ success: true, categories: results.map(row => ({
+      ...row,
+      ...(row.nameAr === null ? { nameAr: undefined } : {}),
+      ...(row.imageUrl === null ? { imageUrl: undefined } : {})
+    })) });
+  }
+
+  if ((request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH') && body) {
+    await requireTenantAccess(request, env, tenantId, [...ALL_TENANT_ROLES]);
+    await scaleTenant(db, tenantId);
+    if (!can(user.role, 'stock.catalog')) throw new HttpError(403, 'action_not_allowed');
+    await assertWritableTenant(db, tenantId);
+
+    const requestedId = categoryId ?? (typeof body.id === 'string' ? body.id : id());
+    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(requestedId)) {
+      throw new HttpError(400, 'invalid_field', { field: 'id' });
+    }
+    const name = boundedText(body.name, 'name', 1, 80);
+    const nameAr = body.nameAr === undefined || body.nameAr === null || body.nameAr === ''
+      ? null
+      : boundedText(body.nameAr, 'nameAr', 1, 80);
+    const color = body.color === undefined ? '#334155' : boundedText(body.color, 'color', 7, 7);
+    if (!/^#[0-9a-fA-F]{6}$/.test(color)) throw new HttpError(400, 'invalid_field', { field: 'color' });
+    const imageUrl = body.imageUrl === undefined || body.imageUrl === null || body.imageUrl === ''
+      ? null
+      : body.imageUrl;
+    if (imageUrl !== null && !isSafeItemImageUrl(imageUrl)) {
+      throw new HttpError(400, 'invalid_field', { field: 'imageUrl' });
+    }
+    const sortOrder = body.sortOrder === undefined ? 0 : body.sortOrder;
+    if (!Number.isInteger(sortOrder) || Number(sortOrder) < 0 || Number(sortOrder) > 10_000) {
+      throw new HttpError(400, 'invalid_field', { field: 'sortOrder' });
+    }
+    const existing = await db.prepare(
+      'SELECT id FROM inventory_categories WHERE tenant_id = ? AND name = ? COLLATE NOCASE'
+    ).bind(tenantId, name).first<{ id: string }>();
+    if (existing && existing.id !== requestedId) throw new HttpError(409, 'category_name_taken');
+
+    const now = new Date().toISOString();
+    await db.prepare(
+      `INSERT INTO inventory_categories
+         (tenant_id, id, name, name_ar, color, image_url, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(tenant_id, id) DO UPDATE SET
+         name = excluded.name, name_ar = excluded.name_ar, color = excluded.color,
+         image_url = excluded.image_url, sort_order = excluded.sort_order, updated_at = excluded.updated_at`
+    ).bind(tenantId, requestedId, name, nameAr, color.toUpperCase(), imageUrl, sortOrder, now, now).run();
+    await audit(db, user, tenantId, 'inventory.category_saved', { id: requestedId, name });
+    return json({ success: true, category: {
+      id: requestedId, name, ...(nameAr ? { nameAr } : {}), color: color.toUpperCase(),
+      ...(typeof imageUrl === 'string' ? { imageUrl } : {}), sortOrder, createdAt: now, updatedAt: now
+    } });
+  }
+
+  if (request.method === 'DELETE' && categoryId) {
+    await requireTenantAccess(request, env, tenantId, [...ALL_TENANT_ROLES]);
+    await scaleTenant(db, tenantId);
+    if (!can(user.role, 'stock.catalog')) throw new HttpError(403, 'action_not_allowed');
+    await assertWritableTenant(db, tenantId);
+    const existing = await db.prepare(
+      'SELECT id FROM inventory_categories WHERE tenant_id = ? AND id = ?'
+    ).bind(tenantId, categoryId).first<{ id: string }>();
+    if (!existing) throw new HttpError(404, 'category_not_found');
+    await db.prepare('DELETE FROM inventory_categories WHERE tenant_id = ? AND id = ?')
+      .bind(tenantId, categoryId).run();
+    await audit(db, user, tenantId, 'inventory.category_deleted', { id: categoryId });
+    return json({ success: true, deleted: true });
+  }
+
+  throw new HttpError(405, 'method_not_allowed');
 }
 
 function audit(db: D1Database, user: AuthenticatedUser, tenantId: string, action: string, details: unknown): Promise<unknown> {
@@ -486,14 +584,16 @@ export async function handleInventoryScaleRequest(
   env: ScaleEnv,
   url: URL
 ): Promise<Response | null> {
-  if (url.pathname !== BASE_PATH &&
-      !url.pathname.startsWith(`${BASE_PATH}/`)) {
+  const categoryPath = url.pathname === CATEGORY_PATH || url.pathname.startsWith(`${CATEGORY_PATH}/`);
+  if (!categoryPath && url.pathname !== BASE_PATH && !url.pathname.startsWith(`${BASE_PATH}/`)) {
     return null;
   }
   if (request.method !== 'GET') requireSameOrigin(request);
   const user = await requireSession(request, env);
   const db = requireDatabase(env);
   const path = url.pathname;
+
+  if (categoryPath) return await handleCategories(request, env, url, user, db);
 
   if (path === `${BASE_PATH}/search` && request.method === 'GET') {
     if (!can(user.role, 'stock.view')) throw new HttpError(403, 'action_not_allowed');

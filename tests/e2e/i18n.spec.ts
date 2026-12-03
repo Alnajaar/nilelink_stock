@@ -117,7 +117,13 @@ function wordsOf(value: unknown, into: Set<string>): void {
 /** Collects the words of the data the tenant owns. */
 async function collectTenantWords(request: APIRequestContext, baseURL: string): Promise<Set<string>> {
   const words = new Set<string>();
-  const endpoints = ['/api/tenants', '/api/inventory', '/api/workforce/employees', '/api/suppliers'];
+  const endpoints = [
+    '/api/tenants',
+    '/api/inventory',
+    '/api/workforce/employees',
+    '/api/suppliers',
+    '/api/pos/dashboard?tenantId=nile-flagship&branchId=nile-flagship'
+  ];
   for (const endpoint of endpoints) {
     const response = await request.get(`${baseURL}${endpoint}`).catch(() => null);
     if (!response || !response.ok()) continue;
@@ -142,6 +148,18 @@ async function collectTenantWords(request: APIRequestContext, baseURL: string): 
       for (const supplier of (body as { suppliers?: unknown[] }).suppliers ?? []) {
         const record = supplier as Record<string, unknown>;
         for (const key of ['name', 'category', 'contactPerson', 'email', 'paymentTerms', 'deliveryDays']) {
+          wordsOf(record[key], words);
+        }
+      }
+    } else if (endpoint.startsWith('/api/pos/dashboard')) {
+      // POS tiles surface tenant-owned product, register and cashier names.
+      const dashboard = (body as { dashboard?: unknown }).dashboard;
+      if (dashboard && typeof dashboard === 'object') {
+        const record = dashboard as Record<string, unknown>;
+        for (const key of [
+          'lowStockAlerts', 'expiringSoonAlerts', 'openRegisters',
+          'topSellers', 'slowSellers', 'cashierPerformance'
+        ]) {
           wordsOf(record[key], words);
         }
       }

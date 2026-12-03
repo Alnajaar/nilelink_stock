@@ -119,18 +119,24 @@ test.describe('User Requirements Verification on Localhost', () => {
     const pinDigits = page.locator('button:has-text("1"), button:has-text("2")');
     expect(await pinDigits.count()).toBeGreaterThan(0);
 
-    // Enter staff PIN: 2468 (Owner demo PIN in server) or click staff tile
-    // In PIN login, buttons for digits 2, 4, 6, 8
+    // Cafe/restaurant DEV terminals expose a one-click demo owner shortcut.
+    // Supermarket terminals require a real 6-8 digit employee PIN (E2E owner is 654321),
+    // so enter it on the keypad and submit explicitly.
     const pressKey = async (num: string) => {
       const btn = page.locator(`button`).filter({ hasText: new RegExp(`^${num}$`) }).first();
       if (await btn.isVisible()) {
         await btn.click();
       }
     };
-    await pressKey('2');
-    await pressKey('4');
-    await pressKey('6');
-    await pressKey('8');
+    const demoAdmin = page.getByTestId('pin-demo-admin');
+    if (await demoAdmin.isVisible().catch(() => false)) {
+      await demoAdmin.click();
+    } else {
+      for (const digit of '654321') {
+        await pressKey(digit);
+      }
+      await page.getByTestId('pin-submit').click();
+    }
 
     await page.waitForTimeout(1500);
 

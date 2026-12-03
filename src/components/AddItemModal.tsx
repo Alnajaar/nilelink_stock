@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18nProvider';
 import { X, Plus, Layers, ScanLine, Upload } from 'lucide-react';
 import { StockItem, Supplier } from '../types/stock';
@@ -6,6 +6,7 @@ import { CameraScannerModal } from './CameraScannerModal';
 import { getCatalogCategories } from '../data/supermarketSeed';
 import { translateCategory } from '../i18n/lookup';
 import { createItemImage, ItemImageError } from '../services/itemImage';
+import { ApiService } from '../services/apiService';
 import { getBusinessType } from '../businessTypes';
 
 interface AddItemModalProps {
@@ -15,6 +16,7 @@ interface AddItemModalProps {
   suppliers: Supplier[];
   initialBarcode?: string;
   businessType?: string | null;
+  tenantId?: string;
 }
 
 export const AddItemModal: React.FC<AddItemModalProps> = ({
@@ -23,10 +25,16 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   onAddItem,
   suppliers,
   initialBarcode,
-  businessType
+  businessType,
+  tenantId
 }) => {
   const { t } = useI18n();
-  const categories = getCatalogCategories(businessType);
+  const [tenantCategories, setTenantCategories] = useState<string[]>([]);
+  const categories = useMemo(() => {
+    const names = new Set<string>(getCatalogCategories(businessType));
+    for (const name of tenantCategories) names.add(name);
+    return Array.from(names);
+  }, [businessType, tenantCategories]);
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Dairy');
   const [customCategory, setCustomCategory] = useState('');
@@ -52,7 +60,22 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   }, [isOpen, initialBarcode]);
 
   useEffect(() => {
-    if (category !== 'Custom' && !categories.includes(category as typeof categories[number])) {
+    if (!isOpen || !tenantId) return;
+    let cancelled = false;
+    void ApiService.getInventoryCategories(tenantId)
+      .then(list => {
+        if (!cancelled) setTenantCategories(list.map(entry => entry.name));
+      })
+      .catch(() => {
+        if (!cancelled) setTenantCategories([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, tenantId]);
+
+  useEffect(() => {
+    if (category !== 'Custom' && !categories.includes(category)) {
       setCategory(categories[0] ?? 'Dairy');
     }
   }, [businessType, categories, category]);
@@ -201,7 +224,6 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                 {categories.map(option => (
                   <option key={option} value={option}>{translateCategory(t, option)}</option>
                 ))}
-                <option value="Custom">{t('sales:addItem.option.customCategory')}</option>
                 <option value="Custom">{t('sales:addItem.option.customCategory')}</option>
               </select>
             </div>

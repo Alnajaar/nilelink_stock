@@ -156,10 +156,11 @@ export function isViewAllowedForBusinessType(businessType: string | null | undef
 export function defaultViewForBusinessType(businessType: string | null | undefined, role: string | null | undefined): string {
   const type = getBusinessType(businessType);
   if (role === 'superadmin') return 'superadmin';
+  const tillRole = role === 'cashier' || role === 'staff' || role === 'teamlead';
   if (type === 'supermarket') {
-    return (role === 'staff' || role === 'teamlead') ? 'pos' : 'overview';
+    return tillRole ? 'pos' : 'overview';
   }
-  return (role === 'staff' || role === 'teamlead') ? 'take' : 'overview';
+  return tillRole ? 'take' : 'overview';
 }
 
 export function blockedViewFallbackForBusinessType(businessType: string | null | undefined): 'pos' | null {

@@ -15,17 +15,23 @@ import { Employee, EmployeeInvite, UserRole } from '../types/stock';
 import { ApiService, CreatedInvite } from '../services/apiService';
 import { useI18n } from '../i18n/I18nProvider';
 import { translateEnum } from '../i18n/lookup';
+import { getBusinessType } from '../businessTypes';
 
 interface InvitesPanelProps {
   tenantId: string;
   employees: Employee[];
   canManage: boolean;
+  businessType?: string;
   onShowToast: (message: string, type?: 'ok' | 'err') => void;
 }
 
-const INVITABLE_ROLES: Array<Exclude<UserRole, 'admin' | 'superadmin'>> = ['manager', 'teamlead', 'staff'];
+const INVITABLE_ROLES: Array<Exclude<UserRole, 'admin' | 'superadmin'>> = ['manager', 'teamlead', 'cashier', 'staff'];
 
-export const InvitesPanel: React.FC<InvitesPanelProps> = ({ tenantId, employees, canManage, onShowToast }) => {
+export const InvitesPanel: React.FC<InvitesPanelProps> = ({
+  tenantId, employees, canManage, businessType, onShowToast
+}) => {
+  const isRetail = getBusinessType(businessType) === 'supermarket';
+  const invitableRoles = isRetail ? INVITABLE_ROLES : INVITABLE_ROLES.filter(role => role !== 'cashier');
   const isDev = import.meta.env.DEV;
   const [invites, setInvites] = useState<EmployeeInvite[]>([]);
   const [loading, setLoading] = useState(false);
@@ -211,8 +217,14 @@ export const InvitesPanel: React.FC<InvitesPanelProps> = ({ tenantId, employees,
                     onChange={e => setRole(e.target.value as Exclude<UserRole, 'admin' | 'superadmin'>)}
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
                   >
-                    {INVITABLE_ROLES.map(r => <option key={r} value={r}>
-                    {r === 'manager' ? t('people:invite.role.manager') : r === 'teamlead' ? t('people:invite.role.teamlead') : t('people:invite.role.staff')}
+                    {invitableRoles.map(r => <option key={r} value={r}>
+                    {r === 'manager'
+                      ? t('people:invite.role.manager')
+                      : r === 'teamlead'
+                      ? t('people:invite.role.teamlead')
+                      : r === 'cashier'
+                      ? t('people:invite.role.cashier')
+                      : t('people:invite.role.staff')}
                   </option>)}
                   </select>
                 </label>

@@ -8,10 +8,10 @@
  * Rules:
  *  - `platform_admin` (SaaS operator) implicitly holds every permission.
  *  - `owner` and `admin` are the business Owner level.
- *  - `manager`, `teamlead`, `staff` are tenant roles.
+ *  - `manager`, `teamlead`, `cashier`, `staff` are tenant roles.
  */
 
-export type ApiRole = 'platform_admin' | 'owner' | 'admin' | 'manager' | 'teamlead' | 'staff';
+export type ApiRole = 'platform_admin' | 'owner' | 'admin' | 'manager' | 'teamlead' | 'cashier' | 'staff';
 
 export type Permission =
   /* stock & inventory */
@@ -60,7 +60,7 @@ export type Permission =
 
 const OWNER_LEVEL: ApiRole[] = ['owner', 'admin'];
 const MANAGER_LEVEL: ApiRole[] = ['manager'];
-const ALL_TENANT_ROLES: ApiRole[] = ['staff', 'teamlead', 'manager', 'owner', 'admin'];
+const ALL_TENANT_ROLES: ApiRole[] = ['cashier', 'staff', 'teamlead', 'manager', 'owner', 'admin'];
 
 export const PERMISSION_MATRIX: Record<Permission, ApiRole[]> = {
   'stock.view': ALL_TENANT_ROLES,
@@ -108,7 +108,7 @@ export const PERMISSION_MATRIX: Record<Permission, ApiRole[]> = {
 
 export function isKnownRole(role: string | null | undefined): role is ApiRole {
   return role === 'platform_admin' || role === 'owner' || role === 'admin' ||
-    role === 'manager' || role === 'teamlead' || role === 'staff';
+    role === 'manager' || role === 'teamlead' || role === 'cashier' || role === 'staff';
 }
 
 export function can(role: string | null | undefined, permission: Permission): boolean {

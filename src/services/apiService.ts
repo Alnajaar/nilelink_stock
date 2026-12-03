@@ -3,6 +3,7 @@ import {
   CafeTenant,
   Employee,
   EmployeeInvite,
+  StockCategory,
   StockItem,
   SubscriptionPlan,
   TenantEntitlements,
@@ -254,6 +255,8 @@ export interface PosCatalogItem {
   brand?: string;
   imageUrl?: string;
   category: string;
+  categoryColor?: string;
+  categoryImageUrl?: string;
   unit: string;
   currentStock: number;
   sku?: string;
@@ -311,6 +314,8 @@ export interface PosSaleResult {
   currency: string;
   createdAt: string;
   itemCount?: number;
+  /** Fresh stock for sold items, so the till never needs a full catalog refetch. */
+  stockUpdates?: Array<{ id: string; currentStock: number }>;
 }
 
 export interface PosSettings {
@@ -1472,6 +1477,36 @@ export class ApiService {
     const data = await this.readResponse<{ items: StockItem[] }>(response);
     if (!Array.isArray(data.items)) throw new LocalizedError('invalid_inventory_list');
     return data.items;
+  }
+
+  public static async getInventoryCategories(tenantId: string): Promise<StockCategory[]> {
+    const query = new URLSearchParams({ tenantId });
+    const response = await fetch(`${this.baseUrl}/inventory/categories?${query}`, { credentials: 'same-origin' });
+    const data = await this.readResponse<{ success: boolean; categories: StockCategory[] }>(response);
+    return Array.isArray(data.categories) ? data.categories : [];
+  }
+
+  public static async saveInventoryCategory(
+    tenantId: string,
+    category: Pick<StockCategory, 'name' | 'color'> & Partial<Pick<StockCategory, 'id' | 'nameAr' | 'imageUrl' | 'sortOrder'>>
+  ): Promise<StockCategory> {
+    const response = await fetch(`${this.baseUrl}/inventory/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ tenantId, ...category })
+    });
+    const data = await this.readResponse<{ success: boolean; category: StockCategory }>(response);
+    return data.category;
+  }
+
+  public static async deleteInventoryCategory(tenantId: string, id: string): Promise<void> {
+    const query = new URLSearchParams({ tenantId });
+    const response = await fetch(
+      `${this.baseUrl}/inventory/categories/${encodeURIComponent(id)}?${query}`,
+      { method: 'DELETE', credentials: 'same-origin' }
+    );
+    await this.readResponse(response);
   }
 
   public static async searchInventoryCatalog(

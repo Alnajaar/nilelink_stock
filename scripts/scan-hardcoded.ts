@@ -50,7 +50,7 @@ const WHITELIST_VALUES = new Set([
   'EN', 'AR', 'en', 'ar', 'en-US', 'ar-EG', 'ltr', 'rtl', 'utf-8', 'UTF-8',
   'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS',
   'application/json', 'application/pdf', 'text/csv', 'text/plain',
-  'owner', 'admin', 'manager', 'teamlead', 'staff', 'platform_admin',
+  'owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff', 'platform_admin',
   'ACTIVE', 'EXPIRED', 'TRIAL', 'SUSPENDED', 'CANCELLED',
   'UTC', 'GMT', 'ISO', 'USD', 'EUR', 'GBP', 'AED', 'SAR', 'CAD', 'AUD', 'EGP',
   'kg', 'g', 'L', 'ml', 'pcs', 'box', 'pack', 'bag', 'bottle', 'can', 'carton',

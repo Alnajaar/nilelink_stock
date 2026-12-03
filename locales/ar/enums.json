@@ -100,6 +100,7 @@
   "riskLevel.OVERSTOCKED": "مخزون زائد",
   "riskLevel.PREDICTED_LOW_SOON": "متوقع انخفاضه قريبًا",
   "role.admin": "مدير النظام",
+  "role.cashier": "أمين الصندوق",
   "role.manager": "مدير",
   "role.owner": "مالك",
   "role.platform_admin": "مسؤول المنصة",

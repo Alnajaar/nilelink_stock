@@ -17,3 +17,6 @@ test-results/
 .vscode/
 .kilo/
 .kombai/
+hostinger/build/
+hostinger/.local-db/
+hostinger/config/config.local.php

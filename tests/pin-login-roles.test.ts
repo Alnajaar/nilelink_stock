@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { can } from '../shared/permissions';
 import {
   PIN_ROLE_LABEL_KEYS,
   POS_PIN_ROLES,
@@ -21,14 +22,26 @@ import {
 } from '../scripts/e2e-pos-backend';
 
 test('PIN roles include every tenant role but never the platform operator', () => {
-  assert.deepEqual([...TERMINAL_PIN_ROLES], ['owner', 'admin', 'manager', 'teamlead', 'staff']);
-  assert.deepEqual([...POS_PIN_ROLES], ['owner', 'admin', 'manager', 'teamlead', 'staff']);
+  assert.deepEqual([...TERMINAL_PIN_ROLES], ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff']);
+  assert.deepEqual([...POS_PIN_ROLES], ['owner', 'admin', 'manager', 'teamlead', 'cashier', 'staff']);
   assert.equal(isTerminalPinRole('platform_admin'), false);
   assert.equal(isPosPinRole('platform_admin'), false);
   assert.equal(isTerminalPinRole('superadmin'), false);
   assert.equal(isTerminalPinRole('staff'), true);
   assert.equal(pinRoleLabelKey('admin'), 'enums:role.owner');
   assert.equal(pinRoleLabelKey('superadmin'), PIN_ROLE_LABEL_KEYS.platform_admin);
+});
+
+test('cashier has till permissions but no manager or refund permissions', () => {
+  for (const permission of ['pos.sale', 'history.view', 'stock.view', 'stock.take', 'stock.count', 'workforce.viewOwn'] as const) {
+    assert.equal(can('cashier', permission), true, permission);
+  }
+  for (const permission of [
+    'pos.refund', 'pos.register.manage', 'pos.cash.manage', 'pos.price.override',
+    'pos.discount', 'pos.cost.view', 'stock.reports', 'settings.manage', 'team.view'
+  ] as const) {
+    assert.equal(can('cashier', permission), false, permission);
+  }
 });
 
 test('production POS PIN endpoint accepts every seeded supermarket role', async () => {
@@ -38,8 +51,8 @@ test('production POS PIN endpoint accepts every seeded supermarket role', async 
       { label: 'owner', pin: POS_OWNER_PIN, expectedRole: 'owner' },
       { label: 'manager', pin: POS_MANAGER_PIN, expectedRole: 'manager' },
       { label: 'teamlead', pin: POS_TEAMLEAD_PIN, expectedRole: 'teamlead' },
-      { label: 'cashier', pin: POS_CASHIER_PIN, expectedRole: 'staff' },
-      { label: 'second cashier', pin: POS_CASHIER_B_PIN, expectedRole: 'staff' }
+      { label: 'cashier', pin: POS_CASHIER_PIN, expectedRole: 'cashier' },
+      { label: 'second cashier', pin: POS_CASHIER_B_PIN, expectedRole: 'cashier' }
     ] as const;
 
     for (const role of roles) {
@@ -82,7 +95,7 @@ test('platform operator PIN cannot open a POS till session', async () => {
   }
 });
 
-test('POS honours per-employee PIN lockout and clears it after a valid login', async () => {
+test('POS honours per-employee PIN lockout without a write on valid login', async () => {
   const backend = await createPosBackend();
   try {
     const employee = backend.sqlite.prepare(
@@ -110,7 +123,9 @@ test('POS honours per-employee PIN lockout and clears it after a valid login', a
     const state = backend.sqlite.prepare(
       'SELECT failed_pin_attempts AS attempts, pin_locked_until AS lockedUntil FROM employees WHERE id = ?'
     ).get(employee.id) as { attempts: number; lockedUntil: string | null };
-    assert.equal(state.attempts, 0);
+    // Stateless POS sessions never write on success: the failure counter stays
+    // untouched after the lock expires.
+    assert.equal(state.attempts, 5);
     assert.equal(state.lockedUntil, null);
   } finally {
     await backend.close();

@@ -13,9 +13,15 @@
     "release:verify-local": "node scripts/release-verify-local.mjs",
     "release:verify-url": "node scripts/release-verify-url.mjs",
     "release:scan-dist": "node scripts/release-scan-dist.mjs",
+    "generate:php-registries": "node --import tsx scripts/generate-php-registries.ts",
+    "generate:hostinger-fixtures": "node --import tsx scripts/generate-hostinger-e2e-fixtures.ts",
+    "bundle:hostinger": "node scripts/build-hostinger-bundle.mjs",
+    "php:lint": "php -r \"$it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator('hostinger')); foreach ($it as $f) { if ($f->isFile() && $f->getExtension() === 'php') { passthru(PHP_BINARY . ' -l ' . escapeshellarg($f->getPathname()), $code); if ($code !== 0) { exit($code); } } }\"",
+    "php:test": "php hostinger/tests/run.php",
+    "php:migrate:local": "php hostinger/bin/migrate.php --env=local",
     "predeploy": "node scripts/predeploy.mjs",
     "deploy": "node scripts/deploy.mjs",
-    "test": "node --import tsx --test tests/business-type-system.test.ts tests/cloudflare-api.test.ts tests/i18n.pseudo-locale.test.ts tests/inventory-scale.test.ts tests/item-image.test.ts tests/migrations.test.ts tests/pin-login-roles.test.ts tests/pin-policy.test.ts tests/pos-math.test.ts tests/pos-offline-outbox.test.ts tests/pos-http.test.ts tests/pos-http-workerd.test.ts tests/pos-http-refund-tax.test.ts tests/product-search.test.ts tests/security.test.ts tests/security-headers.test.ts tests/geofence-shift.test.ts tests/auth-flows.test.ts",
+    "test": "node --import tsx --test tests/business-type-system.test.ts tests/cloudflare-api.test.ts tests/i18n.pseudo-locale.test.ts tests/inventory-scale.test.ts tests/item-image.test.ts tests/migrations.test.ts tests/pin-login-roles.test.ts tests/pin-policy.test.ts tests/pos-math.test.ts tests/pos-offline-outbox.test.ts tests/pos-http.test.ts tests/pos-http-workerd.test.ts tests/pos-http-refund-tax.test.ts tests/product-search.test.ts tests/security.test.ts tests/security-headers.test.ts tests/geofence-shift.test.ts tests/auth-flows.test.ts tests/hostinger-parity.test.ts",
     "test:i18n": "node --import tsx --test tests/i18n.pseudo-locale.test.ts",
     "test:http:workerd": "tsx scripts/pos-workerd-http.ts",
     "perf:pos-dashboard": "tsx scripts/pos-dashboard-perf.ts",
@@ -79,11 +85,12 @@
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
     "vite-plugin-pwa": "^2.0.0",
-    "wrangler": "4.168.0"
+    "wrangler": "4.170.0"
   },
   "overrides": {
     "workbox-build": {
       "glob": "14.0.6"
-    }
+    },
+    "ws": "8.23.1"
   }
 }

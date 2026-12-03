@@ -266,7 +266,7 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
 
   // --- f. refund needs a manager PIN and restocks the item ----------------
   const saleItemRows = await target.query<{ id: string }>(
-    "SELECT id FROM pos_sale_items WHERE sale_id = ? AND item_id = 'juice-01'",
+    "SELECT id FROM pos_sale_items_read WHERE sale_id = ? AND item_id = 'juice-01'",
     discountSale.saleId as string
   );
   const saleItem = saleItemRows[0];
@@ -423,14 +423,14 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
   assert.equal(readBackBody.settings.lastChange?.by, 'Demo Owner');
   assert.ok(readBackSettings.headers.get('content-type')?.includes('application/json'));
 
-  const settingsAudit = await target.query<{ beforeJson: string; afterJson: string }>(
-    `SELECT before_json AS beforeJson, after_json AS afterJson
-     FROM pos_audit_log WHERE tenant_id = ? AND action = 'settings.updated' LIMIT 1`,
+  // Change metadata stays on the settings row; the audit event goes to Workers Logs.
+  const settingsAudit = await target.query<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM pos_audit_log
+     WHERE tenant_id = ? AND action = 'settings.updated'`,
     POS_TENANT_ID
   );
-  assert.equal(JSON.parse(settingsAudit[0].beforeJson).receiptPaper, '80mm');
-  assert.equal(JSON.parse(settingsAudit[0].afterJson).receiptPaper, '58mm');
-  assert.equal(JSON.parse(settingsAudit[0].beforeJson).maxDiscountBps, 1_000);
+  assert.equal(settingsAudit[0].count, 0);
+  assert.equal(readBackBody.settings.lastChange?.by, 'Demo Owner');
 
   // --- cash drawer: pay in and pay out need a reason and manager rights ----
   const movement = (type: 'pay_in' | 'pay_out', amountMinor: number, reason: string,
@@ -622,6 +622,21 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
         tax_inclusive, line_subtotal_minor, line_tax_minor, line_total_minor)
      VALUES (?, ?, ?, 'bread-01', 'Sourdough Bread', 3000, 100, 0, 0, 999, 0, 999)`,
     crypto.randomUUID(), POS_TENANT_ID, oldSaleId
+  );
+  // Raw ledger fixtures bypass POST /api/pos/sales, so seed the same bounded
+  // dashboard summaries the write path would have maintained.
+  await target.query(
+    `INSERT INTO pos_sales_day_summary
+       (tenant_id, branch_id, day, sale_count, revenue_minor, tax_minor)
+     VALUES (?, ?, ?, 1, 1000, 0), (?, ?, ?, 1, 999, 0)`,
+    POS_TENANT_ID, POS_BRANCH_ID, yesterdayAt.slice(0, 10),
+    POS_TENANT_ID, POS_BRANCH_ID, oldSaleAt.slice(0, 10)
+  );
+  await target.query(
+    `INSERT INTO pos_sales_item_summary
+       (tenant_id, branch_id, day, item_id, item_name, quantity_milli, total_minor)
+     VALUES (?, ?, ?, 'bread-01', 'Sourdough Bread', 3000, 999)`,
+    POS_TENANT_ID, POS_BRANCH_ID, oldSaleAt.slice(0, 10)
   );
 
   interface DashboardCase {
@@ -839,16 +854,14 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
   assert.equal(closedSessionRow[0].countedCashMinor, countedCashMinor);
   assert.equal(closedSessionRow[0].blindCount, 0);
 
-  const closeAudit = await target.query<{ afterJson: string }>(
-    `SELECT after_json AS afterJson FROM pos_audit_log
-     WHERE tenant_id = ? AND action = 'register.closed' LIMIT 1`,
+  // Register close facts remain on the session row; the audit event is logged
+  // to Workers Logs rather than written to D1.
+  const closeAudit = await target.query<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM pos_audit_log
+     WHERE tenant_id = ? AND action = 'register.closed'`,
     POS_TENANT_ID
   );
-  const closeAuditBody = JSON.parse(closeAudit[0].afterJson) as Record<string, number>;
-  assert.equal(closeAuditBody.expectedCashMinor, 12_803);
-  assert.equal(closeAuditBody.overShortMinor, 197);
-  assert.equal(closeAuditBody.payInTotalMinor, 5_000);
-  assert.equal(closeAuditBody.payOutTotalMinor, 2_000);
+  assert.equal(closeAudit[0].count, 0);
 
   // --- supermarket sales history: search, scope, export and reprint --------
   // A separate drawer keeps the Z-report assertions above describing one till.
@@ -892,7 +905,7 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
   ))[0];
   assert.equal(storedSale?.customer, 'Cashier B Customer');
   const storedBarcode = (await target.query<{ barcode: string }>(
-    'SELECT barcode FROM pos_sale_items WHERE tenant_id = ? AND sale_id = ? AND barcode IS NOT NULL LIMIT 1',
+    'SELECT barcode FROM pos_sale_items_read WHERE tenant_id = ? AND sale_id = ? AND barcode IS NOT NULL LIMIT 1',
     POS_TENANT_ID, historySaleB.saleId
   ))[0];
   assert.ok(storedBarcode?.barcode, 'barcode must be stored on the sold line');
@@ -972,9 +985,9 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
   assert.equal(crossOverride.status, 201, await crossOverride.clone().text());
   const crossOverrideToken = (await crossOverride.json() as { overrideToken: string }).overrideToken;
   const otherSaleItem = (await target.query<{ id: string }>(
-    `SELECT si.id FROM pos_sale_items si
+    `SELECT si.id FROM pos_sale_items_read si
        JOIN pos_sales s ON s.tenant_id = si.tenant_id AND s.id = si.sale_id
-      WHERE si.tenant_id = ? AND s.client_sale_id = ? ORDER BY si.rowid LIMIT 1`,
+      WHERE si.tenant_id = ? AND s.client_sale_id = ? ORDER BY si.sort_key LIMIT 1`,
     POS_TENANT_ID, historySaleB.saleId
   ))[0];
   assert.ok(otherSaleItem?.id);
@@ -1069,15 +1082,15 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
   assert.equal(reprint.status, 200, await reprint.clone().text());
   const reprintBody = await reprint.json() as { sale: { reprintCount: number } };
   assert.equal(reprintBody.sale.reprintCount, 1);
-  const reprintAudit = await target.query<{ id: string }>(
-    `SELECT id FROM pos_audit_log
+  const reprintAudit = await target.query<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM pos_audit_log
       WHERE tenant_id = ? AND action = 'sale.reprint' AND entity_id = ?`,
     POS_TENANT_ID, (await target.query<{ id: string }>(
       'SELECT id FROM pos_sales WHERE tenant_id = ? AND client_sale_id = ?',
       POS_TENANT_ID, historySaleA.saleId
     ))[0].id
   );
-  assert.equal(reprintAudit.length, 1);
+  assert.equal(reprintAudit[0].count, 0, 'reprint audit events are logged, not written to D1');
 
   const exportDenied = await callHistory(
     target, salesHistoryPath('/api/pos/sales/history/export'), { token: tokens.cashier }
