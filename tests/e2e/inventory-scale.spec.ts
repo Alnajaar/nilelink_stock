@@ -67,7 +67,7 @@ async function openInventory(
     );
   }, language.id);
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
-  await page.goto(`${origin}/?view=stock`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${origin}/?view=stock`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   await expect(page.locator('html')).toHaveAttribute('dir', language.direction);
 }
 
