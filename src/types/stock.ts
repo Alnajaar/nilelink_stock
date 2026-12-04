@@ -197,6 +197,118 @@ export interface PurchaseOrder {
   notes?: string;
 }
 
+export interface SupermarketCustomer {
+  id: string;
+  name: string;
+  phone?: string | null;
+  email?: string | null;
+  loyaltyNumber?: string | null;
+  pointsBalance: number;
+  creditBalanceMinor: number;
+  notes?: string | null;
+  active: number | boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SupermarketPromotion {
+  id: string;
+  name: string;
+  couponCode?: string | null;
+  type: 'percentage' | 'fixed';
+  valueMinor: number;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  active: number | boolean;
+  usageLimit?: number | null;
+  usageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SupermarketExpense {
+  id: string;
+  category: string;
+  description?: string | null;
+  amountMinor: number;
+  expenseDate: string;
+  paymentMethod?: string | null;
+  supplierId?: string | null;
+  branchId?: string | null;
+  recordedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SupermarketSupplier {
+  id: string;
+  name: string;
+  category: string;
+  contactName?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  paymentTerms?: string | null;
+  deliveryDays?: string | null;
+  minimumOrder?: string | null;
+  active: number | boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SupermarketPurchaseOrderLine {
+  id?: string;
+  productId?: string | null;
+  name: string;
+  unit: string;
+  quantity: number;
+  unitCostMinor: number;
+  receivedQuantity?: number;
+}
+
+export interface SupermarketPurchaseOrder {
+  id: string;
+  poNumber: string;
+  supplierId?: string | null;
+  branchId?: string | null;
+  status: 'draft' | 'sent' | 'confirmed' | 'partially_received' | 'received' | 'cancelled';
+  notes?: string | null;
+  subtotalMinor: number;
+  taxMinor: number;
+  totalMinor: number;
+  orderedAt?: string | null;
+  expectedAt?: string | null;
+  createdBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lines?: SupermarketPurchaseOrderLine[];
+}
+
+export interface SupermarketBranchTransfer {
+  id: string;
+  transferNumber: string;
+  fromBranchId: string;
+  toBranchId: string;
+  status: 'draft' | 'in_transit' | 'completed' | 'cancelled';
+  notes?: string | null;
+  initiatedBy?: string | null;
+  receivedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lines?: Array<{ id?: string; productId: string; quantity: number }>;
+}
+
+export interface SupermarketReportSummary {
+  periodStart: string | null;
+  periodEnd: string | null;
+  salesMinor: number;
+  saleCount: number;
+  expenseMinor: number;
+  expenseCount: number;
+  customerCount: number;
+  purchaseOrderCount: number;
+  purchaseMinor: number;
+}
+
 export interface Entitlements {
   features: Record<string, boolean>;
   limits: Record<string, number>;

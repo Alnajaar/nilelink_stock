@@ -105,7 +105,8 @@ for (const scenario of SCENARIOS) {
     );
 
     await drinks.click();
-    expect(await drinks.evaluate(element => getComputedStyle(element).backgroundColor)).toBe(
+    await expect(drinks).toHaveAttribute('aria-pressed', 'true');
+    expect(await drinks.evaluate(element => (element as HTMLElement).style.backgroundColor)).toBe(
       'rgb(124, 58, 237)'
     );
     await expect(page.locator('[data-testid="pos-category"][data-category="Bakery"]')).toBeVisible();

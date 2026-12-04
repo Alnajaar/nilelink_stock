@@ -115,6 +115,17 @@ for (const language of LANGUAGES) {
 
     test(`${tag}: shows real ledger data in the supermarket dashboard`, async ({ page, context, baseURL }) => {
       await openOverview(page, context, baseURL, language, viewport);
+
+      if (viewport.width === 360) {
+        const bulk = await context.request.post(`${baseURL}/api/inventory/catalog/bulk`, {
+          headers: { origin: baseURL as string },
+          data: { tenantId: 'nile-flagship', ids: ['juice-01'], patch: { minLevel: 600 } }
+        });
+        expect(bulk.ok()).toBeTruthy();
+
+        await page.goto(`${baseURL}/?view=overview`, { waitUntil: 'domcontentloaded' });
+      }
+
       await recordCashSale(page, baseURL, language);
 
       await expect(page.getByTestId('pos-dashboard')).toBeVisible();
@@ -122,6 +133,10 @@ for (const language of LANGUAGES) {
       await expect(page.getByTestId('pos-dashboard-transactions')).toContainText('1');
       await expect(page.getByText(language.window).first()).toBeVisible();
       await expect(page.getByTestId('pos-dashboard-cash')).toBeVisible();
+      if (viewport.width === 360) {
+        await expect(page.getByTestId('pos-dashboard-mobile-alerts')).toBeVisible();
+        await expect(page.getByTestId('pos-dashboard-mobile-alerts')).toContainText('Citrus Juice');
+      }
       // TASK 7 has not shipped; no fake needs-review tile is allowed yet.
       await expect(page.getByTestId('pos-dashboard-pending-review')).toHaveCount(0);
       await screenshot(page, `${tag}-with-data`);

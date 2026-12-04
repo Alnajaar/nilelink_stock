@@ -19,6 +19,16 @@ interface AddItemModalProps {
   tenantId?: string;
 }
 
+const parseSellingPriceMinor = (value: string): number | null => {
+  const normalized = value.trim();
+  if (!/^(?:\d+(?:[.,]\d{0,2})?|[.,]\d{1,2})$/.test(normalized)) return null;
+
+  const separator = normalized.includes(',') ? ',' : '.';
+  const [whole = '0', fraction = ''] = normalized.split(separator);
+  const minor = Number(`${whole || '0'}${fraction.padEnd(2, '0')}`);
+  return Number.isFinite(minor) && Number.isSafeInteger(minor) ? minor : null;
+};
+
 export const AddItemModal: React.FC<AddItemModalProps> = ({
   isOpen,
   onClose,
@@ -47,6 +57,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [supplierId, setSupplierId] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [imageError, setImageError] = useState('');
+  const [sellingPrice, setSellingPrice] = useState('');
+  const [sellingPriceError, setSellingPriceError] = useState('');
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const imageFileRef = useRef<HTMLInputElement | null>(null);
   const isSupermarket = getBusinessType(businessType) === 'supermarket';
@@ -56,6 +68,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       setBarcode(initialBarcode || '');
       setImageUrl('');
       setImageError('');
+      setSellingPrice('');
+      setSellingPriceError('');
     }
   }, [isOpen, initialBarcode]);
 
@@ -99,6 +113,13 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     e.preventDefault();
     if (!name.trim()) return;
 
+    const sellPriceMinor = isSupermarket ? parseSellingPriceMinor(sellingPrice) : null;
+    if (isSupermarket && sellPriceMinor === null) {
+      setSellingPriceError(t('sales:addItem.error.sellingPrice'));
+      return;
+    }
+    setSellingPriceError('');
+
     const finalCat = category === 'Custom' ? customCategory.trim() || 'General' : category;
 
     onAddItem({
@@ -113,6 +134,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       unitCost: parseFloat(unitCost) || 0,
       supplierId: supplierId || undefined,
       imageUrl: imageUrl || undefined,
+      ...(isSupermarket && sellPriceMinor !== null ? { sellPriceMinor } : {}),
       totalIn: 0,
       totalOut: 0,
       totalWaste: 0,
@@ -210,6 +232,35 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                 )}
               </div>
               {imageError && <p role="alert" className="mt-1 text-[11px] text-red-600">{imageError}</p>}
+            </div>
+          )}
+
+          {isSupermarket && (
+            <div>
+              <label htmlFor="add-item-selling-price" className="block font-semibold text-slate-700 mb-1">
+                {t('sales:addItem.label.sellingPrice')}
+              </label>
+              <input
+                id="add-item-selling-price"
+                type="text"
+                inputMode="decimal"
+                value={sellingPrice}
+                onChange={event => {
+                  setSellingPrice(event.target.value);
+                  setSellingPriceError('');
+                }}
+                data-testid="add-item-selling-price"
+                placeholder={t('sales:addItem.input.sellingPricePlaceholder')}
+                aria-invalid={Boolean(sellingPriceError)}
+                aria-describedby={sellingPriceError ? 'add-item-selling-price-error' : undefined}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-800 focus:outline-none focus:border-slate-800"
+                required
+              />
+              {sellingPriceError && (
+                <p id="add-item-selling-price-error" role="alert" className="mt-1 text-[11px] text-red-600">
+                  {sellingPriceError}
+                </p>
+              )}
             </div>
           )}
 

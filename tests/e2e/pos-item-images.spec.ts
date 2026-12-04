@@ -92,6 +92,7 @@ for (const language of LANGUAGES) {
       await page.goto(`${origin}/?view=manage`, { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: language.addItem }).first().click();
       await page.getByTestId('add-item-name').fill(`Photo Item ${language.id}`);
+      await page.getByTestId('add-item-selling-price').fill(language.id === 'ar' ? '4,25' : '4.25');
       await page.getByTestId('add-item-image').setInputFiles({
         name: 'item.png',
         mimeType: 'image/png',
@@ -103,6 +104,14 @@ for (const language of LANGUAGES) {
       await page.getByTestId('add-item-submit').click();
       await expect(page.locator('img[data-testid^="item-image-"]').first()).toBeVisible();
       await screenshot(page, `${tag}-admin-saved`);
+
+      const savedPriceMinor = await page.evaluate(itemName => {
+        const items = JSON.parse(
+          window.localStorage.getItem('barstock_v2_nile-flagship_items') || '[]'
+        ) as Array<{ name: string; sellPriceMinor?: number }>;
+        return items.find(item => item.name === itemName)?.sellPriceMinor ?? null;
+      }, `Photo Item ${language.id}`);
+      expect(savedPriceMinor).toBe(425);
 
       await page.goto(`${origin}/pos`, { waitUntil: 'domcontentloaded' });
       await page.getByLabel(language.pinLabel).waitFor();

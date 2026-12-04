@@ -136,6 +136,7 @@ for (const language of LANGUAGES) {
       await openView(page, 'manage');
       await page.getByRole('button', { name: language.addItem }).first().click();
       await page.getByTestId('add-item-name').fill(itemName);
+      await page.getByTestId('add-item-selling-price').fill(language.id === 'ar' ? '3,50' : '3.50');
       await page.getByTestId('add-item-supplier').selectOption({ label: supplierName });
       await page.getByTestId('add-item-submit').click();
 

@@ -155,6 +155,11 @@ export const API_ROUTE_RULES: ApiRouteRule[] = [
   { methods: ['GET'], pattern: /^\/api\/tenants$/, permission: 'tenant.view' },
   { methods: ['PUT'], pattern: /^\/api\/tenants\/[^/]+$/, permission: 'tenant.manage' },
 
+  { methods: ['GET'], pattern: /^\/api\/supermarket\/(customers|promotions|expenses|suppliers|purchase-orders|branch-transfers)/, permission: 'stock.reports' },
+  { methods: ['POST', 'PUT', 'PATCH', 'DELETE'], pattern: /^\/api\/supermarket\/(customers|promotions|expenses|suppliers|purchase-orders|branch-transfers)/, permission: 'stock.catalog' },
+  { methods: ['GET'], pattern: /^\/api\/supermarket\/reports/, permission: 'stock.reports' },
+  { methods: ['POST'], pattern: /^\/api\/supermarket\/reports/, permission: 'stock.reports' },
+
   { methods: ['GET'], pattern: /^\/api\/inventory$/, permission: 'stock.view' },
   { methods: ['PUT'], pattern: /^\/api\/inventory$/, permission: 'stock.catalog' },
   { methods: ['GET'], pattern: /^\/api\/inventory\/catalog\/(search|lookup|batches)$/, permission: 'stock.view' },
@@ -232,7 +237,12 @@ export type ViewId =
   | 'plan'
   | 'license'
   | 'support'
-  | 'superadmin';
+  | 'superadmin'
+  | 'customers'
+  | 'promotions'
+  | 'expenses'
+  | 'purchasing'
+  | 'reports';
 
 export const VIEW_PERMISSIONS: Record<ViewId, Permission> = {
   take: 'stock.take',
@@ -255,7 +265,12 @@ export const VIEW_PERMISSIONS: Record<ViewId, Permission> = {
   plan: 'plan.view',
   license: 'license.view',
   support: 'support.contact',
-  superadmin: 'platform.manage'
+  superadmin: 'platform.manage',
+  customers: 'stock.reports',
+  promotions: 'pos.discount',
+  expenses: 'stock.audit',
+  purchasing: 'stock.orders',
+  reports: 'stock.reports'
 };
 
 export function canAccessView(role: string | null | undefined, view: string): boolean {

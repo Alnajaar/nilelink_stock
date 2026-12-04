@@ -43,11 +43,23 @@ interface KpiCardProps {
   sub?: string;
   icon: React.ReactNode;
   tone?: 'default' | 'good' | 'warn' | 'bad';
+  featured?: boolean;
+  compact?: boolean;
+  className?: string;
   testId?: string;
   onClick?: () => void;
 }
 
-const KpiCard: React.FC<KpiCardProps> = ({ label, value, sub, icon, tone = 'default', testId, onClick }) => {
+const KpiCard: React.FC<KpiCardProps> = ({ label, value, sub, icon, tone = 'default', featured = false, compact = false, className: responsiveOrder = '', testId, onClick }) => {
+  let valueSizeClass = 'text-2xl sm:text-3xl';
+  let cardStyleClass = 'p-4 shadow-xs';
+  if (featured) {
+    valueSizeClass = 'text-3xl sm:text-4xl';
+    cardStyleClass = 'border-emerald-300 bg-emerald-50/60 p-5 shadow-sm';
+  } else if (compact) {
+    valueSizeClass = 'text-lg sm:text-xl';
+    cardStyleClass = 'p-3';
+  }
   const toneClass = {
     default: 'text-slate-900',
     good: 'text-emerald-600',
@@ -56,17 +68,17 @@ const KpiCard: React.FC<KpiCardProps> = ({ label, value, sub, icon, tone = 'defa
   }[tone];
   const content = (
     <>
-      <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-500">
+      <div className={`flex items-center justify-between gap-2 font-semibold text-slate-500 ${compact ? 'text-[11px]' : 'text-xs'}`}>
         <span>{label}</span>
-        <span className="shrink-0">{icon}</span>
+        <span className={`grid shrink-0 place-items-center rounded-lg ${featured ? 'h-9 w-9 bg-emerald-100 text-emerald-700' : 'h-7 w-7 bg-slate-100'}`}>{icon}</span>
       </div>
-      <div className={`mt-2 text-2xl sm:text-3xl font-bold font-mono tabular-nums tracking-tight ${toneClass}`} data-testid={testId}>
+      <div className={`mt-2 font-bold font-mono tabular-nums tracking-tight ${valueSizeClass} ${toneClass}`} data-testid={testId}>
         {value}
       </div>
-      {sub && <div className="mt-1 text-xs text-slate-500">{sub}</div>}
+      {sub && <div className={`mt-1 text-slate-500 ${compact ? 'text-[10px]' : 'text-xs'}`}>{sub}</div>}
     </>
   );
-  const className = 'retail-card min-w-0 p-4 shadow-xs text-start';
+  const className = `retail-card min-w-0 text-start transition-colors ${cardStyleClass} ${onClick ? 'min-h-11 hover:border-emerald-300 hover:bg-emerald-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2' : ''} ${responsiveOrder}`;
   if (!onClick) return <div className={className}>{content}</div>;
   return (
     <button type="button" onClick={onClick} className={`${className} retail-card-link`}>
@@ -259,7 +271,7 @@ export const SupermarketDashboard: React.FC<SupermarketDashboardProps> = ({ cafe
           type="button"
           onClick={() => void load(Boolean(!data))}
           disabled={refreshing || loading}
-          className="h-9 px-3.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs hover:bg-slate-50 disabled:opacity-60"
+          className="min-h-11 px-3.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 shadow-xs hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:opacity-60"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           {copy('dashboard.refresh')}
@@ -329,12 +341,53 @@ export const SupermarketDashboard: React.FC<SupermarketDashboardProps> = ({ cafe
         </div>
       ) : (
         <div className="space-y-5">
+          {operationalData &&
+            (operationalData.lowStockAlerts.length > 0 || operationalData.expiringSoonAlerts.length > 0) && (
+              <section className="lg:hidden rounded-xl border border-amber-200 bg-amber-50/70 p-3" data-testid="pos-dashboard-mobile-alerts">
+                <h3 className="mb-2 flex items-center gap-2 text-xs font-bold text-amber-950">
+                  <AlertTriangle className="h-4 w-4 text-amber-700" />
+                  {copy('dashboard.detail.lowStock')}
+                </h3>
+                <div className="space-y-1.5">
+                  {operationalData.lowStockAlerts.slice(0, 2).map(row => (
+                    <button
+                      key={`low-${row.itemId}`}
+                      type="button"
+                      onClick={() => setPanel('lowStock')}
+                      aria-label={`${copy('dashboard.detail.lowStock')}: ${row.name}`}
+                      className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-700"
+                    >
+                      <span className="min-w-0 truncate text-xs font-semibold text-slate-900">{row.name}</span>
+                      <span className="shrink-0 text-[11px] font-medium text-red-700">
+                        {copy('dashboard.detail.stock')}: {formatNumber(row.stock)}
+                      </span>
+                    </button>
+                  ))}
+                  {operationalData.expiringSoonAlerts.slice(0, 2).map(row => (
+                    <button
+                      key={`expiry-${row.itemId}`}
+                      type="button"
+                      onClick={() => setPanel('expiring')}
+                      aria-label={`${copy('dashboard.detail.expiring')}: ${row.name}`}
+                      className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-700"
+                    >
+                      <span className="min-w-0 truncate text-xs font-semibold text-slate-900">{row.name}</span>
+                      <span className="shrink-0 text-[11px] font-medium text-amber-800">
+                        {copy('dashboard.detail.expiry')}: {row.expiryDate}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <KpiCard
               label={copy('dashboard.kpi.revenue')}
               value={formatCurrencyMinor(data.revenueTodayMinor, currency)}
               sub={copy('dashboard.kpi.revenueSub')}
               icon={<Store className="w-4 h-4 text-slate-400" />}
+              featured
               testId="pos-dashboard-revenue"
             />
             <KpiCard
@@ -358,14 +411,16 @@ export const SupermarketDashboard: React.FC<SupermarketDashboardProps> = ({ cafe
             />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-            <KpiCard label={copy('dashboard.kpi.yesterday')} value={formatCurrencyMinor(data.revenueYesterdayMinor, currency)} sub={copy('dashboard.kpi.revenueSub')} icon={<Clock3 className="w-3.5 h-3.5 text-slate-400" />} />
-            <KpiCard label={copy('dashboard.kpi.refunds')} value={formatCurrencyMinor(data.refundTotalTodayMinor, currency)} sub={formatNumber(data.refundCountToday)} icon={<Ban className="w-3.5 h-3.5 text-amber-500" />} tone="warn" />
-            <KpiCard label={copy('dashboard.kpi.voids')} value={formatCurrencyMinor(data.voidTotalTodayMinor, currency)} sub={formatNumber(data.voidCountToday)} icon={<Ban className="w-3.5 h-3.5 text-red-500" />} tone="warn" />
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            <KpiCard compact className="order-3 sm:order-1" label={copy('dashboard.kpi.yesterday')} value={formatCurrencyMinor(data.revenueYesterdayMinor, currency)} sub={copy('dashboard.kpi.revenueSub')} icon={<Clock3 className="w-3.5 h-3.5 text-slate-400" />} />
+            <KpiCard compact className="order-4 sm:order-2" label={copy('dashboard.kpi.refunds')} value={formatCurrencyMinor(data.refundTotalTodayMinor, currency)} sub={formatNumber(data.refundCountToday)} icon={<Ban className="w-3.5 h-3.5 text-amber-500" />} tone="warn" />
+            <KpiCard compact className="order-5 sm:order-3" label={copy('dashboard.kpi.voids')} value={formatCurrencyMinor(data.voidTotalTodayMinor, currency)} sub={formatNumber(data.voidCountToday)} icon={<Ban className="w-3.5 h-3.5 text-red-500" />} tone="warn" />
             <KpiCard
               label={copy('dashboard.kpi.lowStock')}
               value={formatNumber(data.lowStockItems)}
               icon={<AlertTriangle className="w-3.5 h-3.5 text-red-500" />}
+              compact
+              className="order-1 sm:order-4"
               tone="bad"
               testId="pos-dashboard-low-stock"
               onClick={() => setPanel('lowStock')}
@@ -374,6 +429,8 @@ export const SupermarketDashboard: React.FC<SupermarketDashboardProps> = ({ cafe
               label={copy('dashboard.kpi.openRegisters')}
               value={formatNumber(data.openRegisters.length)}
               icon={<CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />}
+              compact
+              className="order-6 sm:order-5"
               tone="good"
               onClick={() => onNavigateTab('pos')}
             />
@@ -385,6 +442,8 @@ export const SupermarketDashboard: React.FC<SupermarketDashboardProps> = ({ cafe
                 cashOut: formatCurrencyMinor(data.cashOutTodayMinor, currency)
               })}
               icon={<Wallet className="w-3.5 h-3.5 text-slate-400" />}
+              compact
+              className="order-7 sm:order-6"
               testId="pos-dashboard-cash"
               onClick={() => setPanel('cash')}
             />
@@ -393,6 +452,8 @@ export const SupermarketDashboard: React.FC<SupermarketDashboardProps> = ({ cafe
                 label={copy('dashboard.kpi.expiring')}
                 value={formatNumber(data.expiringSoonItems)}
                 icon={<CalendarClock className="w-3.5 h-3.5 text-amber-500" />}
+                compact
+                className="order-2 sm:order-7"
                 tone="warn"
                 testId="pos-dashboard-expiring"
                 onClick={() => setPanel('expiring')}
@@ -403,6 +464,8 @@ export const SupermarketDashboard: React.FC<SupermarketDashboardProps> = ({ cafe
                 label={copy('dashboard.kpi.pendingReview')}
                 value={formatNumber(data.pendingReviewCount)}
                 icon={<AlertTriangle className="w-3.5 h-3.5 text-amber-500" />}
+                compact
+                className="order-8 sm:order-8"
                 tone="warn"
                 testId="pos-dashboard-pending-review"
               />

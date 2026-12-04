@@ -149,6 +149,39 @@ async function screenshot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(SCREENSHOT_DIR, `${name}.png`), fullPage: false, timeout: 30_000 });
 }
 
+async function expectMobileHeaderLayout(page: Page): Promise<void> {
+  const layout = await page.getByTestId('pos-header-controls').evaluate(controls => {
+    const header = controls.closest('header');
+    const boxes = Array.from(controls.children)
+      .filter(element => element.getClientRects().length > 0)
+      .map(element => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      });
+    const overlaps: number[][] = [];
+    for (let first = 0; first < boxes.length; first += 1) {
+      for (let second = first + 1; second < boxes.length; second += 1) {
+        const a = boxes[first];
+        const b = boxes[second];
+        if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+          Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) overlaps.push([first, second]);
+      }
+    }
+    return {
+      headerClientWidth: header?.clientWidth ?? 0,
+      headerScrollWidth: header?.scrollWidth ?? 0,
+      outOfBounds: boxes.filter(box => box.left < -1 || box.right > window.innerWidth + 1),
+      overlaps
+    };
+  });
+
+  expect(layout.headerClientWidth).toBeGreaterThan(0);
+  expect(layout.headerScrollWidth).toBeLessThanOrEqual(layout.headerClientWidth + 1);
+  expect(layout.outOfBounds).toEqual([]);
+  expect(layout.overlaps).toEqual([]);
+  await expect(page.getByRole('button', { name: /switch cashier|تبديل أمين الصندوق/i })).toBeVisible();
+}
+
 for (const language of LANGUAGES) {
   for (const viewport of VIEWPORTS) {
     const tag = `pos-${language.id}-${viewport.id}`;
@@ -156,11 +189,24 @@ for (const language of LANGUAGES) {
     test(`${tag}: adds three products and shows the exact cart total`, async ({ page, context, baseURL }) => {
       await openPos(page, context, baseURL, language, viewport);
 
+      if (viewport.width === 360) await expectMobileHeaderLayout(page);
       await expect(page.getByTestId('empty-ticket')).toBeVisible();
       await addThreeProducts(page);
       await expect(page.getByTestId('cart-total')).toContainText(THREE_PRODUCTS_TOTAL_TEXT);
+      if (viewport.width === 360) {
+        await expect(page.getByTestId('pos-product-grid')).toBeVisible();
+        await expect(page.getByTestId('pos-mobile-checkout')).toBeVisible();
+        await expect(page.getByTestId('pos-mobile-item-count')).toContainText('3');
+        await expect(page.getByTestId('pos-mobile-total')).toContainText(THREE_PRODUCTS_TOTAL_TEXT);
+        await expect(page.getByTestId('pos-charge')).toHaveCount(1);
+        await expect(page.getByTestId('pos-charge')).toBeVisible();
+      }
       expect(await page.evaluate(() => document.documentElement.dir)).toBe(language.direction);
       await screenshot(page, `${tag}-cart`);
+      if (viewport.width === 360) {
+        await page.getByTestId('pos-charge').click();
+        await expect(page.getByRole('heading', { name: /take payment|استلام الدفعة/i })).toBeVisible();
+      }
     });
 
     test(`${tag}: pays cash and shows the change due on the receipt`, async ({ page, context, baseURL }) => {

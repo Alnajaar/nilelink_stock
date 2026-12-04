@@ -19,7 +19,11 @@ import {
   Clock3,
   Settings2,
   CreditCard,
-  LifeBuoy
+  LifeBuoy,
+  BadgePercent,
+  WalletCards,
+  ClipboardList,
+  BarChart3
 } from 'lucide-react';
 import { UserRole, TenantEntitlements } from '../types/stock';
 import { canAccessView, can } from '../services/permissions';
@@ -48,7 +52,12 @@ export type TabId =
   | 'plan'
   | 'license'
   | 'support'
-  | 'superadmin';
+  | 'superadmin'
+  | 'customers'
+  | 'promotions'
+  | 'expenses'
+  | 'purchasing'
+  | 'reports';
 
 interface NavItem {
   id: TabId;
@@ -78,6 +87,11 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { id: 'history', labelKey: 'navigation:label.history', icon: Clock },
   { id: 'workforce', labelKey: 'navigation:label.workforce', icon: Clock3 },
   { id: 'suppliers', labelKey: 'navigation:label.suppliers', icon: Truck },
+  { id: 'customers', labelKey: 'navigation:label.customers', icon: Users },
+  { id: 'promotions', labelKey: 'navigation:label.promotions', icon: BadgePercent },
+  { id: 'expenses', labelKey: 'navigation:label.expenses', icon: WalletCards },
+  { id: 'purchasing', labelKey: 'navigation:label.purchasing', icon: ClipboardList },
+  { id: 'reports', labelKey: 'navigation:label.reports', icon: BarChart3 },
   { id: 'team', labelKey: 'navigation:label.team', icon: Users },
   { id: 'plan', labelKey: 'navigation:label.plan', icon: CreditCard },
   { id: 'license', labelKey: 'navigation:label.license', icon: ShieldAlert },
@@ -112,10 +126,7 @@ export const Navigation: React.FC<NavigationProps> = ({
     canAccessView(userRole, item.id, businessType) &&
     // Plan-gated screens disappear when the tenant's entitlement is off. Until
     // entitlements load we keep the menu stable instead of flashing items.
-    (!entitlements || !featureForView(item.id) || featureEnabled(entitlements.entitlements, featureForView(item.id)!)) &&
-    // Inter-branch transfer still runs on the local data layer only; hide the
-    // entry point in production instead of leading owners to a dead screen.
-    (item.id !== 'transfer' || import.meta.env.DEV)
+    (!entitlements || !featureForView(item.id) || featureEnabled(entitlements.entitlements, featureForView(item.id)!))
   );
 
   // Mobile layout ordering optimization:

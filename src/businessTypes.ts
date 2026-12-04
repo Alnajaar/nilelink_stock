@@ -145,7 +145,7 @@ export function getPrimaryActionLabel(value: string | null | undefined): string 
 export const VIEW_ALLOWLIST: Record<BusinessType, readonly string[]> = {
   coffee_shop: ['take', 'recipes', 'menu', 'barista', 'roastery', 'overview', 'stock', 'stockin', 'count', 'waste', 'history', 'transfer', 'suppliers', 'team', 'workforce', 'plan', 'license', 'support', 'manage', 'audit', 'excel', 'autoorder', 'prediction'],
   restaurant: ['take', 'recipes', 'menu', 'barista', 'roastery', 'overview', 'stock', 'stockin', 'count', 'waste', 'history', 'transfer', 'suppliers', 'team', 'workforce', 'plan', 'license', 'support', 'manage', 'audit', 'excel', 'autoorder', 'prediction'],
-  supermarket: ['pos', 'overview', 'stock', 'stockin', 'count', 'waste', 'history', 'suppliers', 'team', 'workforce', 'plan', 'support', 'manage', 'prediction']
+  supermarket: ['pos', 'overview', 'stock', 'stockin', 'count', 'waste', 'history', 'suppliers', 'team', 'workforce', 'plan', 'support', 'manage', 'prediction', 'customers', 'promotions', 'expenses', 'purchasing', 'reports', 'transfer']
 };
 
 export function isViewAllowedForBusinessType(businessType: string | null | undefined, view: string): boolean {

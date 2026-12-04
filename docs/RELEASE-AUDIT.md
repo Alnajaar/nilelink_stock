@@ -19,6 +19,14 @@ licensing readiness. Deployment provenance and remote state remain unverified.
 No Cloudflare account, live deployment, production database, or remote migration
 state was queried for this audit.
 
+`0034_supermarket_management.sql` adds durable tenant-scoped tables and APIs for
+customers and loyalty, promotions and coupons, expenses, suppliers, purchase
+orders and receipts/payments, branches and transfer records, and report
+snapshots. Owner/manager management screens are wired in the React shell. The
+current implementation is local-build verified; signed owner-session acceptance,
+real customer/payment history integration and production D1 migration acceptance
+remain explicit release gates.
+
 The POS work is present in the `pos-supermarket-snapshot` branch. The earlier
 Phase 0 checks were narrower (63 tests, 64 POS browser tests) and left
 development-dependency advisories; those numbers are historical, not the current
@@ -159,7 +167,8 @@ not the SPA shell.
     "0030_landing_default_copy_sync.sql",
     "0031_free_capacity_write_reduction.sql",
     "0032_cashier_role.sql",
-    "0033_inventory_categories.sql"
+    "0033_inventory_categories.sql",
+    "0034_supermarket_management.sql"
   ],
   "spa": [
     { "path": "/", "status": 200 },

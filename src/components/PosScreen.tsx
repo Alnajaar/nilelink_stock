@@ -198,6 +198,19 @@ function posTileSizeKey(tenantId: string): string {
   return `nilelink.pos.tileSize.${tenantId}`;
 }
 
+function categoryForeground(color: string | undefined): string {
+  if (!color) return '#FFFFFF';
+  const hex = color.trim().replace(/^#/, '');
+  const normalized = hex.length === 3 ? [...hex].map(part => part + part).join('') : hex;
+  if (!/^[\da-f]{6}$/i.test(normalized)) return '#FFFFFF';
+  const channels = [0, 2, 4].map(index => {
+    const channel = Number.parseInt(normalized.slice(index, index + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  return luminance > 0.179 ? '#0F172A' : '#FFFFFF';
+}
+
 function loadPosTileSize(tenantId: string): PosTileSize {
   try {
     const raw = window.localStorage.getItem(posTileSizeKey(tenantId));
@@ -682,6 +695,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       });
     }
     return map;
+  }, [catalog]);
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const product of catalog) {
+      if (product.category) counts.set(product.category, (counts.get(product.category) ?? 0) + 1);
+    }
+    return counts;
   }, [catalog]);
   const filteredItems = useMemo(
     () => searchIndex.search(query, 60, item => !activeCategory || item.category === activeCategory)
@@ -1790,12 +1810,12 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
   return (
     <div className="space-y-0 min-h-screen overflow-x-hidden bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white sticky top-0 z-20 px-4 py-3 flex flex-wrap items-center justify-between gap-3 sm:px-6">
-        <div>
+      <header data-testid="pos-header" className="border-b border-slate-200 bg-white sticky top-0 z-20 px-4 py-3 flex flex-wrap items-center justify-between gap-3 sm:px-6">
+        <div className="min-w-0">
           <p className="text-xs font-semibold uppercase text-slate-500">{t('app:pos.title')}</p>
           <h1 className="text-xl font-bold text-slate-900">{cafeName}</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div data-testid="pos-header-controls" className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
           <span data-testid="pos-session-role" className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700">
             {t(pinRoleLabelKey(session.user.role))}
           </span>
@@ -1804,7 +1824,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           </span>
           {isOffline && (
             <span data-testid="pos-offline-indicator" className="rounded-full bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800" title={t('app:pos.offline')}>
-              <span className="mr-1">â—</span>{t('app:pos.offline')}
+              <span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-full bg-amber-600" />{t('app:pos.offline')}
             </span>
           )}
           {syncingOffline && (
@@ -1818,6 +1838,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               onClick={() => setDrawerOpen(true)}
               data-testid="open-cash-drawer"
               title={t('app:pos.cashDrawer')}
+              aria-label={t('app:pos.cashDrawer')}
               className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700"
             >
               <Wallet className="h-4 w-4" />
@@ -1830,19 +1851,20 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               onClick={() => setSettingsOpen(true)}
               data-testid="open-pos-settings"
               title={t('app:pos.settings')}
+              aria-label={t('app:pos.settings')}
               className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700"
             >
               <Settings2 className="h-4 w-4" />
               <span className="hidden sm:inline">{t('app:pos.settings')}</span>
             </button>
           )}
-          <button type="button" onClick={switchCashier} className="h-10 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700">
-            {session.user.name} Â· {t('app:pos.switchCashier')}
+          <button type="button" onClick={switchCashier} className="h-10 max-w-full min-w-0 whitespace-normal break-words rounded-xl border border-slate-300 px-3 text-start text-sm font-semibold text-slate-700">
+            {session.user.name} | {t('app:pos.switchCashier')}
           </button>
-          <button type="button" onClick={() => void toggleFullscreen()} title={t(isFullscreen ? 'app:pos.exitFullscreen' : 'app:pos.enterFullscreen')} className="grid h-10 w-10 place-items-center rounded-xl border border-slate-300 text-slate-700">
+          <button type="button" onClick={() => void toggleFullscreen()} title={t(isFullscreen ? 'app:pos.exitFullscreen' : 'app:pos.enterFullscreen')} aria-label={t(isFullscreen ? 'app:pos.exitFullscreen' : 'app:pos.enterFullscreen')} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-300 text-slate-700">
             {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>
-          {onExit && <button type="button" onClick={onExit} data-testid="exit-pos" title={t('app:pos.exit')} className="h-10 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700">
+          {onExit && <button type="button" onClick={onExit} data-testid="exit-pos" title={t('app:pos.exit')} aria-label={t('app:pos.exit')} className="h-10 max-w-full whitespace-normal break-words rounded-xl border border-slate-300 px-3 text-start text-sm font-semibold text-slate-700">
             {t('app:pos.exit')}
           </button>}
         </div>
@@ -1864,9 +1886,17 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               className="h-12 w-full rounded-xl border border-slate-300 bg-white ps-11 pe-3 text-base outline-none focus:border-slate-700"
             />
           </div>
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            <button type="button" onClick={() => setActiveCategory(null)} className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${activeCategory === null ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>{t('app:pos.allCategories')}</button>
-            {Array.from(new Set(catalog.map(p => p.category).filter(Boolean))).map(cat => {
+          <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label={t('app:pos.allCategories')}>
+            <button
+              type="button"
+              aria-pressed={activeCategory === null}
+              onClick={() => setActiveCategory(null)}
+              className={`flex min-h-12 shrink-0 items-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 ${activeCategory === null ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}
+            >
+              <span>{t('app:pos.allCategories')}</span>
+              <span className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${activeCategory === null ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-600'}`}>{catalog.length}</span>
+            </button>
+            {Array.from(categoryCounts.keys()).map(cat => {
               const meta = categoryMeta.get(cat);
               const color = meta?.color;
               const active = activeCategory === cat;
@@ -1876,16 +1906,18 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   type="button"
                   data-testid="pos-category"
                   data-category={cat}
+                  aria-pressed={active}
                   onClick={() => setActiveCategory(cat)}
                   style={active
-                    ? { backgroundColor: color || '#0F172A', color: '#FFFFFF', borderColor: color || '#0F172A' }
-                    : { borderColor: color || 'transparent', color: color || undefined }}
-                  className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold ${active ? '' : 'bg-slate-100 text-slate-700'}`}
+                    ? { backgroundColor: color || '#0F172A', color: categoryForeground(color), borderColor: color || '#0F172A' }
+                    : { backgroundColor: color ? `color-mix(in srgb, ${color} 12%, white)` : '#F1F5F9', borderColor: color || '#E2E8F0' }}
+                  className={`flex min-h-12 shrink-0 items-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 ${active ? '' : 'text-slate-800 hover:brightness-[0.98]'}`}
                 >
                   {meta?.imageUrl && isSafeItemImageUrl(meta.imageUrl) && (
-                    <img src={meta.imageUrl} alt="" className="h-4 w-4 shrink-0 rounded-full object-cover" />
+                    <img src={meta.imageUrl} alt="" className="h-7 w-7 shrink-0 rounded-lg object-cover" />
                   )}
-                  {translateCategory(t, cat)}
+                  <span>{translateCategory(t, cat)}</span>
+                  <span className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${active ? 'bg-black/10' : 'bg-white/75 text-slate-600'}`}>{categoryCounts.get(cat)}</span>
                 </button>
               );
             })}
@@ -2112,9 +2144,15 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   <Ticket className="h-4 w-4" /> {t('app:pos.cartDiscount')}
                 </button>
               )}
-              <button type="button" onClick={openPayment} disabled={isBusy} data-testid="pos-charge" className="retail-primary sticky bottom-0 w-full flex items-center justify-center gap-2 px-4 py-3 text-base shadow-sm disabled:opacity-50">
-                <ShoppingCart className="h-5 w-5" />{t('app:pos.charge')}
-              </button>
+              <div data-testid="pos-mobile-checkout" className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white p-3 shadow-lg md:static md:z-auto md:border-0 md:bg-transparent md:p-0 md:shadow-none">
+                <div className="mb-2 flex items-center justify-between gap-3 text-xs font-semibold text-slate-700 md:hidden" aria-live="polite">
+                  <span data-testid="pos-mobile-item-count">{t('app:pos.itemCount', { count: cart.reduce((sum, line) => sum + line.quantityMilli, 0) / 1_000 })}</span>
+                  <span data-testid="pos-mobile-total" className="shrink-0">{t('app:pos.total')}: {money(totals.totalMinor)}</span>
+                </div>
+                <button type="button" onClick={openPayment} disabled={isBusy} data-testid="pos-charge" className="retail-primary w-full flex items-center justify-center gap-2 px-4 py-3 text-base shadow-sm disabled:opacity-50">
+                  <ShoppingCart className="h-5 w-5" />{t('app:pos.charge')}
+                </button>
+              </div>
               <button type="button" onClick={() => void holdSale()} data-testid="hold-cart" className="w-full h-11 rounded-xl border border-slate-300 flex items-center justify-center gap-2 text-sm font-semibold text-slate-700">
                 <FolderKanban className="h-4 w-4" /> {t('app:pos.hold')}
               </button>

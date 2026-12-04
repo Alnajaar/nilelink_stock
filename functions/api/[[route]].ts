@@ -1,6 +1,7 @@
 import { handleAuthRequest } from './_lib/auth';
 import { handlePosRequest } from './_lib/pos';
 import { handleInventoryScaleRequest } from './_lib/inventoryScaleApi';
+import { handleSupermarketManagementRequest } from './_lib/supermarketManagementApi';
 import { beginD1Metering } from './_lib/d1Metering';
 import {
   AuthEnv,
@@ -176,6 +177,9 @@ async function routeRequest(context: {
 
     const inventoryScaleResponse = await handleInventoryScaleRequest(request, env, url);
     if (inventoryScaleResponse) return inventoryScaleResponse;
+
+    const supermarketManagementResponse = await handleSupermarketManagementRequest(request, env, url);
+    if (supermarketManagementResponse) return supermarketManagementResponse;
 
     // Central role gate. Every route listed in the shared permission matrix is
     // checked here, before the handler runs, so a route can never be reached by

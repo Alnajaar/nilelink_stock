@@ -41,7 +41,7 @@ import { SuperAdminPortal } from './components/SuperAdminPortal';
 import { AddItemModal } from './components/AddItemModal';
 import { Toast } from './components/Toast';
 import { MLStockPredictionScreen } from './components/MLStockPredictionScreen';
-import { BranchTransferScreen } from './components/BranchTransferScreen';
+import { CustomersScreen, PromotionsScreen, ExpensesScreen, PurchasingScreen, ReportsScreen, BranchTransfersScreen } from './components/SupermarketManagementScreen';
 import { PendingSyncModal } from './components/PendingSyncModal';
 import { SmartInventoryAuditScreen } from './components/SmartInventoryAuditScreen';
 import { LandingPage } from './components/LandingPage';
@@ -836,6 +836,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
       totalOut: 0,
       totalWaste: 0,
       unitCost: newItem.unitCost || 0,
+      sellPriceMinor: newItem.sellPriceMinor,
       supplierId: newItem.supplierId,
       imageUrl: newItem.imageUrl,
       barcode: newItem.barcode || `NL-${newItem.name?.substring(0, 4).toUpperCase() || 'ITEM'}-${Math.floor(10 + Math.random() * 90)}`,
@@ -843,6 +844,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
       lastUpdated: new Date().toISOString()
     };
     StorageService.updateItem(activeCafe.id, item);
+    if (StorageService.isOnline()) void StorageService.syncPendingQueue(activeCafe.id);
     showToast(t('app:toast.catalogAdded', { item: item.name }), 'ok');
     loadTenantData(activeCafe.id);
   };
@@ -1550,28 +1552,8 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
           />
         )}
 
-        {currentTab === 'transfer' && import.meta.env.DEV && (
-          <BranchTransferScreen
-            currentCafe={activeCafe}
-            availableBranches={availableBranches}
-            currentItems={items}
-            transfers={branchTransfers}
-            adminName={currentUser.name}
-            currency={activeCafe.currency || '$'}
-            onTransferComplete={() => {
-              loadTenantData(activeCafe.id);
-            }}
-            onShowToast={showToast}
-          />
-        )}
-
-        {currentTab === 'transfer' && !import.meta.env.DEV && (
-          <div className="m-6 rounded-2xl border border-amber-700/60 bg-amber-950/40 p-6 text-amber-100">
-            <h2 className="text-lg font-bold">{t('app:transfer.unavailableTitle')}</h2>
-            <p className="mt-2 text-sm text-amber-200/80">
-              {t('app:transfer.unavailableBody')}
-            </p>
-          </div>
+        {currentTab === 'transfer' && (
+          <BranchTransfersScreen tenantId={activeCafe.id} role={currentUser.role} canManage={['admin','superadmin'].includes(currentUser.role)} onShowToast={showToast} />
         )}
 
         {currentTab === 'excel' && (
@@ -1692,6 +1674,26 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             onRefund={openHistoryRefund}
             onShowToast={showToast}
           />
+        )}
+
+        {currentTab === 'customers' && (
+          <CustomersScreen tenantId={activeCafe.id} role={currentUser.role} canManage={['admin','manager','superadmin'].includes(currentUser.role)} onShowToast={showToast} />
+        )}
+
+        {currentTab === 'promotions' && (
+          <PromotionsScreen tenantId={activeCafe.id} role={currentUser.role} canManage={['admin','manager','superadmin'].includes(currentUser.role)} onShowToast={showToast} />
+        )}
+
+        {currentTab === 'expenses' && (
+          <ExpensesScreen tenantId={activeCafe.id} role={currentUser.role} canManage={['admin','manager','superadmin'].includes(currentUser.role)} onShowToast={showToast} />
+        )}
+
+        {currentTab === 'purchasing' && (
+          <PurchasingScreen tenantId={activeCafe.id} role={currentUser.role} canManage={['admin','manager','superadmin'].includes(currentUser.role)} onShowToast={showToast} />
+        )}
+
+        {currentTab === 'reports' && (
+          <ReportsScreen tenantId={activeCafe.id} role={currentUser.role} canManage={['admin','manager','superadmin'].includes(currentUser.role)} onShowToast={showToast} />
         )}
 
         {currentTab === 'suppliers' && (

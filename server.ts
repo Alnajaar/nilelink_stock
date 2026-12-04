@@ -736,6 +736,17 @@ async function startServer() {
         headers.set('origin', `${protocol}://${host}`);
       }
 
+      if (process.env.E2E_MODE === '1') {
+        const shellRole = req.cookies?.nilelink_e2e_session;
+        if (shellRole) {
+          const backendRole = shellRole === 'employee' ? 'cashier'
+            : shellRole === 'platform_admin' ? 'platform'
+              : shellRole;
+          const { demoSessionCookie } = await import('./scripts/e2e-pos-backend');
+          headers.set('cookie', demoSessionCookie(backendRole));
+        }
+      }
+
       let body: string | undefined = undefined;
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
