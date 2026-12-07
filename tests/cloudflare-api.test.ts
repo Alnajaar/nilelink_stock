@@ -1516,11 +1516,37 @@ test('entitlements, invite links, PIN lockout, and expired-trial read-only mode 
     assert.equal(locked.status, 429, await locked.clone().text());
 
     // Expire the trial → the workspace drops to read-only and writes are rejected with 402.
-    sqlite.exec(`UPDATE tenants SET paid_until = '2000-01-01', trial_end = '2000-01-01' WHERE id = '${tenantId.replace(/'/g, "''")}'`);
+    sqlite.prepare(
+      `UPDATE tenants SET business_type = 'supermarket', paid_until = '2000-01-01', trial_end = '2000-01-01'
+       WHERE id = ?`
+    ).run(tenantId);
     const readOnlyWrite = await call('/api/workforce/invites', 'POST', {
       tenantId, name: 'Blocked Barista', role: 'staff'
     }, cookie);
     assert.equal(readOnlyWrite.status, 402, await readOnlyWrite.clone().text());
+
+    // Read-only dashboard access remains available after the trial ends.
+    const expiredTrialDashboard = await call(
+      `/api/pos/dashboard?tenantId=${encodeURIComponent(tenantId)}&branchId=${encodeURIComponent(tenantId)}`,
+      'GET',
+      undefined,
+      cookie
+    );
+    assert.equal(expiredTrialDashboard.status, 200, await expiredTrialDashboard.clone().text());
+    assert.equal(
+      (await expiredTrialDashboard.json() as { dashboard: { kind: string } }).dashboard.kind,
+      'manager'
+    );
+
+    // A tenant explicitly marked expired keeps the same read-only access.
+    sqlite.prepare('UPDATE tenants SET status = ? WHERE id = ?').run('EXPIRED', tenantId);
+    const expiredTenantDashboard = await call(
+      `/api/pos/dashboard?tenantId=${encodeURIComponent(tenantId)}&branchId=${encodeURIComponent(tenantId)}`,
+      'GET',
+      undefined,
+      cookie
+    );
+    assert.equal(expiredTenantDashboard.status, 200, await expiredTenantDashboard.clone().text());
 
     // Reads still work in read-only mode and report the expired billing status.
     const readOnlyEntitlements = await call(`/api/tenant/entitlements?tenantId=${encodeURIComponent(tenantId)}`, 'GET', undefined, cookie);

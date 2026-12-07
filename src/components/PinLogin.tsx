@@ -3,6 +3,7 @@ import { Lock, Coffee, AlertCircle, KeyRound, ShieldCheck, ChevronRight, Store, 
 import { Employee, CafeTenant, LicenseInfo } from '../types/stock';
 import { LicenseManager } from '../services/licenseService';
 import { useI18n } from '../i18n/I18nProvider';
+import { useTheme } from '../hooks/useTheme';
 import { PIN_MAX_LENGTH, PIN_MIN_LENGTH } from '../../shared/pinPolicy';
 
 interface PinLoginProps {
@@ -34,6 +35,7 @@ export const PinLogin: React.FC<PinLoginProps> = ({
   supermarketPin = false
 }) => {
   const { t, formatDate } = useI18n();
+  useTheme();
   // Cafe/restaurant keep the original 4-digit DEV shortcut. Supermarket
   // terminals use the production employee PIN format even in local/E2E mode.
   const minPinLength = supermarketPin ? PIN_MIN_LENGTH : (import.meta.env.DEV ? 4 : PIN_MIN_LENGTH);

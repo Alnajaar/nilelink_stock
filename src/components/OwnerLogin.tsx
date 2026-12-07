@@ -10,6 +10,9 @@ interface OwnerLoginProps {
   onGoogleCredential?: (credential: string) => Promise<void>;
 }
 
+let initializedGoogleClientId: string | null = null;
+let activeGoogleCredentialHandler: ((credential: string) => void) | null = null;
+
 export const OwnerLogin: React.FC<OwnerLoginProps> = ({ onSubmit, onBack, googleClientId, onGoogleCredential }) => {
   const { t } = useI18n();
   const [email, setEmail] = useState('');
@@ -22,6 +25,9 @@ export const OwnerLogin: React.FC<OwnerLoginProps> = ({ onSubmit, onBack, google
   const [forgotSent, setForgotSent] = useState(false);
   const [forgotError, setForgotError] = useState('');
   const googleButtonRef = useRef<HTMLDivElement>(null);
+  const hasGoogleCredentialHandler = Boolean(onGoogleCredential);
+  const googleCredentialHandlerRef = useRef(onGoogleCredential);
+  googleCredentialHandlerRef.current = onGoogleCredential;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -52,17 +58,22 @@ export const OwnerLogin: React.FC<OwnerLoginProps> = ({ onSubmit, onBack, google
 
   // Render Google Sign-In button
   useEffect(() => {
-    if (!googleClientId || !googleButtonRef.current || !onGoogleCredential || showForgot) return;
+    if (!googleClientId || !googleButtonRef.current || !hasGoogleCredentialHandler || showForgot) return;
+    const credentialHandler = (credential: string) => {
+      void googleCredentialHandlerRef.current?.(credential);
+    };
+    activeGoogleCredentialHandler = credentialHandler;
     const tryRender = () => {
       if (typeof google === 'undefined' || !google?.accounts?.id) return false;
-      google.accounts.id.initialize({
-        client_id: googleClientId,
-        callback: (response: { credential: string }) => {
-          onGoogleCredential(response.credential);
-        },
-        auto_select: false,
-        cancel_on_tap_outside: true
-      });
+      if (initializedGoogleClientId !== googleClientId) {
+        google.accounts.id.initialize({
+          client_id: googleClientId,
+          callback: response => activeGoogleCredentialHandler?.(response.credential),
+          auto_select: false,
+          cancel_on_tap_outside: true
+        });
+        initializedGoogleClientId = googleClientId;
+      }
       if (googleButtonRef.current) {
         google.accounts.id.renderButton(googleButtonRef.current, {
           theme: 'filled_black',
@@ -80,9 +91,16 @@ export const OwnerLogin: React.FC<OwnerLoginProps> = ({ onSubmit, onBack, google
       const timer = setInterval(() => {
         if (tryRender() || ++attempts > 20) clearInterval(timer);
       }, 250);
-      return () => clearInterval(timer);
+      return () => {
+        clearInterval(timer);
+        if (activeGoogleCredentialHandler === credentialHandler) activeGoogleCredentialHandler = null;
+      };
     }
-  }, [googleClientId, onGoogleCredential, showForgot]);
+    return () => {
+      if (activeGoogleCredentialHandler === credentialHandler) activeGoogleCredentialHandler = null;
+      googleButtonRef.current?.replaceChildren();
+    };
+  }, [googleClientId, hasGoogleCredentialHandler, showForgot]);
 
   if (showForgot) {
     if (forgotSent) {

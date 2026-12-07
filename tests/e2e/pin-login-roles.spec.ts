@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
 import type { CafeTenant } from '../../src/types/stock';
 
@@ -131,6 +131,29 @@ async function screenshot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(SCREENSHOT_DIR, `${name}.png`), fullPage: false, timeout: 30_000 });
 }
 
+async function computedRgb(
+  locator: Locator,
+  property: 'color' | 'backgroundColor' = 'color'
+): Promise<number[]> {
+  return locator.evaluate((element, selectedProperty) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const context = canvas.getContext('2d');
+    if (!context) return [];
+    context.fillStyle = getComputedStyle(element)[selectedProperty];
+    context.fillRect(0, 0, 1, 1);
+    return Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3);
+  }, property);
+}
+
+function expectRgbClose(actual: number[], expected: number[], tolerance = 2): void {
+  expect(actual).toHaveLength(3);
+  for (let index = 0; index < 3; index += 1) {
+    expect(Math.abs(actual[index] - expected[index])).toBeLessThanOrEqual(tolerance);
+  }
+}
+
 for (const language of LANGUAGES) {
   for (const viewport of VIEWPORTS) {
     const tag = `pin-roles-${language.id}-${viewport.id}`;
@@ -198,3 +221,36 @@ for (const language of LANGUAGES) {
     }
   }
 }
+
+test('dark PIN sign-in surfaces keep readable foreground colors', async ({
+  page,
+  context,
+  baseURL
+}) => {
+  await openPinScreen(
+    page,
+    context,
+    baseURL,
+    LANGUAGES[0],
+    { id: '1280', width: 1280, height: 800 },
+    'supermarket',
+    false
+  );
+
+  await page.evaluate(() => window.localStorage.setItem('nilelink.theme', 'dark'));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('html')).toHaveClass(/dark/);
+
+  const pinSubtitle = page.getByText(/NileLink Stock/i).last();
+  await expect(pinSubtitle).toBeVisible();
+  expectRgbClose(await computedRgb(pinSubtitle), [148, 163, 184]);
+
+  const clearButton = page.getByTestId('pin-clear');
+  await expect(clearButton).toBeVisible();
+  expectRgbClose(await computedRgb(clearButton), [148, 163, 184]);
+
+  const pinSubmit = page.getByTestId('pin-submit');
+  await expect(pinSubmit).toBeVisible();
+  expectRgbClose(await computedRgb(pinSubmit), [255, 255, 255]);
+  expectRgbClose(await computedRgb(pinSubmit, 'backgroundColor'), [180, 83, 9]);
+});

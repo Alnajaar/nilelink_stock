@@ -2557,12 +2557,11 @@ async function dashboardScope(
     throw new HttpError(403, 'pos_branch_forbidden');
   }
   const row = await db.prepare(
-    `SELECT b.active, t.business_type AS businessType, t.timezone AS timeZone, t.status, t.paid_until AS paidUntil
+    `SELECT b.active, t.business_type AS businessType, t.timezone AS timeZone, t.status
        FROM pos_branches b JOIN tenants t ON t.id = b.tenant_id
       WHERE b.tenant_id = ? AND b.id = ?`
-  ).bind(tenantId, branchId).first<DashboardTenantRow & { active: number; status: string; paidUntil: string | null }>();
-  if (!row || Number(row.active) !== 1 || !['ACTIVE', 'TRIAL'].includes(row.status) ||
-      (row.paidUntil !== null && row.paidUntil < new Date().toISOString().slice(0, 10))) {
+  ).bind(tenantId, branchId).first<DashboardTenantRow & { active: number; status: string }>();
+  if (!row || Number(row.active) !== 1 || row.status === 'SUSPENDED') {
     throw new HttpError(404, 'pos_branch_not_found');
   }
   if (row.businessType !== 'supermarket') throw new HttpError(403, 'pos_dashboard_not_supported');
