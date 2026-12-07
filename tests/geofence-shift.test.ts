@@ -18,7 +18,7 @@ test('Haversine distance calculation behaves correctly', () => {
   assert.ok(km >= 340 && km <= 346, `Expected ~343km, got ${km}km`);
 });
 
-test('Geofence enforcement logic correctly detects inside vs outside range', () => {
+test('Unverified GPS estimates can be compared with the configured radius', () => {
   const storeLat = 24.7136;
   const storeLng = 46.6753;
   const radius = 100; // 100m limit

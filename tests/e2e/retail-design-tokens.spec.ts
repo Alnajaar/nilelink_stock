@@ -108,7 +108,13 @@ for (const language of LANGUAGES) {
       await expect(applyButton).toContainText(language.apply);
       const lightStyle = await applyButton.evaluate(element => getComputedStyle(element));
       expect(lightStyle.backgroundColor).toBe('rgb(217, 119, 6)');
+      expect(lightStyle.color).toBe('rgb(28, 20, 3)');
       expect(parseFloat(lightStyle.minHeight)).toBeGreaterThanOrEqual(44);
+      await applyButton.hover();
+      await page.waitForTimeout(200);
+      const lightHoverStyle = await applyButton.evaluate(element => getComputedStyle(element));
+      expect(lightHoverStyle.backgroundColor).toBe('rgb(180, 83, 9)');
+      expect(lightHoverStyle.color).toBe('rgb(255, 255, 255)');
       const exportStyle = await page.getByTestId('sales-history-export-excel').evaluate(element => getComputedStyle(element));
       expect(exportStyle.backgroundColor).toBe('rgb(217, 119, 6)');
       expect(await minHeight(page, 'sales-history-search')).toBeGreaterThanOrEqual(44);

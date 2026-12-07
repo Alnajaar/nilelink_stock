@@ -94,6 +94,8 @@ export default function App() {
     document.querySelector('meta[name="description"]')?.setAttribute('content', publicContent.description);
     document.querySelector('meta[property="og:title"]')?.setAttribute('content', document.title);
     document.querySelector('meta[property="og:description"]')?.setAttribute('content', publicContent.description);
+    document.querySelector('meta[name="twitter:title"]')?.setAttribute('content', document.title);
+    document.querySelector('meta[name="twitter:description"]')?.setAttribute('content', publicContent.description);
     document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', publicContent.brandName);
     document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute('href', publicContent.logoUrl || '/icon.svg');
   }, [publicContent]);
@@ -114,6 +116,29 @@ export default function App() {
   const [googleClientId, setGoogleClientId] = useState<string | null>(null);
   const [googleSignupData, setGoogleSignupData] = useState<{ email: string; name: string; googleCredential: string } | null>(null);
   const [publicReceiptId] = useState(() => new URL(window.location.href).searchParams.get('receipt'));
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const privateParams = ['view', 'mode', 'tenant', 'code', 'startshift', 'invite', 'token', 'receipt', 'reset-token', 'reset_token'];
+    const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
+    const hasPrivateParams = privateParams.some(param => url.searchParams.has(param))
+      || hashParams.has('invite')
+      || hashParams.has('token')
+      || hashParams.has('reset_token');
+    const isPublicLanding = appMode === 'landing'
+      && !currentUser
+      && !inviteToken
+      && !resetToken
+      && !publicReceiptId
+      && url.hostname === 'stock.nilelink.app'
+      && url.pathname === '/'
+      && !hasPrivateParams;
+
+    document.querySelector('meta[name="robots"]')?.setAttribute(
+      'content',
+      isPublicLanding ? 'index,follow,max-image-preview:large' : 'noindex,nofollow'
+    );
+  }, [appMode, currentUser, inviteToken, resetToken, publicReceiptId]);
 
   // Active Tab & Prefill
   const [currentTab, setCurrentTab] = useState<TabId>('take');
@@ -1412,6 +1437,11 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
         cafeName={activeCafe.name}
         schedules={shiftSchedules.filter(schedule => !schedule.employeeId || schedule.employeeId === currentUser.id)}
         businessType={activeCafe.businessType}
+        collectLocationEstimate={Boolean(
+          activeCafe.requireLocationForShift
+          && activeCafe.locationLat != null
+          && activeCafe.locationLng != null
+        )}
         onOpenShift={() => selectTab('workforce')}
         onShowToast={showToast}
       />

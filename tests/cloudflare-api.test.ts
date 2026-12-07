@@ -942,12 +942,31 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
       `UPDATE employees SET pay_type = 'hourly', pay_rate_minor = 1250, pay_period = 'monthly', currency = 'USD'
        WHERE tenant_id = ? AND user_id = (SELECT id FROM users WHERE email = 'owner@example.com')`
     ).run(registrationData.tenant.id);
+    sqlite.prepare(
+      `UPDATE tenants SET location_lat = 24.7136, location_lng = 46.6753,
+         geofence_radius_meters = 100, require_location_for_shift = 1 WHERE id = ?`
+    ).run(registrationData.tenant.id);
 
     const clockIn = await call('/api/workforce/clock', 'POST', {
       tenantId: registrationData.tenant.id,
-      action: 'clock_in'
+      action: 'clock_in',
+      lat: 0,
+      lng: 0
     }, pinCookie);
     assert.equal(clockIn.status, 201);
+    const clockInBody = await clockIn.json() as {
+      entryId: string;
+      locationVerification: string;
+      distanceMeters: number;
+    };
+    assert.equal(clockInBody.locationVerification, 'unverified');
+    assert.ok(clockInBody.distanceMeters > 100, 'an outside, client-supplied estimate must not block clock-in');
+    const clockInEstimate = sqlite.prepare(
+      'SELECT clock_in_lat AS lat, clock_in_lng AS lng, clock_in_distance_meters AS distance FROM time_entries WHERE id = ?'
+    ).get(clockInBody.entryId) as { lat: number; lng: number; distance: number };
+    assert.equal(clockInEstimate.lat, 0);
+    assert.equal(clockInEstimate.lng, 0);
+    assert.ok(clockInEstimate.distance > 100);
     const duplicateClockIn = await call('/api/workforce/clock', 'POST', {
       tenantId: registrationData.tenant.id,
       action: 'clock_in'
@@ -989,10 +1008,13 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
       undefined,
       cookie
     );
-    const entries = await entriesResponse.json() as { entries: Array<{ id: string; status: string }> };
+    const entries = await entriesResponse.json() as {
+      entries: Array<{ id: string; status: string; clockInLocationVerification: string }>;
+    };
     assert.equal(entriesResponse.status, 200);
     assert.equal(entries.entries.length, 1);
     assert.equal(entries.entries[0].status, 'submitted');
+    assert.equal(entries.entries[0].clockInLocationVerification, 'unverified');
 
     const overtimeReview = await call('/api/workforce/overtime/review', 'POST', {
       tenantId: registrationData.tenant.id,

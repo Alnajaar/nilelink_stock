@@ -13,6 +13,7 @@ interface ShiftControlProps {
   cafeName?: string;
   schedules?: ShiftSchedule[];
   businessType?: string | null;
+  collectLocationEstimate?: boolean;
   onOpenShift: () => void;
   onShowToast: (message: string, type?: 'ok' | 'err') => void;
 }
@@ -23,6 +24,7 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
   cafeName,
   schedules = [],
   businessType = null,
+  collectLocationEstimate = false,
   onOpenShift,
   onShowToast
 }) => {
@@ -85,20 +87,18 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
     setBusy(true);
     try {
       if (next === 'clock_in') {
-        const getLocation = () => new Promise<{ lat: number; lng: number }>((resolve, reject) => {
+        const getLocation = () => new Promise<{ lat: number; lng: number } | null>((resolve) => {
+          if (!collectLocationEstimate) {
+            resolve(null);
+            return;
+          }
           if (!navigator.geolocation) {
-            reject(new Error(t('people:shift.error.locationUnavailable')));
+            resolve(null);
             return;
           }
           navigator.geolocation.getCurrentPosition(
             pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-            err => {
-              if (err.code === err.PERMISSION_DENIED) {
-                reject(new Error(t('people:shift.error.locationPermissionDenied')));
-              } else {
-                reject(new Error(t('people:shift.error.locationUnavailable')));
-              }
-            },
+            () => resolve(null),
             {
               enableHighAccuracy: true,
               timeout: 10_000,
@@ -106,30 +106,32 @@ export const ShiftControl: React.FC<ShiftControlProps> = ({
             }
           );
         });
-        const { lat, lng } = await getLocation();
-        await ApiService.recordClockAction({ tenantId, action: next, lat, lng, source: supermarketHours ? 'pos' : undefined });
+        const location = await getLocation();
+        await ApiService.recordClockAction({
+          tenantId, action: next, ...location, source: supermarketHours ? 'pos' : undefined
+        });
+        await refresh();
+        onShowToast(
+          location
+            ? t('people:shift.toast.startedLocationUnverified', { label: detected.label })
+            : collectLocationEstimate
+              ? t('people:shift.toast.startedLocationUnavailable', { label: detected.label })
+              : t('people:shift.toast.started', { label: detected.label })
+        );
       } else {
         await ApiService.recordClockAction({ tenantId, action: next });
+        await refresh();
+        onShowToast(
+          next === 'clock_out'
+            ? t('people:shift.toast.ended')
+            : next === 'start_break'
+              ? t('people:shift.toast.breakStarted')
+              : t('people:shift.toast.breakEnded')
+        );
       }
-      await refresh();
-      onShowToast(
-        next === 'clock_in'
-        ? t('people:shift.toast.started', { label: detected.label })
-        : next === 'clock_out'
-          ? t('people:shift.toast.ended')
-          : next === 'start_break'
-            ? t('people:shift.toast.breakStarted')
-            : t('people:shift.toast.breakEnded')
-      );
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : t('people:shift.error.updateFailed');
-      if (msg.includes('outside_geofence')) {
-        onShowToast(t('people:shift.error.outsideGeofence', { distance: '?', max: '?' }), 'err');
-      } else if (msg.includes('location_required_for_clock_in')) {
-        onShowToast(t('people:shift.error.locationRequired'), 'err');
-      } else {
-        onShowToast(msg, 'err');
-      }
+      onShowToast(msg, 'err');
     } finally {
       setBusy(false);
     }

@@ -1,4 +1,5 @@
 ﻿import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   Coffee,
   Clock,
@@ -30,6 +31,7 @@ import { canAccessView, can } from '../services/permissions';
 import { featureEnabled, featureForView } from '../data/entitlementMeta';
 import { useI18n } from '../i18n/I18nProvider';
 import { isViewAllowedForBusinessType } from '../businessTypes';
+import { lockBackgroundForModal } from '../utils/modalInert';
 
 export type TabId =
   | 'take'
@@ -157,6 +159,55 @@ export const Navigation: React.FC<NavigationProps> = ({
   const secondaryMobileTabs = orderedItems.slice(4);
   const isCurrentInSecondary = secondaryMobileTabs.some(t => t.id === currentTab);
   const [showMobileMore, setShowMobileMore] = React.useState(false);
+  const moreTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const moreDrawerRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!showMobileMore) return;
+
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : moreTriggerRef.current;
+    const previousOverflow = document.body.style.overflow;
+    const unlockBackground = lockBackgroundForModal();
+    document.body.style.overflow = 'hidden';
+    const frame = window.requestAnimationFrame(() => {
+      moreDrawerRef.current?.querySelector<HTMLElement>('button:not([disabled])')?.focus();
+    });
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setShowMobileMore(false);
+        return;
+      }
+      if (event.key !== 'Tab' || !moreDrawerRef.current) return;
+      const focusable = Array.from(moreDrawerRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+      )).filter(element => element.offsetParent !== null);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        moreDrawerRef.current.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      unlockBackground();
+      previouslyFocused?.focus();
+    };
+  }, [showMobileMore]);
 
   return (
     <>
@@ -231,8 +282,12 @@ export const Navigation: React.FC<NavigationProps> = ({
 
           {secondaryMobileTabs.length > 0 && (
             <button
+              ref={moreTriggerRef}
               data-testid="nav-more"
               onClick={() => setShowMobileMore(!showMobileMore)}
+              aria-expanded={showMobileMore}
+              aria-controls="mobile-more-drawer"
+              aria-label={t('navigation:more')}
               className={`flex flex-col items-center justify-center py-1 rounded-lg min-h-[44px] ${
                 isCurrentInSecondary || showMobileMore
                   ? 'text-amber-600'
@@ -247,17 +302,23 @@ export const Navigation: React.FC<NavigationProps> = ({
       </div>
 
       {/* Mobile "More" Drawer / Popover */}
-      {showMobileMore && (
+      {showMobileMore && typeof document !== 'undefined' && createPortal(
         <div
           className="sm:hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex flex-col justify-end"
           onClick={() => setShowMobileMore(false)}
         >
           <div
+            ref={moreDrawerRef}
+            id="mobile-more-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mobile-more-title"
+            tabIndex={-1}
             className="bg-white rounded-t-3xl p-5 shadow-2xl max-h-[70vh] overflow-y-auto animate-in slide-in-from-bottom duration-200"
             onClick={e => e.stopPropagation()}
           >
             <div className="w-10 h-1.5 bg-slate-200 rounded-full mx-auto mb-4" />
-            <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3 px-2">
+            <h3 id="mobile-more-title" className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3 px-2">
               {t('navigation:managerTools')}
             </h3>
             <div className="grid grid-cols-2 gap-2">
@@ -298,7 +359,8 @@ export const Navigation: React.FC<NavigationProps> = ({
               {t('navigation:close')}
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

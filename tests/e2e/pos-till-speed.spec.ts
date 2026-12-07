@@ -23,12 +23,18 @@ const LANGUAGES = [
   { id: 'ar', direction: 'rtl', pinLabel: /رمز أمين الصندوق/i, signIn: /تسجيل الدخول/i }
 ] as const;
 
+const FOCUS_VIEWPORTS = [
+  { id: '1440', width: 1440, height: 900 },
+  { id: '768', width: 768, height: 900 },
+  { id: '375', width: 375, height: 812 }
+] as const;
+
 async function openPos(
   page: Page,
   context: BrowserContext,
   baseURL: string | undefined,
   language: (typeof LANGUAGES)[number],
-  viewport: (typeof VIEWPORTS)[number]
+  viewport: { id: string; width: number; height: number }
 ): Promise<void> {
   mkdirSync(SCREENSHOT_DIR, { recursive: true });
   const origin = baseURL as string;
@@ -124,6 +130,49 @@ for (const language of LANGUAGES) {
       await expect(page.getByTestId('cart-total')).toContainText(ARABIC_TOTAL);
 
       await screenshot(page, `${tag}-arabic-search`);
+    });
+  }
+}
+
+for (const viewport of FOCUS_VIEWPORTS) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`pos-search-${viewport.id}-${theme}: exposes a computed 3px keyboard focus ring`, async ({
+      page,
+      context,
+      baseURL
+    }) => {
+      await page.addInitScript(nextTheme => {
+        window.localStorage.setItem('nilelink.theme', nextTheme);
+      }, theme);
+      await openPos(page, context, baseURL, LANGUAGES[0], viewport);
+
+      const search = page.getByTestId('pos-search');
+      await expect(search).toBeVisible();
+      await page.keyboard.press('Tab');
+      await search.focus();
+
+      const focus = await search.evaluate(element => {
+        const style = getComputedStyle(element);
+        return {
+          focusVisible: element.matches(':focus-visible'),
+          outlineStyle: style.outlineStyle,
+          outlineWidth: style.outlineWidth,
+          outlineColor: style.outlineColor,
+          backgroundColor: style.backgroundColor
+        };
+      });
+
+      expect(focus.focusVisible).toBe(true);
+      expect(focus.outlineStyle).toBe('solid');
+      expect(focus.outlineWidth).toBe('3px');
+      if (theme === 'light') {
+        expect(focus.outlineColor).toBe('rgb(180, 83, 9)');
+      } else {
+        expect(focus.outlineColor).toBe('rgb(251, 191, 36)');
+        expect(focus.backgroundColor).toBe('rgb(17, 26, 46)');
+      }
+
+      await screenshot(page, `pos-search-${viewport.id}-${theme}-focus`);
     });
   }
 }

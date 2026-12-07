@@ -7,6 +7,7 @@ use NileLink\Config;
 use NileLink\Db\Health;
 use NileLink\Db\SqlScript;
 use NileLink\Http\Request;
+use NileLink\Security\GeoFence;
 use NileLink\Security\HttpError;
 use NileLink\Security\SameOrigin;
 
@@ -26,6 +27,13 @@ $migrator = (string) file_get_contents(__DIR__ . '/../bin/migrate.php')
 $seeder = (string) file_get_contents(__DIR__ . '/../bin/seed.php');
 $verifier = (string) file_get_contents(__DIR__ . '/../bin/verify-db.php');
 $router = (string) file_get_contents(__DIR__ . '/../src/Http/Router.php');
+
+$unverifiedDistance = GeoFence::measureUnverifiedDistance(0, 0, 24.7136, 46.6753, 1);
+$assert($unverifiedDistance !== null && $unverifiedDistance > 100,
+    'client GPS outside the configured radius is recorded only as an unverified estimate');
+$assert(GeoFence::measureUnverifiedDistance(0, 0, 24.7136, 46.6753, 0) === null
+    && GeoFence::measureUnverifiedDistance('invalid', 0, 24.7136, 46.6753, 1) === null,
+    'unverified location estimates are omitted when disabled or invalid');
 
 $assert(str_contains($sql, 'CREATE TABLE users (') && !str_contains($sql, 'users_cashier_role_base'),
     'cashier role is a real users table');

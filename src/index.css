@@ -35,6 +35,7 @@
     --app-border: #e2e8f0;
     --app-text: #0f172a;
     --app-text-muted: #64748b;
+    --focus-ring: #b45309;
   }
 
   .dark {
@@ -44,6 +45,7 @@
     --app-border: #1e293b;
     --app-text: #e2e8f0;
     --app-text-muted: #94a3b8;
+    --focus-ring: #fbbf24;
   }
 
   html {
@@ -66,7 +68,7 @@
 
   /* Visible focus for keyboard users without changing the visual weight of taps. */
   :focus-visible {
-    outline: 2px solid var(--color-brand-500);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
 
@@ -125,6 +127,13 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+/* POS search needs 3:1 non-text contrast against its light/dark adjacent surfaces.
+   Keep this unlayered so no Tailwind utility can suppress or reduce the ring. */
+.pos-search:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /*
@@ -268,7 +277,8 @@
   --retail-accent: var(--color-brand-600);
   --retail-accent-strong: var(--color-brand-700);
   --retail-accent-soft: var(--color-brand-50);
-  --retail-on-accent: #ffffff;
+  --retail-on-accent: #1c1403;
+  --retail-on-accent-hover: #ffffff;
 
   --retail-positive: #047857;
   --retail-positive-soft: #ecfdf5;
@@ -298,6 +308,7 @@
   --retail-accent-strong: #fcd34d;
   --retail-accent-soft: #2a2009;
   --retail-on-accent: #1c1403;
+  --retail-on-accent-hover: #1c1403;
   --retail-positive: #34d399;
   --retail-positive-soft: #052e24;
   --retail-negative: #f87171;
@@ -334,6 +345,7 @@
 
 .retail-primary:hover {
   background-color: var(--retail-accent-strong);
+  color: var(--retail-on-accent-hover);
 }
 
 .retail-primary:focus-visible {

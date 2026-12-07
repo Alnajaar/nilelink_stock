@@ -2,14 +2,45 @@
 <html lang="en" dir="ltr">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      (function () {
+        try {
+          var preference = localStorage.getItem('nilelink.theme');
+          var resolved = preference === 'light' || preference === 'dark'
+            ? preference
+            : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          document.documentElement.classList.toggle('dark', resolved === 'dark');
+          document.documentElement.style.colorScheme = resolved;
+        } catch (_error) {
+          try {
+            var systemDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            document.documentElement.classList.toggle('dark', systemDark);
+            document.documentElement.style.colorScheme = systemDark ? 'dark' : 'light';
+          } catch (_fallbackError) {
+            document.documentElement.classList.remove('dark');
+            document.documentElement.style.colorScheme = 'light';
+          }
+        }
+      })();
+    </script>
     <!-- Zoom is intentionally left enabled: pinch-to-zoom is an accessibility requirement. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>NileLink Stock - Cafe &amp; Restaurant Stock System</title>
-    <meta name="description" content="High-performance, mobile-first inventory and stock control system for cafes and restaurants with PIN authentication, live dashboards, and secure license management." />
-    <meta property="og:title" content="NileLink Stock - Cafe &amp; Restaurant Stock System" />
-    <meta property="og:description" content="High-performance, mobile-first inventory and stock control system for cafes and restaurants with PIN authentication, live dashboards, and secure license management." />
+    <title>NileLink Stock | Café, Restaurant &amp; Retail Inventory and POS</title>
+    <meta name="description" content="Manage café and restaurant inventory, stock movements, deliveries, and point-of-sale sales in one workspace." />
+    <meta name="robots" content="index,follow,max-image-preview:large" />
+    <link rel="canonical" href="https://stock.nilelink.app/" />
+    <meta property="og:title" content="NileLink Stock | Café, Restaurant &amp; Retail Inventory and POS" />
+    <meta property="og:description" content="Manage café and restaurant inventory, stock movements, deliveries, and point-of-sale sales in one workspace." />
     <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta property="og:site_name" content="NileLink Stock" />
+    <meta property="og:url" content="https://stock.nilelink.app/" />
+    <meta property="og:image" content="https://stock.nilelink.app/pwa-512x512.png" />
+    <meta property="og:image:alt" content="NileLink Stock app icon" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:image" content="https://stock.nilelink.app/pwa-512x512.png" />
+    <meta name="twitter:image:alt" content="NileLink Stock app icon" />
+    <meta name="twitter:title" content="NileLink Stock | Café, Restaurant &amp; Retail Inventory and POS" />
+    <meta name="twitter:description" content="Manage café and restaurant inventory, stock movements, deliveries, and point-of-sale sales in one workspace." />
     <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b1220" media="(prefers-color-scheme: dark)" />
     <meta name="mobile-web-app-capable" content="yes" />

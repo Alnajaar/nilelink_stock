@@ -19,7 +19,7 @@ export const ThemeToggle: React.FC<{ variant?: 'compact' | 'full' }> = ({ varian
       <button
         onClick={() => setPreference(resolvedTheme === 'dark' ? 'light' : 'dark')}
         title={t('common:switchTheme')}
-        aria-label={t('common:switchTheme')}
+        aria-label={`${t('common:switchTheme')}: ${resolvedTheme === 'dark' ? t('common:themeDark') : t('common:themeLight')}`}
         className="h-8 sm:h-9 w-8 sm:w-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-amber-300 flex items-center justify-center transition-colors"
       >
         {resolvedTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -36,6 +36,7 @@ export const ThemeToggle: React.FC<{ variant?: 'compact' | 'full' }> = ({ varian
             key={option.value}
             onClick={() => setPreference(option.value)}
             aria-pressed={active}
+            aria-label={option.label}
             className={`h-7 px-2 rounded-md text-[11px] font-bold inline-flex items-center gap-1 transition-colors ${
               active ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:bg-slate-700 hover:text-white'
             }`}

@@ -17,6 +17,7 @@ import { Employee, CafeTenant } from '../types/stock';
 import { useI18n } from '../i18n/I18nProvider';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { ThemeToggle } from './ThemeToggle';
+import { lockBackgroundForModal } from '../utils/modalInert';
 
 interface ProfileSheetProps {
   open: boolean;
@@ -51,6 +52,62 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
   onOpenSuperAdmin
 }) => {
   const { t, language, isRtl } = useI18n();
+  const sheetRef = React.useRef<HTMLDivElement>(null);
+  const onCloseRef = React.useRef(onClose);
+  React.useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  React.useEffect(() => {
+    if (!open) return;
+
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    const unlockBackground = lockBackgroundForModal();
+    document.body.style.overflow = 'hidden';
+
+    const frame = window.requestAnimationFrame(() => {
+      sheetRef.current?.querySelector<HTMLElement>(
+        '[data-profile-sheet-close], button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+      )?.focus();
+    });
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || !sheetRef.current) return;
+
+      const focusable = Array.from(sheetRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )).filter(element => !element.hasAttribute('aria-hidden') && element.offsetParent !== null);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        sheetRef.current.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      unlockBackground();
+      previouslyFocused?.focus();
+    };
+  }, [open]);
 
   if (!open) return null;
   if (typeof document === 'undefined') return null;
@@ -85,6 +142,11 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
 
       {/* Bottom sheet on mobile, centered card on desktop */}
       <div
+        ref={sheetRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="profile-sheet-title"
+        tabIndex={-1}
         className={`absolute sm:inset-x-auto sm:top-1/2 sm:-translate-y-1/2 sm:w-full sm:max-w-sm bottom-0 start-0 end-0 h-[calc(100dvh-0.5rem)] sm:h-auto sm:max-h-[calc(100dvh-2rem)] bg-slate-900 border-slate-800 shadow-2xl flex flex-col rounded-t-3xl sm:rounded-2xl transition-transform duration-250 ease-out ${open ? 'translate-y-0' : 'translate-y-full'}`}
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
       >
@@ -94,13 +156,14 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
               {initials}
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-bold text-white truncate">{user.name}</p>
+              <p id="profile-sheet-title" className="text-sm font-bold text-white truncate">{user.name}</p>
               <p className="text-[11px] text-slate-400 truncate">{roleLabel(user.role)}</p>
               <p className="text-[10px] text-slate-500 truncate">{cafe.name}</p>
             </div>
           </div>
           <button
             onClick={onClose}
+            data-profile-sheet-close
             className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center"
             aria-label={t('navigation:close')}
           >

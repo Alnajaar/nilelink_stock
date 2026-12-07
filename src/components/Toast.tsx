@@ -1,5 +1,6 @@
 import React from 'react';
 import { CheckCircle2, AlertCircle, X } from 'lucide-react';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface ToastProps {
   message: string;
@@ -8,6 +9,7 @@ interface ToastProps {
 }
 
 export const Toast: React.FC<ToastProps> = ({ message, type = 'ok', onClose }) => {
+  const { t } = useI18n();
   if (!message) return null;
 
   return (
@@ -18,6 +20,9 @@ export const Toast: React.FC<ToastProps> = ({ message, type = 'ok', onClose }) =
             ? 'bg-slate-900 text-white border-slate-700'
             : 'bg-red-950 text-red-100 border-red-800'
         }`}
+        role={type === 'ok' ? 'status' : 'alert'}
+        aria-live={type === 'ok' ? 'polite' : 'assertive'}
+        aria-atomic="true"
       >
         <div className="flex items-center gap-2">
           {type === 'ok' ? (
@@ -30,6 +35,8 @@ export const Toast: React.FC<ToastProps> = ({ message, type = 'ok', onClose }) =
         <button
           onClick={onClose}
           className="text-slate-400 hover:text-white p-0.5 rounded-lg"
+          aria-label={t('common:close')}
+          type="button"
         >
           <X className="w-3.5 h-3.5" />
         </button>

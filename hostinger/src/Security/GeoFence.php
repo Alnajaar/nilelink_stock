@@ -37,37 +37,19 @@ final class GeoFence
         return (int) round(self::EARTH_RADIUS_METERS * $c, 0, PHP_ROUND_HALF_UP);
     }
 
-    /**
-     * Enforces the tenant's optional clock-in geofence. Returns the measured
-     * integer distance, or null when the tenant has no configured location.
-     *
-     * @return int|null
-     */
-    public static function assertClockIn(
+    /** Returns an unverified distance estimate, or null when estimates are disabled or invalid. */
+    public static function measureUnverifiedDistance(
         mixed $clientLat,
         mixed $clientLng,
         mixed $tenantLat,
         mixed $tenantLng,
-        mixed $radiusMeters,
-        mixed $required
+        mixed $enabled
     ): ?int {
-        $enforced = (int) $required === 1
-            && self::isValidCoordinate($tenantLat, $tenantLng);
-        if (!$enforced) {
+        if ((int) $enabled !== 1
+            || !self::isValidCoordinate($clientLat, $clientLng)
+            || !self::isValidCoordinate($tenantLat, $tenantLng)) {
             return null;
         }
-        if (!self::isValidCoordinate($clientLat, $clientLng)) {
-            throw new HttpError(400, 'location_required_for_clock_in');
-        }
-
-        $distance = self::calculateDistanceMeters($clientLat, $clientLng, $tenantLat, $tenantLng);
-        $maxAllowed = is_numeric($radiusMeters) ? (int) $radiusMeters : 100;
-        if ($distance > $maxAllowed) {
-            throw new HttpError(403, 'outside_geofence', [
-                'distanceMeters' => $distance,
-                'maxAllowed' => $maxAllowed
-            ]);
-        }
-        return $distance;
+        return self::calculateDistanceMeters($clientLat, $clientLng, $tenantLat, $tenantLng);
     }
 }

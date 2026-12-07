@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 export type ThemePreference = 'light' | 'dark' | 'system';
 
 const STORAGE_KEY = 'nilelink.theme';
+const THEME_CHANGE_EVENT = 'nilelink-theme-change';
 
 function readStoredPreference(): ThemePreference {
   try {
@@ -43,6 +44,23 @@ export function useTheme() {
     return () => media.removeEventListener('change', onChange);
   }, []);
 
+  useEffect(() => {
+    const syncPreference = (next: ThemePreference) => setPreference(next);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEY) syncPreference(readStoredPreference());
+    };
+    const onThemeChange = (event: Event) => {
+      const detail = (event as CustomEvent<ThemePreference>).detail;
+      if (detail === 'light' || detail === 'dark' || detail === 'system') syncPreference(detail);
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener(THEME_CHANGE_EVENT, onThemeChange);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener(THEME_CHANGE_EVENT, onThemeChange);
+    };
+  }, []);
+
   const resolvedTheme = preference === 'system' ? systemTheme : preference;
 
   useEffect(() => {
@@ -56,6 +74,7 @@ export function useTheme() {
     } catch {
       /* ignore storage failures */
     }
+    window.dispatchEvent(new CustomEvent<ThemePreference>(THEME_CHANGE_EVENT, { detail: next }));
   }, []);
 
   const toggleTheme = useCallback(() => {

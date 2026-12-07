@@ -356,6 +356,8 @@ final class WorkforceHandler implements Handler
                 $result[$key] = $entry[$key];
             }
         }
+        $result['clockInLocationVerification'] =
+            isset($entry['clockInLat'], $entry['clockInLng']) ? 'unverified' : 'not_provided';
         $hours = Support::hours($entry['clockIn'] ?? null, $entry['clockOut'] ?? null, (int) ($entry['breakMinutes'] ?? 0));
         $overtimeMinutes = (int) ($entry['overtimeMinutes'] ?? 0);
         $overtimeHours = ($entry['overtimeStatus'] ?? null) === 'approved'
@@ -658,14 +660,20 @@ final class WorkforceHandler implements Handler
             $clientLng = self::jsonNumber($body['lng'] ?? null);
             $tenantLat = self::numericValue($tenant['locationLat'] ?? null);
             $tenantLng = self::numericValue($tenant['locationLng'] ?? null);
-            $distance = GeoFence::assertClockIn(
+            $distance = GeoFence::measureUnverifiedDistance(
                 $clientLat,
                 $clientLng,
                 $tenantLat,
                 $tenantLng,
-                $tenant['geofenceRadiusMeters'] ?? null,
                 $tenant['requireLocationForShift'] ?? 0
             );
+            $locationEnabled = (int) ($tenant['requireLocationForShift'] ?? 0) === 1
+                && GeoFence::isValidCoordinate($tenantLat, $tenantLng);
+            if (!$locationEnabled || $distance === null) {
+                $clientLat = null;
+                $clientLng = null;
+            }
+            $locationVerification = $distance === null ? 'not_provided' : 'unverified';
             $hoursContext = $store->hoursTenant($tenantId);
             $markers = [
                 'scheduleId' => null, 'scheduledStart' => null, 'scheduledEnd' => null,
@@ -710,11 +718,13 @@ final class WorkforceHandler implements Handler
                 'updatedAt' => $stamp
             ]);
             $store->auditEvent($tenantId, self::actorId($user), 'time.clock_in', 'time_entry', $entryId, [
-                'at' => $stamp, 'lat' => $clientLat, 'lng' => $clientLng, 'distanceMeters' => $distance
+                'at' => $stamp, 'lat' => $clientLat, 'lng' => $clientLng,
+                'distanceMeters' => $distance, 'locationVerification' => $locationVerification
             ]);
             return ApiResult::ok([
                 'success' => true, 'action' => $action, 'entryId' => $entryId,
-                'timestamp' => $stamp, 'distanceMeters' => $distance
+                'timestamp' => $stamp, 'distanceMeters' => $distance,
+                'locationVerification' => $locationVerification
             ], 201);
         }
 

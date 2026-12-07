@@ -121,6 +121,7 @@ export interface WorkforceTimeEntry {
   clockInLat?: number | null;
   clockInLng?: number | null;
   clockInDistanceMeters?: number | null;
+  clockInLocationVerification?: 'unverified' | 'not_provided';
   clockSource?: ClockSource | null;
   scheduleId?: string | null;
   scheduledStart?: string | null;

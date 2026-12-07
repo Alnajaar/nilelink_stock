@@ -1,0 +1,18 @@
+# NileLink Stock
+
+> Inventory management and point-of-sale tools for retail and hospitality businesses.
+
+NileLink Stock helps teams track products and stock movements, record deliveries, run point-of-sale checkout, and coordinate workforce operations from one workspace. Public product information is available at the website below.
+
+## Public website
+
+- https://stock.nilelink.app/
+
+## Product scope
+
+- Retail and hospitality inventory management
+- Café and restaurant stock workflows
+- Point-of-sale checkout
+- Workforce and shift operations
+
+Private application screens, tenant data, customer records, and authenticated APIs are not public product content.

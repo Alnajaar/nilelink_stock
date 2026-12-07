@@ -1,0 +1,26 @@
+User-agent: *
+Disallow: /api/
+Disallow: /*?view=
+Disallow: /*&view=
+Disallow: /*?mode=
+Disallow: /*&mode=
+Disallow: /*?tenant=
+Disallow: /*&tenant=
+Disallow: /*?code=
+Disallow: /*&code=
+Disallow: /*?startshift=
+Disallow: /*&startshift=
+Disallow: /*?invite=
+Disallow: /*&invite=
+Disallow: /*?token=
+Disallow: /*&token=
+Disallow: /*?receipt=
+Disallow: /*&receipt=
+Disallow: /*?reset-token=
+Disallow: /*&reset-token=
+Disallow: /*?reset_token=
+Disallow: /*&reset_token=
+Disallow: /pos
+Disallow: /invite/
+
+Sitemap: https://stock.nilelink.app/sitemap.xml

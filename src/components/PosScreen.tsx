@@ -1946,7 +1946,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               onKeyDown={event => { void handleSearchEnter(event); }}
               placeholder={t('app:pos.search')}
               data-testid="pos-search"
-              className="h-12 w-full rounded-xl border border-slate-300 bg-white ps-11 pe-3 text-base outline-none focus:border-slate-700"
+              className="pos-search h-12 w-full rounded-xl border border-slate-300 bg-white ps-11 pe-3 text-base focus:border-slate-700"
             />
           </div>
           <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label={t('app:pos.allCategories')}>

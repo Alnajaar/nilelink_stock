@@ -2393,6 +2393,8 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
         COALESCE(te.currency, e.currency) AS currency,
         te.clock_in_lat AS clockInLat, te.clock_in_lng AS clockInLng,
         te.clock_in_distance_meters AS clockInDistanceMeters,
+        CASE WHEN te.clock_in_lat IS NOT NULL AND te.clock_in_lng IS NOT NULL
+          THEN 'unverified' ELSE 'not_provided' END AS clockInLocationVerification,
         te.clock_source AS clockSource, te.schedule_id AS scheduleId,
         te.scheduled_start AS scheduledStart, te.scheduled_end AS scheduledEnd,
         te.late_minutes AS lateMinutes, te.early_minutes AS earlyMinutes,
@@ -2487,23 +2489,28 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
       }>();
 
       let distanceMeters: number | null = null;
-      const clientLat = typeof (body as Record<string, unknown>).lat === 'number' && Number.isFinite((body as Record<string, unknown>).lat)
+      let clientLat = typeof (body as Record<string, unknown>).lat === 'number' && Number.isFinite((body as Record<string, unknown>).lat)
         ? (body as Record<string, unknown>).lat as number
         : null;
-      const clientLng = typeof (body as Record<string, unknown>).lng === 'number' && Number.isFinite((body as Record<string, unknown>).lng)
+      let clientLng = typeof (body as Record<string, unknown>).lng === 'number' && Number.isFinite((body as Record<string, unknown>).lng)
         ? (body as Record<string, unknown>).lng as number
         : null;
 
-      if (tenantRow && Number(tenantRow.requireLocationForShift) === 1 && tenantRow.locationLat != null && tenantRow.locationLng != null) {
-        if (clientLat === null || clientLng === null || !isValidCoordinate(clientLat, clientLng)) {
-          throw new HttpError(400, 'location_required_for_clock_in');
-        }
+      const locationEstimateEnabled = tenantRow !== null
+        && Number(tenantRow.requireLocationForShift) === 1
+        && tenantRow.locationLat != null
+        && tenantRow.locationLng != null;
+      if (locationEstimateEnabled && tenantRow !== null
+        && tenantRow.locationLat !== null && tenantRow.locationLng !== null
+        && clientLat !== null && clientLng !== null
+        && isValidCoordinate(clientLat, clientLng)
+        && isValidCoordinate(tenantRow.locationLat, tenantRow.locationLng)) {
         distanceMeters = calculateDistanceMeters(clientLat, clientLng, tenantRow.locationLat, tenantRow.locationLng);
-        const maxAllowed = tenantRow.geofenceRadiusMeters ?? 100;
-        if (distanceMeters > maxAllowed) {
-          throw new HttpError(403, 'outside_geofence', { distanceMeters, maxAllowed });
-        }
+      } else {
+        clientLat = null;
+        clientLng = null;
       }
+      const locationVerification = distanceMeters === null ? 'not_provided' : 'unverified';
 
       const tenantHours = await tenantHoursContext(db, user.tenantId);
       let markers = { scheduleId: null as string | null, scheduledStart: null as string | null, scheduledEnd: null as string | null, lateMinutes: 0, earlyMinutes: 0 };
@@ -2544,8 +2551,12 @@ async function workforceRequest(request: Request, env: Env, url: URL): Promise<R
         'SELECT id FROM time_entries WHERE id = ? AND tenant_id = ?'
       ).bind(entryId, user.tenantId).first<{ id: string }>();
       if (!createdEntry) throw new HttpError(403, 'employee_account_required');
-      await audit(db, user.id, user.tenantId, 'time.clock_in', 'time_entry', entryId, { at: stamp, lat: clientLat, lng: clientLng, distanceMeters });
-      return json({ success: true, action: body.action, entryId, timestamp: stamp, distanceMeters }, 201);
+      await audit(db, user.id, user.tenantId, 'time.clock_in', 'time_entry', entryId, {
+        at: stamp, lat: clientLat, lng: clientLng, distanceMeters, locationVerification
+      });
+      return json({
+        success: true, action: body.action, entryId, timestamp: stamp, distanceMeters, locationVerification
+      }, 201);
     }
     if (!active) throw new HttpError(409, 'no_open_shift');
     if (body.action === 'start_break') {
