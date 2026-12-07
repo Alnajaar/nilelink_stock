@@ -31,6 +31,9 @@ remain explicit release gates.
 logo fields for customer receipts. QR receipt links serve a limited, read-only
 receipt view containing item lines and totals.
 
+`0036_pos_auto_print_receipt.sql` adds an owner-configurable POS preference to
+open the browser/system print dialog for newly completed online sales.
+
 The POS work is present in the `pos-supermarket-snapshot` branch. The earlier
 Phase 0 checks were narrower (63 tests, 64 POS browser tests) and left
 development-dependency advisories; those numbers are historical, not the current
@@ -173,7 +176,8 @@ not the SPA shell.
     "0032_cashier_role.sql",
     "0033_inventory_categories.sql",
     "0034_supermarket_management.sql",
-    "0035_pos_receipt_identity.sql"
+    "0035_pos_receipt_identity.sql",
+    "0036_pos_auto_print_receipt.sql"
   ],
   "spa": [
     { "path": "/", "status": 200 },

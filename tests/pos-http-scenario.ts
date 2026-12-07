@@ -358,12 +358,23 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
     taxOnDiscountedBase: false,
     allowNegativeStock: true,
     receiptPaper: '58mm',
+    autoPrintReceipt: true,
     receiptFooter: 'Thanks from the smoke test',
     taxNumber: 'VAT-123456',
     receiptCompanyName: 'Demo Retail',
     receiptEmail: 'receipts@example.com',
     receiptLogoUrl: 'data:image/jpeg;base64,/9j/2Q=='
   };
+  const initialSettings = await target.call(
+    `/api/pos/settings?tenantId=${POS_TENANT_ID}&branchId=${POS_BRANCH_ID}`,
+    { token: tokens.cashier }
+  );
+  assert.equal(initialSettings.status, 200, await initialSettings.clone().text());
+  const initialSettingsBody = await initialSettings.json() as { settings: { autoPrintReceipt: boolean } };
+  // The tenant's settings row is initialized without an explicit value, so
+  // this verifies the migration's default for a newly initialized tenant.
+  assert.equal(initialSettingsBody.settings.autoPrintReceipt, true);
+
   const cashierSettings = await target.call('/api/pos/settings', {
     method: 'PUT', token: tokens.cashier, body: JSON.stringify(settingsBody)
   });
@@ -379,6 +390,12 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
   });
   assert.equal(invalidPaper.status, 400);
   assert.equal((await invalidPaper.json() as { error: string }).error, 'pos_settings_paper_invalid');
+  const invalidAutoPrint = await target.call('/api/pos/settings', {
+    method: 'PUT', token: tokens.owner,
+    body: JSON.stringify({ ...settingsBody, autoPrintReceipt: 'yes' })
+  });
+  assert.equal(invalidAutoPrint.status, 400);
+  assert.equal((await invalidAutoPrint.json() as { error: string }).error, 'pos_settings_auto_print_invalid');
   const invalidTaxNumber = await target.call('/api/pos/settings', {
     method: 'PUT', token: tokens.owner,
     body: JSON.stringify({ ...settingsBody, taxNumber: 'not a number!' })
@@ -404,6 +421,7 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
   const savedBody = (await savedSettings.json() as { settings: Record<string, unknown> }).settings;
   assert.equal(savedBody.maxDiscountBps, 1_500);
   assert.equal(savedBody.receiptPaper, '58mm');
+  assert.equal(savedBody.autoPrintReceipt, true);
   assert.equal(savedBody.taxNumber, 'VAT-123456');
   assert.equal(savedBody.receiptCompanyName, 'Demo Retail');
   assert.equal(savedBody.receiptEmail, 'receipts@example.com');
@@ -418,10 +436,12 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
   const readBackBody = await readBackSettings.json() as {
     settings: {
       receiptPaper: string; receiptFooter: string; taxNumber: string; allowNegativeStock: boolean;
+      autoPrintReceipt: boolean;
       lastChange: { by: string; at: string } | null;
     };
   };
   assert.equal(readBackBody.settings.receiptPaper, '58mm');
+  assert.equal(readBackBody.settings.autoPrintReceipt, true);
   assert.equal(readBackBody.settings.receiptFooter, 'Thanks from the smoke test');
   assert.equal(readBackBody.settings.taxNumber, 'VAT-123456');
   assert.equal(readBackBody.settings.allowNegativeStock, true);
@@ -444,6 +464,16 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
   );
   assert.equal(settingsAudit[0].count, 0);
   assert.equal(readBackBody.settings.lastChange?.by, 'Demo Owner');
+
+  const autoPrintOff = await target.call('/api/pos/settings', {
+    method: 'PUT', token: tokens.owner,
+    body: JSON.stringify({ ...settingsBody, autoPrintReceipt: false })
+  });
+  assert.equal(autoPrintOff.status, 200, await autoPrintOff.clone().text());
+  assert.equal(
+    (await autoPrintOff.json() as { settings: { autoPrintReceipt: boolean } }).settings.autoPrintReceipt,
+    false
+  );
 
   // --- cash drawer: pay in and pay out need a reason and manager rights ----
   const movement = (type: 'pay_in' | 'pay_out', amountMinor: number, reason: string,

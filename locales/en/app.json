@@ -169,6 +169,8 @@
   "pos.percentOfSale": "{value}% of the sale",
   "pos.pinLabel": "Cashier PIN",
   "pos.rolePinHint": "Owner, manager, team lead and cashier: use your own PIN.",
+  "pos.autoPrintReceipt": "Print receipts after online sales",
+  "pos.autoPrintReceiptHint": "Opens your browser or system print dialog after a new online sale. Silent printing requires kiosk or browser policy.",
   "pos.priceMissing": "No price",
   "pos.print": "Print receipt",
   "pos.processing": "Processing...",

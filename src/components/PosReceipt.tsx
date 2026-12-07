@@ -163,6 +163,7 @@ export const PosReceipt: React.FC<PosReceiptProps> = ({
 
   return (
     <section
+      data-testid="pos-receipt"
       aria-label={t('app:pos.receiptPreview')}
       aria-live="polite"
       className="pos-receipt mt-4 rounded-xl border border-emerald-200 bg-white p-3 text-slate-800"
@@ -179,7 +180,7 @@ export const PosReceipt: React.FC<PosReceiptProps> = ({
             position: fixed !important;
             inset-block-start: 0;
             inset-inline-start: 0;
-            width: ${width} !important;
+            width: ${paper === 'a4' ? '204mm' : width} !important;
             max-width: none !important;
             border: 0 !important;
             border-radius: 0 !important;
@@ -193,11 +194,11 @@ export const PosReceipt: React.FC<PosReceiptProps> = ({
         }
       `}</style>
 
-      <div className="pos-receipt-actions mb-2 flex items-center justify-between gap-2">
+      <div className="pos-receipt-actions mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-bold uppercase tracking-wide text-emerald-900">
           {t('app:pos.receiptPreview')}
         </h3>
-        <div className="flex items-center gap-1">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
           {onPaperChange && (
             <select
               aria-label={t('app:pos.devicePaperOverride')}
@@ -208,7 +209,7 @@ export const PosReceipt: React.FC<PosReceiptProps> = ({
                 if (event.target.value === 'store') onUseStoreDefault?.();
                 else onPaperChange(event.target.value as ReceiptPaper);
               }}
-              className="h-7 rounded-lg border border-slate-300 px-1 text-[11px]"
+              className="h-11 min-w-0 basis-full rounded-lg border border-slate-300 px-2 text-[11px]"
             >
               <option value="store">{t('app:pos.useStorePaper', { paper: receiptPaperLabel(storePaper) })}</option>
               {RECEIPT_PAPERS.map(option => (
@@ -220,19 +221,23 @@ export const PosReceipt: React.FC<PosReceiptProps> = ({
             type="button"
             onClick={() => printDocument('receipt')}
             data-testid="print-receipt"
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-300 px-2 text-[11px] font-semibold"
+            className="inline-flex h-11 min-w-11 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-300 px-2 text-[11px] font-semibold"
             title={t('app:pos.print')}
+            aria-label={t('app:pos.print')}
           >
             <Printer className="h-3 w-3" />
+            <span>{t('app:pos.print')}</span>
           </button>
           <button
             type="button"
             onClick={() => void downloadPdf()}
             data-testid="download-receipt-pdf"
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-300 px-2 text-[11px] font-semibold"
+            className="inline-flex h-11 min-w-11 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-300 px-2 text-[11px] font-semibold"
             title={t('app:pos.downloadPdf')}
+            aria-label={t('app:pos.downloadPdf')}
           >
             <Download className="h-3 w-3" />
+            <span>{t('app:pos.downloadPdf')}</span>
           </button>
         </div>
       </div>

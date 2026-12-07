@@ -1590,6 +1590,7 @@ async function readSettings(request: Request, env: PosEnv, url: URL): Promise<Re
        tax_on_discounted_base AS taxOnDiscountedBase,
        allow_negative_stock AS allowNegativeStock,
        receipt_paper AS receiptPaper,
+       auto_print_receipt AS autoPrintReceipt,
        receipt_footer AS receiptFooter,
        tax_number AS taxNumber,
        receipt_company_name AS receiptCompanyName,
@@ -1632,6 +1633,7 @@ interface SettingsRow {
   taxOnDiscountedBase: number | null;
   allowNegativeStock: number | null;
   receiptPaper: string | null;
+  autoPrintReceipt: number | null;
   receiptFooter: string | null;
   taxNumber: string | null;
   receiptCompanyName: string | null;
@@ -1648,6 +1650,7 @@ function settingsView(row: SettingsRow | null) {
     taxOnDiscountedBase: Number(row?.taxOnDiscountedBase ?? 1) === 1,
     allowNegativeStock: Number(row?.allowNegativeStock ?? 0) === 1,
     receiptPaper: row?.receiptPaper === '58mm' || row?.receiptPaper === 'a4' ? row.receiptPaper : '80mm',
+    autoPrintReceipt: Number(row?.autoPrintReceipt ?? 1) === 1,
     receiptFooter: row?.receiptFooter ?? '',
     taxNumber: row?.taxNumber ?? '',
     receiptCompanyName: row?.receiptCompanyName ?? '',
@@ -1679,6 +1682,7 @@ async function updateSettings(request: Request, env: PosEnv): Promise<Response> 
        tax_on_discounted_base AS taxOnDiscountedBase,
        allow_negative_stock AS allowNegativeStock,
        receipt_paper AS receiptPaper,
+       auto_print_receipt AS autoPrintReceipt,
        receipt_footer AS receiptFooter,
        tax_number AS taxNumber,
        receipt_company_name AS receiptCompanyName,
@@ -1708,6 +1712,12 @@ async function updateSettings(request: Request, env: PosEnv): Promise<Response> 
     : body.receiptPaper;
   if (!['58mm', '80mm', 'a4'].includes(String(receiptPaper))) {
     throw new HttpError(400, 'pos_settings_paper_invalid');
+  }
+  const autoPrintReceipt = body.autoPrintReceipt === undefined
+    ? current.autoPrintReceipt
+    : body.autoPrintReceipt;
+  if (typeof autoPrintReceipt !== 'boolean') {
+    throw new HttpError(400, 'pos_settings_auto_print_invalid');
   }
   const receiptFooter = body.receiptFooter === undefined
     ? current.receiptFooter
@@ -1739,7 +1749,7 @@ async function updateSettings(request: Request, env: PosEnv): Promise<Response> 
 
   const after = {
     maxDiscountBps, refundManagerLimitMinor, taxOnDiscountedBase,
-    allowNegativeStock, receiptPaper, receiptFooter, taxNumber,
+    allowNegativeStock, receiptPaper, autoPrintReceipt, receiptFooter, taxNumber,
     receiptCompanyName, receiptAddress, receiptPhone, receiptEmail, receiptLogoUrl
   };
   const changedFields = (Object.keys(after) as Array<keyof typeof after>)
@@ -1749,6 +1759,7 @@ async function updateSettings(request: Request, env: PosEnv): Promise<Response> 
     `UPDATE pos_settings SET
        max_discount_bps = ?, refund_manager_limit_minor = ?, tax_on_discounted_base = ?,
        allow_negative_stock = ?, receipt_paper = ?, receipt_footer = ?, tax_number = ?,
+       auto_print_receipt = ?,
        receipt_company_name = ?, receipt_address = ?, receipt_phone = ?, receipt_email = ?,
        receipt_logo_url = ?,
        last_change_json = ?
@@ -1756,6 +1767,7 @@ async function updateSettings(request: Request, env: PosEnv): Promise<Response> 
   ).bind(
     after.maxDiscountBps, after.refundManagerLimitMinor, after.taxOnDiscountedBase ? 1 : 0,
     after.allowNegativeStock ? 1 : 0, after.receiptPaper, after.receiptFooter, after.taxNumber,
+    after.autoPrintReceipt ? 1 : 0,
     after.receiptCompanyName, after.receiptAddress, after.receiptPhone, after.receiptEmail,
     after.receiptLogoUrl,
     JSON.stringify({ at, byId: user.id, by: user.name }), tenantId

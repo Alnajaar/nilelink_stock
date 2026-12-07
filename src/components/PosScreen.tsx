@@ -39,6 +39,8 @@ import {
 } from '../../shared/posMath';
 import { CameraScannerModal } from './CameraScannerModal';
 import { PosReceipt } from './PosReceipt';
+import { printDocument } from '../services/printTarget';
+import { shouldAutoPrintReceipt, type PosAutoPrintRequest } from '../services/posAutoPrint';
 import { PosSettingsPanel, type PosSettingsDraft } from './PosSettingsPanel';
 import { PosCashDrawerPanel } from './PosCashDrawerPanel';
 import { PosZReport } from './PosZReport';
@@ -318,6 +320,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   const [voidDraft, setVoidDraft] = useState<VoidDraft | null>(null);
   const [voidedLines, setVoidedLines] = useState<VoidedLine[]>([]);
   const [receipt, setReceipt] = useState<ReceiptSnapshot | null>(null);
+  const [autoPrintRequest, setAutoPrintRequest] = useState<PosAutoPrintRequest | null>(null);
+  const autoPrintedReceiptIdRef = useRef<string | null>(null);
   const [localReceipts, setLocalReceipts] = useState<PosLocalReceipt[]>([]);
   const [lastRefund, setLastRefund] = useState<{ id: string; amountMinor: number; taxMinor: number } | null>(null);
 
@@ -1394,6 +1398,30 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     setLocalReceipts(await loadLocalReceipts(outboxScope));
   };
 
+  // The sale response is authoritative; only that fresh online completion can
+  // request a print. Waiting one animation frame lets the receipt section and
+  // its branded content mount before the browser print dialog is opened.
+  useEffect(() => {
+    if (!receipt || !autoPrintRequest) return;
+    if (!shouldAutoPrintReceipt({
+      ...autoPrintRequest,
+      receiptId: receipt.saleId,
+      alreadyPrinted: autoPrintedReceiptIdRef.current === receipt.saleId
+    })) {
+      return;
+    }
+
+    let frame = 0;
+    frame = window.requestAnimationFrame(() => {
+      if (autoPrintedReceiptIdRef.current === receipt.saleId) return;
+      if (!document.querySelector('[data-testid="pos-receipt"]')) return;
+      autoPrintedReceiptIdRef.current = receipt.saleId;
+      setAutoPrintRequest(current => current?.requestedSaleId === receipt.saleId ? null : current);
+      printDocument('receipt');
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [autoPrintRequest, receipt]);
+
   const submitSale = async () => {
     if (!session || !registerSessionId || cart.length === 0 || totals.totalMinor <= 0) return;
     setIsBusy(true);
@@ -1444,6 +1472,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       };
       const queue = await readOfflineQueue();
       await writeOfflineQueue([...queue, pending]);
+      setAutoPrintRequest(null);
       await saveReceiptSnapshot(
         clientSaleId,
         'pending',
@@ -1505,6 +1534,12 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       window.localStorage.setItem(seqKey, String(sequence));
       setDeviceSequence(sequence);
       setLastSale(result.sale);
+      setAutoPrintRequest(settings?.autoPrintReceipt ? {
+        enabled: true,
+        source: 'online-sale-created',
+        receiptId: result.sale.id,
+        requestedSaleId: result.sale.id
+      } : null);
       // Snapshot the ticket before the cart is cleared so the receipt preview
       // shows exactly what was charged, including the discount and change.
       await saveReceiptSnapshot(result.sale.id, 'synced', {
@@ -1725,12 +1760,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
   if (!session) {
     return (
-      <div className="relative grid min-h-[calc(100dvh-7rem)] place-items-center overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 px-4 py-8">
-        <div aria-hidden="true" className="pointer-events-none absolute -start-24 top-0 h-72 w-72 rounded-full bg-amber-400/10 blur-3xl" />
-        <div aria-hidden="true" className="pointer-events-none absolute -end-24 bottom-0 h-80 w-80 rounded-full bg-cyan-400/10 blur-3xl" />
-        <div className="relative grid w-full max-w-5xl overflow-hidden rounded-[2rem] border border-white/10 bg-white shadow-2xl shadow-black/30 md:grid-cols-[1fr_0.9fr]">
-          <div className="hidden flex-col justify-between bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 p-10 text-white md:flex">
-            <div className="grid h-14 w-14 place-items-center rounded-2xl border border-white/10 bg-white/10 text-amber-300 shadow-lg shadow-black/20">
+      <div
+        dir={language === 'ar' ? 'rtl' : 'ltr'}
+        className="relative grid min-h-[calc(100dvh-7rem)] place-items-center overflow-x-hidden overflow-y-auto bg-slate-100 px-4 py-8 dark:bg-slate-950"
+      >
+        <div className="relative grid w-full max-w-5xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/10 dark:border-slate-700 dark:bg-slate-900 dark:shadow-black/30 md:grid-cols-[1fr_0.9fr]">
+          <div className="hidden flex-col justify-between bg-slate-900 p-10 text-white md:flex">
+            <div className="grid h-14 w-14 place-items-center rounded-2xl border border-white/10 bg-white/10 text-amber-300">
               <ShoppingCart className="h-7 w-7" />
             </div>
             <div className="py-12">
@@ -1740,40 +1776,39 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             </div>
             <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
               <Lock className="h-4 w-4 text-emerald-400" />
-              <span>{t('app:pos.pinLabel')}</span>
+              <span>{t('app:pos.signIn')}</span>
             </div>
           </div>
           <form onSubmit={signIn} className="w-full space-y-5 p-6 sm:p-10">
-            <div>
+            <div className="md:hidden">
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-amber-700">{t('app:pos.title')}</p>
-              <h1 className="mt-2 text-2xl font-black text-slate-950 md:text-3xl">{cafeName}</h1>
-              <p className="mt-2 text-sm text-slate-600">{t('app:pos.pinLabel')}</p>
+              <h1 className="mt-2 break-words text-2xl font-black text-slate-950 dark:text-white">{cafeName}</h1>
             </div>
-            {isSupermarket && (
-              <p data-testid="pos-role-pin-hint" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
+            <p data-testid="pos-role-pin-hint" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100 md:hidden">
                 {t('app:pos.rolePinHint')}
-              </p>
-            )}
-            <label className="block text-sm font-semibold text-slate-800" htmlFor="pos-pin">{t('app:pos.pinLabel')}</label>
+            </p>
+            <label className="block text-sm font-semibold text-slate-800 dark:text-slate-100" htmlFor="pos-pin">{t('app:pos.pinLabel')}</label>
             <input
               id="pos-pin"
               data-testid="pos-pin-input"
               type="password"
               inputMode="numeric"
               autoComplete="off"
+              dir="ltr"
+              aria-describedby={error ? 'pos-pin-error' : undefined}
               value={pin}
               onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
-              className="h-14 w-full rounded-2xl border border-slate-300 bg-slate-50 px-3 text-center font-mono text-2xl tracking-[0.5em] text-slate-950 outline-none transition focus:border-amber-500 focus:bg-white focus:ring-4 focus:ring-amber-500/15"
+              className="h-14 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-center font-mono text-2xl tracking-[0.5em] text-slate-950 outline-none transition focus:border-amber-500 focus:bg-white focus:ring-4 focus:ring-amber-500/15 dark:border-slate-600 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-800"
               ref={scannerInputRef}
             />
-            {error && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-            <button data-testid="pos-login-submit" disabled={isBusy || pin.length < 6} className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-slate-950 font-bold text-white shadow-lg shadow-slate-950/20 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">
+            {error && <p id="pos-pin-error" role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{error}</p>}
+            <button data-testid="pos-login-submit" disabled={isBusy || pin.length < 6} className="retail-primary flex h-14 w-full items-center justify-center gap-2 rounded-xl font-bold shadow-sm transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50">
               <LogIn className="h-4 w-4" />
               {isBusy ? t('app:pos.signingIn') : t('app:pos.signIn')}
             </button>
             {onExit && (
-              <button type="button" onClick={onExit} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950">
-                <ArrowLeft className="h-4 w-4" />
+              <button type="button" onClick={onExit} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 active:scale-[0.99] dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800">
+                <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
                 {t('app:pos.exit')}
               </button>
             )}
@@ -1880,7 +1915,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               data-testid="open-pos-settings"
               title={t('app:pos.settings')}
               aria-label={t('app:pos.settings')}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700"
+              className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700"
             >
               <Settings2 className="h-4 w-4" />
               <span className="hidden sm:inline">{t('app:pos.settings')}</span>
@@ -2274,7 +2309,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   <button
                     type="button"
                     data-testid="view-local-receipt"
-                    onClick={() => { setReceipt(record.receipt); setLastSale(null); }}
+                    onClick={() => {
+                      setAutoPrintRequest(null);
+                      setReceipt(record.receipt);
+                      setLastSale(null);
+                    }}
                     className="h-8 rounded-lg border border-slate-300 px-2 text-xs font-semibold text-slate-700"
                   >
                     {t('app:pos.viewReceipt')}

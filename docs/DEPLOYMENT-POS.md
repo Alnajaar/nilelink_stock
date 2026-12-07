@@ -55,7 +55,8 @@ must never fall back to the HTML app shell. SPA paths must return the app shell.
 Apply migrations in filename order, `0001_core.sql` through
 `0030_landing_default_copy_sync.sql`, `0031_free_capacity_write_reduction.sql`,
 `0032_cashier_role.sql`, `0033_inventory_categories.sql`,
-`0034_supermarket_management.sql`, and `0035_pos_receipt_identity.sql`. The full ordered list is:
+`0034_supermarket_management.sql`, `0035_pos_receipt_identity.sql`, and
+`0036_pos_auto_print_receipt.sql`. The full ordered list is:
 
 ```text
 0001_core.sql
@@ -93,6 +94,7 @@ Apply migrations in filename order, `0001_core.sql` through
 0033_inventory_categories.sql
 0034_supermarket_management.sql
 0035_pos_receipt_identity.sql
+0036_pos_auto_print_receipt.sql
 ```
 
 The release-route manifest in `docs/RELEASE-AUDIT.md` must match this list;
@@ -131,6 +133,7 @@ release step, after a verified backup and restore plan.
 | 0031 | `free_capacity_write_reduction.sql` | JSON sale documents, stateless sessions/rate limits, bounded dashboard summary tables, drops redundant sale/inventory indexes and 0029 sync triggers |
 | 0032 | `cashier_role.sql` | Adds a `cashier_role` flag to user/employee/invite rows and exposes compatibility views whose effective `role` is `cashier` when the flag is set; no table is dropped and every row is preserved |
 | 0033 | `inventory_categories.sql` | Adds tenant-scoped supermarket category names, Arabic labels, POS color/image styling and sort order |
+| 0036 | `pos_auto_print_receipt.sql` | Adds the owner-configurable POS receipt auto-print preference, defaulting to enabled |
 
 ### Measured Workers Free capacity
 

@@ -21,6 +21,7 @@ interface FormState {
   taxOnDiscountedBase: boolean;
   allowNegativeStock: boolean;
   receiptPaper: PosSettings['receiptPaper'];
+  autoPrintReceipt: boolean;
   receiptFooter: string;
   taxNumber: string;
   receiptCompanyName: string;
@@ -45,6 +46,7 @@ function formFromSettings(settings: PosSettings): FormState {
     taxOnDiscountedBase: settings.taxOnDiscountedBase !== false,
     allowNegativeStock: settings.allowNegativeStock === true,
     receiptPaper: settings.receiptPaper,
+    autoPrintReceipt: settings.autoPrintReceipt === true,
     receiptFooter: settings.receiptFooter ?? '',
     taxNumber: settings.taxNumber ?? '',
     receiptCompanyName: settings.receiptCompanyName ?? '',
@@ -191,6 +193,7 @@ export const PosSettingsPanel: React.FC<PosSettingsPanelProps> = ({
         taxOnDiscountedBase: form.taxOnDiscountedBase,
         allowNegativeStock: form.allowNegativeStock,
         receiptPaper: form.receiptPaper,
+        autoPrintReceipt: form.autoPrintReceipt,
         receiptFooter: form.receiptFooter.trim(),
         taxNumber: form.taxNumber.trim(),
         receiptCompanyName: form.receiptCompanyName.trim(),
@@ -265,7 +268,7 @@ export const PosSettingsPanel: React.FC<PosSettingsPanelProps> = ({
               ref={closeRef}
               onClick={requestClose}
               data-testid="close-pos-settings"
-              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
               aria-label={t('app:pos.cancel')}
             >
               <X className="h-4 w-4" />
@@ -377,6 +380,30 @@ export const PosSettingsPanel: React.FC<PosSettingsPanelProps> = ({
             <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
               <ReceiptText className="h-3.5 w-3.5" />{t('app:pos.receiptSection')}
             </h3>
+            <div>
+              <label className="flex min-h-11 cursor-pointer items-start justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-slate-800 dark:text-slate-100">
+                    {t('app:pos.autoPrintReceipt')}
+                  </span>
+                  <span
+                    id="pos-settings-auto-print-hint"
+                    className="mt-1 block text-xs leading-5 text-slate-600 dark:text-slate-300"
+                  >
+                    {t('app:pos.autoPrintReceiptHint')}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  data-testid="settings-auto-print-receipt"
+                  checked={form.autoPrintReceipt}
+                  disabled={!canEdit}
+                  aria-describedby="pos-settings-auto-print-hint"
+                  onChange={event => update('autoPrintReceipt', event.target.checked)}
+                  className="mt-0.5 h-5 w-5 shrink-0 accent-amber-600 disabled:cursor-not-allowed disabled:opacity-60"
+                />
+              </label>
+            </div>
             <div>
               <p className="text-sm font-semibold text-slate-700">{t('app:pos.defaultPaper')}</p>
               <div role="radiogroup" aria-label={t('app:pos.defaultPaper')} className="mt-1 grid grid-cols-3 gap-2">

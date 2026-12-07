@@ -328,6 +328,8 @@ export interface PosSettings {
   allowNegativeStock: boolean;
   /** Paper the store's receipt is printed on; the till may override per device. */
   receiptPaper: ReceiptPaper;
+  /** Open the browser/system print dialog after a newly completed online sale. */
+  autoPrintReceipt: boolean;
   receiptFooter: string;
   /** Shown on the receipt as the tax invoice number; empty hides the heading. */
   taxNumber: string;
@@ -348,6 +350,7 @@ export interface PosSettingsUpdate {
   taxOnDiscountedBase?: boolean;
   allowNegativeStock?: boolean;
   receiptPaper?: ReceiptPaper;
+  autoPrintReceipt?: boolean;
   receiptFooter?: string;
   taxNumber?: string;
   receiptCompanyName?: string;
