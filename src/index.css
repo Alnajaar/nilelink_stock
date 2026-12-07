@@ -144,8 +144,8 @@
   --color-slate-300: #334155;
   --color-slate-400: #64748b;
   --color-slate-500: #94a3b8;
-  --color-slate-600: #cbd5e1;
-  --color-slate-700: #e2e8f0;
+  --color-slate-600: #334155;
+  --color-slate-700: #1e293b;
 }
 
 .dark .text-slate-900 {
