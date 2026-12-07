@@ -224,7 +224,14 @@ for (const language of LANGUAGES) {
       await expect(page.getByTestId('change-due')).toContainText(CHANGE_TEXT);
       await page.getByTestId('receipt-total').scrollIntoViewIfNeeded();
       await screenshot(page, `${tag}-receipt-cash`);
-      expect(await saleReceiptNumber(page)).toMatch(/^[0-9a-f-]{36}$/);
+      const receiptNumber = await saleReceiptNumber(page);
+      expect(receiptNumber).toMatch(/^[0-9a-f-]{36}$/);
+      await expect(page.getByTestId('receipt-qr')).toBeVisible();
+      const receiptUrl = new URL(baseURL as string);
+      receiptUrl.searchParams.set('receipt', receiptNumber);
+      await page.goto(receiptUrl.toString());
+      await expect(page.getByTestId('public-receipt')).toContainText('Whole Milk');
+      await expect(page.getByTestId('public-receipt')).toContainText('Citrus Juice');
     });
 
     test(`${tag}: completes a split payment`, async ({ page, context, baseURL }) => {
@@ -421,6 +428,16 @@ for (const language of LANGUAGES) {
       await panel.getByTestId('settings-paper-58mm').click();
       await panel.getByTestId('settings-receipt-footer').fill('Thank you for shopping with us');
       await panel.getByTestId('settings-tax-number').fill('VAT-998877');
+      await panel.getByTestId('settings-receipt-business-name').fill('Nile Bakery & Cafe');
+      await panel.getByTestId('settings-receipt-address').fill('10 River Street');
+      await panel.getByTestId('settings-receipt-phone').fill('+201234567890');
+      await panel.getByTestId('settings-receipt-email').fill('invoice@example.com');
+      await panel.getByTestId('settings-receipt-logo-file').setInputFiles({
+        name: 'business-logo.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0y8AAAAASUVORK5CYII=', 'base64')
+      });
+      await expect(panel.getByTestId('settings-receipt-logo-preview')).toBeVisible();
 
       // Unsaved edits are not thrown away silently.
       await panel.getByTestId('close-pos-settings').click();
@@ -436,6 +453,16 @@ for (const language of LANGUAGES) {
       await page.getByTestId('settings-paper-58mm').click();
       await page.getByTestId('settings-receipt-footer').fill('Thank you for shopping with us');
       await page.getByTestId('settings-tax-number').fill('VAT-998877');
+      await page.getByTestId('settings-receipt-business-name').fill('Nile Bakery & Cafe');
+      await page.getByTestId('settings-receipt-address').fill('10 River Street');
+      await page.getByTestId('settings-receipt-phone').fill('+201234567890');
+      await page.getByTestId('settings-receipt-email').fill('invoice@example.com');
+      await page.getByTestId('settings-receipt-logo-file').setInputFiles({
+        name: 'business-logo.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0y8AAAAASUVORK5CYII=', 'base64')
+      });
+      await expect(page.getByTestId('settings-receipt-logo-preview')).toBeVisible();
       await page.getByTestId('save-pos-settings').click();
       await expect(panel).toHaveCount(0);
       await expect(page.getByText(/POS settings saved|تم حفظ إعدادات نقطة البيع/)).toBeVisible();
@@ -444,6 +471,11 @@ for (const language of LANGUAGES) {
       await page.getByTestId('open-pos-settings').click();
       await expect(page.getByTestId('settings-max-discount')).toHaveValue('15');
       await expect(page.getByTestId('settings-tax-number')).toHaveValue('VAT-998877');
+      await expect(page.getByTestId('settings-receipt-business-name')).toHaveValue('Nile Bakery & Cafe');
+      await expect(page.getByTestId('settings-receipt-address')).toHaveValue('10 River Street');
+      await expect(page.getByTestId('settings-receipt-phone')).toHaveValue('+201234567890');
+      await expect(page.getByTestId('settings-receipt-email')).toHaveValue('invoice@example.com');
+      await expect(page.getByTestId('settings-receipt-logo-preview')).toBeVisible();
       await expect(page.getByTestId('settings-last-change')).toContainText('Demo Owner');
       await screenshot(page, `${tag}-settings-saved`);
       await page.getByTestId('close-pos-settings').click();
@@ -454,6 +486,11 @@ for (const language of LANGUAGES) {
       await expect(page.getByTestId('receipt-tax-invoice')).toBeVisible();
       await expect(page.getByTestId('receipt-tax-number')).toContainText('VAT-998877');
       await expect(page.getByTestId('receipt-footer')).toContainText('Thank you for shopping with us');
+      await expect(page.getByTestId('receipt-business-name')).toContainText('Nile Bakery & Cafe');
+      await expect(page.getByTestId('receipt-business-address')).toContainText('10 River Street');
+      await expect(page.getByTestId('receipt-business-phone')).toContainText('+201234567890');
+      await expect(page.getByTestId('receipt-business-email')).toContainText('invoice@example.com');
+      await expect(page.getByTestId('receipt-business-logo')).toBeVisible();
       await expect(page.getByTestId('receipt-paper')).toHaveValue('store');
       await expect(page.getByTestId('receipt-paper')).toContainText('58 mm');
       await page.getByTestId('receipt-footer').scrollIntoViewIfNeeded();

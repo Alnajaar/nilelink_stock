@@ -51,6 +51,13 @@ export default defineConfig({
     env: {
       E2E_MODE: '1',
       E2E_MAIL_CAPTURE: '1',
+      ALLOW_INSECURE_AUTH: '1',
+      E2E_OWNER_EMAIL: 'owner@e2e.nilelink.test',
+      E2E_OWNER_PASSWORD: 'e2e-only-password-not-for-production',
+      BOOTSTRAP_ADMIN_EMAIL: 'admin@e2e.nilelink.test',
+      BOOTSTRAP_ADMIN_TOKEN: 'e2e-only-bootstrap-token-not-for-production',
+      SUPER_ADMIN_PIN: '426850',
+      EMPLOYEE_PIN_PEPPER: 'e2e-only-pin-pepper-that-is-at-least-32-characters',
       // Real Turnstile cannot be solved in the browser suite; local dev auth
       // bypass covers registration and the wizard still tests its own gating.
       TURNSTILE_SITE_KEY: '',

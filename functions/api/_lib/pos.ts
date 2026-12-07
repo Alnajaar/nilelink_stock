@@ -1215,6 +1215,108 @@ async function readSale(request: Request, env: PosEnv, saleId: string): Promise<
   } });
 }
 
+async function readPublicReceipt(env: PosEnv, saleId: string): Promise<Response> {
+  const db = requireDatabase(env);
+  const header = await db.prepare(
+    `SELECT s.id, s.created_at AS createdAt, s.currency,
+       s.subtotal_minor AS subtotalMinor, s.tax_minor AS taxMinor,
+       s.discount_minor AS discountMinor, s.total_minor AS totalMinor,
+       s.lines_json AS linesJson,
+       t.name AS tenantName, t.admin_phone AS tenantPhone, t.admin_email AS tenantEmail,
+       t.city AS tenantCity, ps.receipt_company_name AS receiptCompanyName,
+       ps.receipt_address AS receiptAddress, ps.receipt_phone AS receiptPhone,
+       ps.receipt_email AS receiptEmail, ps.receipt_logo_url AS receiptLogoUrl,
+       ps.receipt_footer AS receiptFooter, ps.tax_number AS taxNumber
+     FROM pos_sales s
+     JOIN tenants t ON t.id = s.tenant_id
+     LEFT JOIN pos_settings ps ON ps.tenant_id = s.tenant_id
+     WHERE s.id = ?`
+  ).bind(saleId).first<{
+    id: string;
+    createdAt: string;
+    currency: string;
+    subtotalMinor: number;
+    taxMinor: number;
+    discountMinor: number;
+    totalMinor: number;
+    linesJson: string;
+    tenantName: string;
+    tenantPhone: string | null;
+    tenantEmail: string;
+    tenantCity: string | null;
+    receiptCompanyName: string | null;
+    receiptAddress: string | null;
+    receiptPhone: string | null;
+    receiptEmail: string | null;
+    receiptLogoUrl: string | null;
+    receiptFooter: string | null;
+    taxNumber: string | null;
+  }>();
+  if (!header) throw new HttpError(404, 'pos_receipt_not_found');
+  const [lines, payments] = await Promise.all([
+    db.prepare(
+      `SELECT item_name AS itemName, quantity_milli AS quantityMilli,
+          line_total_minor AS totalMinor, line_tax_minor AS taxMinor,
+          tax_rate_bps AS taxRateBps
+         FROM pos_sale_items_read WHERE tenant_id = (
+           SELECT tenant_id FROM pos_sales WHERE id = ?
+         ) AND sale_id = ? ORDER BY sort_key`
+    ).bind(saleId, saleId).all<Record<string, unknown>>(),
+    db.prepare(
+      `SELECT method, amount_minor AS amountMinor, change_minor AS changeMinor
+         FROM pos_payments_read WHERE sale_id = ? ORDER BY created_at, id`
+    ).bind(saleId).all<Record<string, unknown>>()
+  ]);
+  const legacyLines = parseSaleJson<Array<{
+    itemName?: string; quantityMilli?: number; totalMinor?: number; taxMinor?: number; taxRateBps?: number;
+  }>>(header.linesJson, []);
+  const receiptLines = lines.results.length > 0
+    ? lines.results.map(line => ({
+        name: String(line.itemName || ''),
+        quantityMilli: Number(line.quantityMilli),
+        totalMinor: Number(line.totalMinor),
+        taxMinor: Number(line.taxMinor),
+        taxRateBps: Number(line.taxRateBps)
+      }))
+    : legacyLines.map(line => ({
+        name: String(line.itemName || ''),
+        quantityMilli: Number(line.quantityMilli || 0),
+        totalMinor: Number(line.totalMinor || 0),
+        taxMinor: Number(line.taxMinor || 0),
+        taxRateBps: Number(line.taxRateBps || 0)
+      }));
+  return json({
+    success: true,
+    receipt: {
+      saleId: header.id,
+      createdAt: header.createdAt,
+      currency: header.currency,
+      lines: receiptLines,
+      subtotalMinor: Number(header.subtotalMinor),
+      taxMinor: Number(header.taxMinor),
+      discountMinor: Number(header.discountMinor),
+      totalMinor: Number(header.totalMinor),
+      discount: null,
+      payments: payments.results.map(payment => ({
+        method: String(payment.method),
+        amountMinor: Number(payment.amountMinor),
+        changeMinor: Number(payment.changeMinor)
+      })),
+      changeMinor: payments.results.reduce((total, payment) => total + Number(payment.changeMinor || 0), 0),
+      voidedLines: []
+    },
+    business: {
+      name: header.receiptCompanyName?.trim() || header.tenantName,
+      address: header.receiptAddress?.trim() || header.tenantCity || '',
+      phone: header.receiptPhone?.trim() || header.tenantPhone || '',
+      email: header.receiptEmail?.trim() || header.tenantEmail,
+      taxNumber: header.taxNumber || '',
+      footer: header.receiptFooter || '',
+      logoUrl: isSafeItemImageUrl(header.receiptLogoUrl) ? header.receiptLogoUrl : ''
+    }
+  }, 200, { 'Cache-Control': 'private, no-store' });
+}
+
 async function postCashMovement(request: Request, env: PosEnv): Promise<Response> {
   requireSameOrigin(request);
   const user = await requirePosUser(request, env);
@@ -1489,7 +1591,12 @@ async function readSettings(request: Request, env: PosEnv, url: URL): Promise<Re
        allow_negative_stock AS allowNegativeStock,
        receipt_paper AS receiptPaper,
        receipt_footer AS receiptFooter,
-       tax_number AS taxNumber
+       tax_number AS taxNumber,
+       receipt_company_name AS receiptCompanyName,
+       receipt_address AS receiptAddress,
+       receipt_phone AS receiptPhone,
+       receipt_email AS receiptEmail,
+       receipt_logo_url AS receiptLogoUrl
      FROM pos_settings WHERE tenant_id = ?`
   ).bind(tenantId).first<SettingsRow>();
   return json({
@@ -1527,6 +1634,11 @@ interface SettingsRow {
   receiptPaper: string | null;
   receiptFooter: string | null;
   taxNumber: string | null;
+  receiptCompanyName: string | null;
+  receiptAddress: string | null;
+  receiptPhone: string | null;
+  receiptEmail: string | null;
+  receiptLogoUrl: string | null;
 }
 
 function settingsView(row: SettingsRow | null) {
@@ -1537,23 +1649,29 @@ function settingsView(row: SettingsRow | null) {
     allowNegativeStock: Number(row?.allowNegativeStock ?? 0) === 1,
     receiptPaper: row?.receiptPaper === '58mm' || row?.receiptPaper === 'a4' ? row.receiptPaper : '80mm',
     receiptFooter: row?.receiptFooter ?? '',
-    taxNumber: row?.taxNumber ?? ''
+    taxNumber: row?.taxNumber ?? '',
+    receiptCompanyName: row?.receiptCompanyName ?? '',
+    receiptAddress: row?.receiptAddress ?? '',
+    receiptPhone: row?.receiptPhone ?? '',
+    receiptEmail: row?.receiptEmail ?? '',
+    receiptLogoUrl: row?.receiptLogoUrl ?? ''
   };
 }
 
 /**
- * Owner/admin settings write over a POS PIN session. Validated field by field
- * and audited with the before/after document.
+ * Owner/admin settings write over a POS PIN session. Values are validated
+ * field-by-field; audit metadata never copies receipt contact details or logos.
  */
 async function updateSettings(request: Request, env: PosEnv): Promise<Response> {
   requireSameOrigin(request);
   const user = await requirePosUser(request, env);
   if (!['owner', 'admin'].includes(user.role)) throw new HttpError(403, 'pos_settings_forbidden');
-  const body = await readJson<Record<string, unknown>>(request, 8_192);
+  const body = await readJson<Record<string, unknown>>(request, 450_000);
   const tenantId = boundedText(body.tenantId, 8, 64, 'pos_tenant_required');
   const branchId = boundedText(body.branchId, 8, 64, 'pos_branch_required');
   const db = requireDatabase(env);
   await requireBranch(db, user, tenantId, branchId);
+  await db.prepare('INSERT OR IGNORE INTO pos_settings (tenant_id) VALUES (?)').bind(tenantId).run();
 
   const before = await db.prepare(
     `SELECT max_discount_bps AS maxDiscountBps,
@@ -1562,7 +1680,12 @@ async function updateSettings(request: Request, env: PosEnv): Promise<Response> 
        allow_negative_stock AS allowNegativeStock,
        receipt_paper AS receiptPaper,
        receipt_footer AS receiptFooter,
-       tax_number AS taxNumber
+       tax_number AS taxNumber,
+       receipt_company_name AS receiptCompanyName,
+       receipt_address AS receiptAddress,
+       receipt_phone AS receiptPhone,
+       receipt_email AS receiptEmail,
+       receipt_logo_url AS receiptLogoUrl
      FROM pos_settings WHERE tenant_id = ?`
   ).bind(tenantId).first<SettingsRow>();
   const current = settingsView(before);
@@ -1595,27 +1718,51 @@ async function updateSettings(request: Request, env: PosEnv): Promise<Response> 
   if (taxNumber && !/^[0-9A-Za-z-]{3,40}$/.test(taxNumber)) {
     throw new HttpError(400, 'pos_settings_tax_number_invalid');
   }
+  const receiptText = (key: string, currentValue: string, maxLength: number): string => {
+    if (body[key] === undefined) return currentValue;
+    if (typeof body[key] !== 'string' || body[key].length > maxLength) {
+      throw new HttpError(400, 'pos_settings_receipt_details_invalid');
+    }
+    return body[key].trim();
+  };
+  const receiptCompanyName = receiptText('receiptCompanyName', current.receiptCompanyName, 120);
+  const receiptAddress = receiptText('receiptAddress', current.receiptAddress, 240);
+  const receiptPhone = receiptText('receiptPhone', current.receiptPhone, 40);
+  const receiptEmail = receiptText('receiptEmail', current.receiptEmail, 254);
+  if (receiptEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(receiptEmail)) {
+    throw new HttpError(400, 'pos_settings_receipt_details_invalid');
+  }
+  const receiptLogoUrl = receiptText('receiptLogoUrl', current.receiptLogoUrl, 400_000);
+  if (receiptLogoUrl && !isSafeItemImageUrl(receiptLogoUrl)) {
+    throw new HttpError(400, 'pos_settings_receipt_logo_invalid');
+  }
 
   const after = {
     maxDiscountBps, refundManagerLimitMinor, taxOnDiscountedBase,
-    allowNegativeStock, receiptPaper, receiptFooter, taxNumber
+    allowNegativeStock, receiptPaper, receiptFooter, taxNumber,
+    receiptCompanyName, receiptAddress, receiptPhone, receiptEmail, receiptLogoUrl
   };
+  const changedFields = (Object.keys(after) as Array<keyof typeof after>)
+    .filter(key => current[key] !== after[key]);
   const at = new Date().toISOString();
   await db.prepare(
     `UPDATE pos_settings SET
        max_discount_bps = ?, refund_manager_limit_minor = ?, tax_on_discounted_base = ?,
        allow_negative_stock = ?, receipt_paper = ?, receipt_footer = ?, tax_number = ?,
+       receipt_company_name = ?, receipt_address = ?, receipt_phone = ?, receipt_email = ?,
+       receipt_logo_url = ?,
        last_change_json = ?
      WHERE tenant_id = ?`
   ).bind(
     after.maxDiscountBps, after.refundManagerLimitMinor, after.taxOnDiscountedBase ? 1 : 0,
     after.allowNegativeStock ? 1 : 0, after.receiptPaper, after.receiptFooter, after.taxNumber,
-    JSON.stringify({ at, byId: user.id, by: user.name, before: current, after }), tenantId
+    after.receiptCompanyName, after.receiptAddress, after.receiptPhone, after.receiptEmail,
+    after.receiptLogoUrl,
+    JSON.stringify({ at, byId: user.id, by: user.name }), tenantId
   ).run();
   console.info('pos.audit', JSON.stringify({
     tenantId, branchId, actorId: user.id, action: 'settings.updated',
-    entityType: 'pos_settings', entityId: tenantId,
-    reason: 'Owner changed POS settings', before: current, after
+    entityType: 'pos_settings', entityId: tenantId, changedFields
   }));
   return json({
     success: true,
@@ -2136,6 +2283,8 @@ async function postSalesHistoryReprint(request: Request, env: PosEnv, db: D1Data
 export async function handlePosRequest(request: Request, env: PosEnv, url: URL): Promise<Response | null> {
   const path = url.pathname;
   if (!path.startsWith('/api/pos/')) return null;
+  const publicReceiptMatch = path.match(/^\/api\/pos\/receipt\/([0-9a-f-]{36})$/i);
+  if (publicReceiptMatch && request.method === 'GET') return readPublicReceipt(env, publicReceiptMatch[1]);
   if (path === '/api/pos/pin-session' && request.method === 'POST') return createPinSession(request, env);
   if (path === '/api/pos/catalog' && request.method === 'GET') return readCatalog(request, env, url);
   if (path === '/api/pos/settings' && request.method === 'GET') return readSettings(request, env, url);

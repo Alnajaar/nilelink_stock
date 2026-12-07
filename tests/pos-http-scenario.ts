@@ -359,7 +359,10 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
     allowNegativeStock: true,
     receiptPaper: '58mm',
     receiptFooter: 'Thanks from the smoke test',
-    taxNumber: 'VAT-123456'
+    taxNumber: 'VAT-123456',
+    receiptCompanyName: 'Demo Retail',
+    receiptEmail: 'receipts@example.com',
+    receiptLogoUrl: 'data:image/jpeg;base64,/9j/2Q=='
   };
   const cashierSettings = await target.call('/api/pos/settings', {
     method: 'PUT', token: tokens.cashier, body: JSON.stringify(settingsBody)
@@ -402,6 +405,9 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
   assert.equal(savedBody.maxDiscountBps, 1_500);
   assert.equal(savedBody.receiptPaper, '58mm');
   assert.equal(savedBody.taxNumber, 'VAT-123456');
+  assert.equal(savedBody.receiptCompanyName, 'Demo Retail');
+  assert.equal(savedBody.receiptEmail, 'receipts@example.com');
+  assert.equal(savedBody.receiptLogoUrl, 'data:image/jpeg;base64,/9j/2Q==');
   assert.equal(savedBody.taxOnDiscountedBase, false);
   assert.equal(savedBody.allowNegativeStock, true);
 
@@ -419,6 +425,13 @@ export async function runPosScenario(target: PosTarget): Promise<void> {
   assert.equal(readBackBody.settings.receiptFooter, 'Thanks from the smoke test');
   assert.equal(readBackBody.settings.taxNumber, 'VAT-123456');
   assert.equal(readBackBody.settings.allowNegativeStock, true);
+  const settingsChangeMetadata = await target.query<{ last_change_json: string }>(
+    'SELECT last_change_json FROM pos_settings WHERE tenant_id = ?',
+    POS_TENANT_ID
+  );
+  const parsedSettingsChange = JSON.parse(settingsChangeMetadata[0].last_change_json) as Record<string, unknown>;
+  assert.equal('before' in parsedSettingsChange, false);
+  assert.equal('after' in parsedSettingsChange, false);
   // The receipt reads these three fields, so a cashier must be able to read them.
   assert.equal(readBackBody.settings.lastChange?.by, 'Demo Owner');
   assert.ok(readBackSettings.headers.get('content-type')?.includes('application/json'));

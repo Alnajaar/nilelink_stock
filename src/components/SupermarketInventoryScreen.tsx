@@ -439,10 +439,10 @@ export const SupermarketInventoryScreen: React.FC<SupermarketInventoryScreenProp
                 data-testid="inventory-scale-category"
                 value={category}
                 onChange={event => { setCategory(event.target.value); setPage(1); }}
-                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900"
               >
-                <option value="">{t('stock:inventoryScale.search.categoryAll')}</option>
-                {categoryOptions.filter(Boolean).map(entry => <option key={entry} value={entry}>{entry}</option>)}
+                <option className="bg-white text-slate-900" value="">{t('stock:inventoryScale.search.categoryAll')}</option>
+                {categoryOptions.filter(Boolean).map(entry => <option className="bg-white text-slate-900" key={entry} value={entry}>{entry}</option>)}
               </select>
             </label>
             <label>

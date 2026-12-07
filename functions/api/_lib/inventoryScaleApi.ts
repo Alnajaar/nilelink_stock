@@ -111,11 +111,29 @@ async function handleCategories(
               sort_order AS sortOrder, created_at AS createdAt, updated_at AS updatedAt
        FROM inventory_categories WHERE tenant_id = ? ORDER BY sort_order ASC, name COLLATE NOCASE ASC`
     ).bind(tenantId).all<Record<string, unknown>>();
-    return json({ success: true, categories: results.map(row => ({
-      ...row,
-      ...(row.nameAr === null ? { nameAr: undefined } : {}),
-      ...(row.imageUrl === null ? { imageUrl: undefined } : {})
-    })) });
+    const { results: usedCategories } = await db.prepare(
+      `SELECT DISTINCT category FROM inventory_catalog_search
+       WHERE tenant_id = ? AND category IS NOT NULL AND trim(category) <> ''
+       ORDER BY category COLLATE NOCASE`
+    ).bind(tenantId).all<{ category: string }>();
+    const knownNames = new Set(results.map(row => String(row.name).toLocaleLowerCase()));
+    const inferred = usedCategories
+      .filter(row => !knownNames.has(row.category.toLocaleLowerCase()))
+      .map(row => ({
+        id: `legacy-${id()}`,
+        name: row.category,
+        color: '#475569',
+        sortOrder: 10_000,
+        legacy: true
+      }));
+    return json({ success: true, categories: [
+      ...results.map(row => ({
+        ...row,
+        ...(row.nameAr === null ? { nameAr: undefined } : {}),
+        ...(row.imageUrl === null ? { imageUrl: undefined } : {})
+      })),
+      ...inferred
+    ] });
   }
 
   if ((request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH') && body) {
@@ -129,6 +147,9 @@ async function handleCategories(
       throw new HttpError(400, 'invalid_field', { field: 'id' });
     }
     const name = boundedText(body.name, 'name', 1, 80);
+    const previousName = body.previousName === undefined || body.previousName === null || body.previousName === ''
+      ? null
+      : boundedText(body.previousName, 'previousName', 1, 80);
     const nameAr = body.nameAr === undefined || body.nameAr === null || body.nameAr === ''
       ? null
       : boundedText(body.nameAr, 'nameAr', 1, 80);
@@ -150,14 +171,28 @@ async function handleCategories(
     if (existing && existing.id !== requestedId) throw new HttpError(409, 'category_name_taken');
 
     const now = new Date().toISOString();
-    await db.prepare(
+    const statements = [db.prepare(
       `INSERT INTO inventory_categories
          (tenant_id, id, name, name_ar, color, image_url, sort_order, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(tenant_id, id) DO UPDATE SET
          name = excluded.name, name_ar = excluded.name_ar, color = excluded.color,
          image_url = excluded.image_url, sort_order = excluded.sort_order, updated_at = excluded.updated_at`
-    ).bind(tenantId, requestedId, name, nameAr, color.toUpperCase(), imageUrl, sortOrder, now, now).run();
+    ).bind(tenantId, requestedId, name, nameAr, color.toUpperCase(), imageUrl, sortOrder, now, now)];
+    if (previousName && previousName.toLocaleLowerCase() !== name.toLocaleLowerCase()) {
+      statements.push(
+        db.prepare(
+          `UPDATE inventory_items
+           SET data_json = json_set(data_json, '$.category', ?), updated_at = ?
+           WHERE tenant_id = ? AND json_extract(data_json, '$.category') = ? COLLATE NOCASE`
+        ).bind(name, now, tenantId, previousName),
+        db.prepare(
+          `UPDATE inventory_catalog_search SET category = ?, updated_at = ?
+           WHERE tenant_id = ? AND category = ? COLLATE NOCASE`
+        ).bind(name, now, tenantId, previousName)
+      );
+    }
+    await db.batch(statements);
     await audit(db, user, tenantId, 'inventory.category_saved', { id: requestedId, name });
     return json({ success: true, category: {
       id: requestedId, name, ...(nameAr ? { nameAr } : {}), color: color.toUpperCase(),

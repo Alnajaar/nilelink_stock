@@ -722,6 +722,20 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     assert.equal(crossTenantSale.status, 403);
     const postedSale = await callPos('/api/pos/sales', 'POST', saleBody, cashierToken);
     assert.equal(postedSale.status, 201, await postedSale.clone().text());
+    const publicReceipt = await callPos(`/api/pos/receipt/${saleBody.saleId}`, 'GET', undefined, '');
+    assert.equal(publicReceipt.status, 200, await publicReceipt.clone().text());
+    const publicReceiptBody = await publicReceipt.json() as {
+      receipt: { saleId: string; lines: Array<{ name: string; quantityMilli: number }> };
+      business: { name: string };
+    };
+    assert.equal(publicReceiptBody.receipt.saleId, saleBody.saleId);
+    assert.deepEqual(
+      publicReceiptBody.receipt.lines.map(line => [line.name, line.quantityMilli]),
+      [['Whole Milk', 1_000]]
+    );
+    assert.equal(typeof publicReceiptBody.business.name, 'string');
+    assert.equal('tenantId' in publicReceiptBody, false);
+    assert.equal('cashierId' in publicReceiptBody.receipt, false);
     const storedSale = await callPos(
       `/api/pos/sales/${saleBody.saleId}?tenantId=${registrationData.tenant.id}&branchId=${branchId}&registerSessionId=${registerSessionId}`,
       'GET', undefined, cashierToken

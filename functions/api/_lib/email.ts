@@ -1,5 +1,6 @@
 import { AuthEnv } from './security';
 import { ServerLanguage, normalizeLanguage, translateDocument } from './i18n';
+import { sendMail } from '../../_lib/mail.js';
 
 export type EmailProvider = 'resend';
 
@@ -18,16 +19,13 @@ export interface EmailResult {
 
 interface ResendConfig {
   provider: 'resend';
-  apiKey: string;
-  from: string;
 }
 
 type EmailConfig = ResendConfig;
 
 function resolveConfig(env: AuthEnv): EmailConfig | null {
-  const from = env.MAIL_FROM?.trim();
-  if (!from || !env.RESEND_API_KEY?.trim()) return null;
-  return { provider: 'resend', apiKey: env.RESEND_API_KEY.trim(), from };
+  if (!env.MAIL_FROM?.trim() || !env.RESEND_API_KEY?.trim()) return null;
+  return { provider: 'resend' };
 }
 
 export function emailDeliveryConfigured(env: AuthEnv): boolean {
@@ -46,29 +44,24 @@ export async function sendTransactionalEmail(env: AuthEnv, email: TransactionalE
   if (!config) return { sent: false, error: 'email_not_configured' };
 
   try {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${config.apiKey}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        from: config.from,
-        to: [email.to],
-        subject: email.subject,
-        html: email.html,
-        text: email.text
-      })
+    await sendMail(env, {
+      to: [email.to],
+      subject: email.subject,
+      html: email.html,
+      text: email.text
     });
-    if (!response.ok) {
-      return { sent: false, provider: 'resend', error: `resend_status_${response.status}` };
-    }
     return { sent: true, provider: 'resend' };
   } catch (error) {
+    const status = error instanceof Error && 'status' in error && typeof error.status === 'number'
+      ? error.status
+      : undefined;
+    const message = error instanceof Error ? error.message : 'unknown_email_delivery_error';
+    const logError = status ? `resend_status_${status}` : error instanceof Error ? error.name : message;
+    console.error('Resend email delivery failed', { status, error: logError });
     return {
       sent: false,
       provider: config.provider,
-      error: error instanceof Error ? error.message : 'unknown_email_delivery_error'
+      error: status ? `resend_status_${status}` : message
     };
   }
 }

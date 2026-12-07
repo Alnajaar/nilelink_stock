@@ -39,7 +39,7 @@ interface LandingPageProps {
   onLaunchStore: (tenant: CafeTenant, user?: Employee) => void;
   onOwnerLogin: () => void;
   onNewTenantRegistered: (tenant: CafeTenant) => void;
-  initialGoogleData?: { email: string; name: string; googleId: string } | null;
+  initialGoogleData?: { email: string; name: string; googleCredential: string } | null;
   initialRegisterOpen?: boolean;
 }
 

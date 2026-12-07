@@ -22,6 +22,7 @@ const COLOR_PRESETS = [
 
 interface Draft {
   id?: string;
+  previousName?: string;
   name: string;
   nameAr: string;
   color: string;
@@ -62,6 +63,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   const beginEdit = (category: StockCategory) => {
     setDraft({
       id: category.id,
+      previousName: category.name,
       name: category.name,
       nameAr: category.nameAr ?? '',
       color: category.color || COLOR_PRESETS[0],
@@ -82,6 +84,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
     try {
       await ApiService.saveInventoryCategory(tenantId, {
         id: draft.id,
+        previousName: draft.previousName,
         name: draft.name.trim(),
         nameAr: draft.nameAr.trim() || undefined,
         color: draft.color,
@@ -184,14 +187,16 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                     >
                       {t('stock:inventoryScale.category.edit')}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void remove(category)}
-                      aria-label={t('stock:inventoryScale.category.delete')}
-                      className="grid h-8 w-8 place-items-center rounded-lg text-red-600 hover:bg-red-50"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    {!category.legacy && (
+                      <button
+                        type="button"
+                        onClick={() => void remove(category)}
+                        aria-label={t('stock:inventoryScale.category.delete')}
+                        className="grid h-8 w-8 place-items-center rounded-lg text-red-600 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>

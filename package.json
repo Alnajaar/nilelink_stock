@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.1",
   "engines": {
     "node": ">=22.12.0"
   },
@@ -21,7 +21,7 @@
     "php:migrate:local": "php hostinger/bin/migrate.php --env=local",
     "predeploy": "node scripts/predeploy.mjs",
     "deploy": "node scripts/deploy.mjs",
-    "test": "node --import tsx --test tests/business-type-system.test.ts tests/cloudflare-api.test.ts tests/i18n.pseudo-locale.test.ts tests/inventory-scale.test.ts tests/item-image.test.ts tests/migrations.test.ts tests/pin-login-roles.test.ts tests/pin-policy.test.ts tests/pos-math.test.ts tests/pos-offline-outbox.test.ts tests/pos-http.test.ts tests/pos-http-workerd.test.ts tests/pos-http-refund-tax.test.ts tests/product-search.test.ts tests/security.test.ts tests/security-headers.test.ts tests/geofence-shift.test.ts tests/auth-flows.test.ts tests/hostinger-parity.test.ts",
+    "test": "node --import tsx --test tests/business-type-system.test.ts tests/cloudflare-api.test.ts tests/i18n.pseudo-locale.test.ts tests/inventory-scale.test.ts tests/item-image.test.ts tests/migrations.test.ts tests/pin-login-roles.test.ts tests/pin-policy.test.ts tests/pos-math.test.ts tests/pos-offline-outbox.test.ts tests/pos-http.test.ts tests/pos-http-workerd.test.ts tests/pos-http-refund-tax.test.ts tests/product-search.test.ts tests/security.test.ts tests/security-headers.test.ts tests/geofence-shift.test.ts tests/auth-flows.test.ts tests/hostinger-parity.test.ts tests/resend-mail.test.js",
     "test:i18n": "node --import tsx --test tests/i18n.pseudo-locale.test.ts",
     "test:http:workerd": "tsx scripts/pos-workerd-http.ts",
     "perf:pos-dashboard": "tsx scripts/pos-dashboard-perf.ts",

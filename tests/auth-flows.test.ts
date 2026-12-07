@@ -198,17 +198,29 @@ test('Password reset flow: forgot password, token generation, reset, and login w
   }
 });
 
-test('Google OAuth flow: account linking, needsRegistration, and register with googleId', async () => {
+test('Google registration does not trust a client-supplied Google subject', async () => {
   const sqlite = setupTestDatabase();
   const db = new SqliteD1(sqlite);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url === 'https://api.resend.com/emails') {
+      return new Response(JSON.stringify({ id: 'email-verification-1' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    return originalFetch(input, init);
+  };
 
   const env = {
     DB: db,
-    // Google registration here has no Turnstile key; local bypass is explicit.
     ALLOW_INSECURE_AUTH: '1',
     EMPLOYEE_PIN_PEPPER: 'test-pin-pepper-that-is-at-least-32-characters',
     APP_BASE_URL: 'https://app.example',
-    GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com'
+    GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
+    RESEND_API_KEY: 'test-resend-key',
+    MAIL_FROM: 'NileLink <no-reply@nilelink.app>'
   };
 
   const call = (path: string, method = 'GET', body?: unknown, cookie?: string) => {
@@ -226,25 +238,27 @@ test('Google OAuth flow: account linking, needsRegistration, and register with g
     return onRequest({ request, env, params: {} });
   };
 
-  // Test register with googleId creates account without email verification required
-  const regRes = await call('/api/auth/register', 'POST', {
-    name: 'Google Registered Cafe',
-    ownerName: 'Google User',
-    email: 'google-owner@example.com',
-    password: 'password-must-be-long-enough',
-    pin: '849204',
-    planId: 'plan-pro',
-    currency: 'USD',
-    googleId: 'google-user-id-9988'
-  });
-  assert.equal(regRes.status, 200);
-  const regData = await regRes.json() as { requiresVerification: boolean; user?: { email: string } };
-  assert.equal(regData.requiresVerification, false);
-  assert.equal(regData.user?.email, 'google-owner@example.com');
+  try {
+    const regRes = await call('/api/auth/register', 'POST', {
+      name: 'Google Registered Cafe',
+      ownerName: 'Google User',
+      email: 'google-owner@example.com',
+      password: 'password-must-be-long-enough',
+      pin: '849204',
+      planId: 'plan-pro',
+      currency: 'USD',
+      googleId: 'attacker-chosen-google-subject'
+    });
+    assert.equal(regRes.status, 200);
+    const regData = await regRes.json() as { requiresVerification: boolean; user?: { email: string } };
+    assert.equal(regData.requiresVerification, true);
+    assert.equal(regData.user, undefined);
 
-  // Verify google_id was saved to the users table
-  const userRow = sqlite.prepare('SELECT google_id, email_verified FROM users WHERE email = ?')
-    .get('google-owner@example.com') as { google_id: string; email_verified: number };
-  assert.equal(userRow.google_id, 'google-user-id-9988');
-  assert.equal(userRow.email_verified, 1);
+    const userRow = sqlite.prepare('SELECT google_id, email_verified FROM users WHERE email = ?')
+      .get('google-owner@example.com') as { google_id: string | null; email_verified: number };
+    assert.equal(userRow.google_id, null);
+    assert.equal(userRow.email_verified, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

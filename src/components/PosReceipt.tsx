@@ -4,6 +4,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useI18n } from '../i18n/I18nProvider';
 import { printDocument } from '../services/printTarget';
 import type { ReceiptPaper, ReceiptRefund, ReceiptSnapshot } from '../types/pos';
+import { isSafeItemImageUrl } from '../../shared/itemImage';
 
 export const RECEIPT_PAPERS: ReceiptPaper[] = ['58mm', '80mm', 'a4'];
 
@@ -36,6 +37,11 @@ export interface PosReceiptProps {
   paperOverride?: boolean;
   branchName: string;
   cashierName: string;
+  businessName?: string;
+  businessAddress?: string;
+  businessPhone?: string;
+  businessEmail?: string;
+  businessLogoUrl?: string;
   /** Tenant tax number; the tax invoice heading only appears when it is set. */
   taxNumber?: string;
   footer?: string;
@@ -55,6 +61,11 @@ export const PosReceipt: React.FC<PosReceiptProps> = ({
   paperOverride = false,
   branchName,
   cashierName,
+  businessName = branchName,
+  businessAddress = '',
+  businessPhone = '',
+  businessEmail = '',
+  businessLogoUrl = '',
   taxNumber,
   footer,
   onPaperChange,
@@ -86,10 +97,19 @@ export const PosReceipt: React.FC<PosReceiptProps> = ({
     });
     const margin = isRoll ? 4 : 12;
     let cursor = margin + 4;
+    if (businessLogoUrl.startsWith('data:image/jpeg;base64,') && isSafeItemImageUrl(businessLogoUrl)) {
+      doc.addImage(businessLogoUrl, 'JPEG', margin, cursor - 3, 10, 10);
+      cursor += 9;
+    }
     doc.setFontSize(isRoll ? 9 : 14);
-    doc.text(branchName, margin, cursor);
+    doc.text(businessName, margin, cursor);
     cursor += 5;
     doc.setFontSize(isRoll ? 6 : 9);
+    for (const detail of [businessAddress, businessPhone, businessEmail].filter(Boolean)) {
+      const lines = doc.splitTextToSize(detail, PAPER_MM[paper] - margin * 2);
+      doc.text(lines, margin, cursor);
+      cursor += lines.length * 3.5;
+    }
     doc.text(`Receipt ${receipt.saleId}`, margin, cursor);
     cursor += 4;
     doc.text(`${formatDateTime(receipt.createdAt)}  |  ${cashierName}`, margin, cursor);
@@ -128,6 +148,15 @@ export const PosReceipt: React.FC<PosReceiptProps> = ({
       doc.setTextColor(180, 30, 30);
       doc.text(`REFUNDED: -${money(refund.amountMinor)}`, margin, y);
       doc.setTextColor(0, 0, 0);
+    }
+    if (taxNumber) {
+      y += 4;
+      doc.text(`Tax number: ${taxNumber}`, margin, y);
+    }
+    if (footer?.trim()) {
+      y += 4;
+      const footerLines = doc.splitTextToSize(footer.trim(), PAPER_MM[paper] - margin * 2);
+      doc.text(footerLines, margin, y);
     }
     doc.save(`receipt-${receipt.saleId.slice(0, 8)}-${paper}.pdf`);
   };
@@ -209,8 +238,14 @@ export const PosReceipt: React.FC<PosReceiptProps> = ({
       </div>
 
       <header className="border-b border-dashed border-slate-300 pb-2 text-center">
-        <img src="/icon.svg" alt="" width={24} height={24} className="mx-auto" />
-        <p className="mt-1 text-sm font-bold">{branchName}</p>
+        {businessLogoUrl && isSafeItemImageUrl(businessLogoUrl)
+          ? <img data-testid="receipt-business-logo" src={businessLogoUrl} alt="" width={56} height={40} className="mx-auto max-h-10 max-w-14 object-contain" />
+          : <img src="/icon.svg" alt="" width={24} height={24} className="mx-auto" />}
+        <p data-testid="receipt-business-name" className="mt-1 text-sm font-bold">{businessName}</p>
+        {businessAddress && <p data-testid="receipt-business-address" className="text-[10px] text-slate-600">{businessAddress}</p>}
+        {businessPhone && <p data-testid="receipt-business-phone" className="text-[10px] text-slate-600" dir="ltr">{businessPhone}</p>}
+        {businessEmail && <p data-testid="receipt-business-email" className="break-all text-[10px] text-slate-600">{businessEmail}</p>}
+        <p className="text-[10px] text-slate-600">{branchName}</p>
         {taxNumber ? (
           <>
             <p data-testid="receipt-tax-invoice" className="text-[10px] uppercase tracking-wide text-slate-500">
@@ -319,10 +354,11 @@ export const PosReceipt: React.FC<PosReceiptProps> = ({
           {footer && footer.trim() ? footer : t('app:pos.receiptFooter')}
         </p>
         <QRCodeSVG
-          value={receipt.saleId}
+          value={new URL(`/?receipt=${encodeURIComponent(receipt.saleId)}`, window.location.origin).toString()}
           size={paper === '58mm' ? 44 : 56}
           level="M"
-          aria-label={receipt.saleId}
+          aria-label={t('app:pos.scanReceiptToViewItems')}
+          data-testid="receipt-qr"
         />
       </div>
     </section>

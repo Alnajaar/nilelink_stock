@@ -54,7 +54,8 @@ must never fall back to the HTML app shell. SPA paths must return the app shell.
 
 Apply migrations in filename order, `0001_core.sql` through
 `0030_landing_default_copy_sync.sql`, `0031_free_capacity_write_reduction.sql`,
-`0032_cashier_role.sql`, `0033_inventory_categories.sql`. The full ordered list is:
+`0032_cashier_role.sql`, `0033_inventory_categories.sql`,
+`0034_supermarket_management.sql`, and `0035_pos_receipt_identity.sql`. The full ordered list is:
 
 ```text
 0001_core.sql
@@ -90,6 +91,8 @@ Apply migrations in filename order, `0001_core.sql` through
 0031_free_capacity_write_reduction.sql
 0032_cashier_role.sql
 0033_inventory_categories.sql
+0034_supermarket_management.sql
+0035_pos_receipt_identity.sql
 ```
 
 The release-route manifest in `docs/RELEASE-AUDIT.md` must match this list;

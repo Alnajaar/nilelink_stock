@@ -27,6 +27,10 @@ current implementation is local-build verified; signed owner-session acceptance,
 real customer/payment history integration and production D1 migration acceptance
 remain explicit release gates.
 
+`0035_pos_receipt_identity.sql` adds owner-configurable merchant identity and
+logo fields for customer receipts. QR receipt links serve a limited, read-only
+receipt view containing item lines and totals.
+
 The POS work is present in the `pos-supermarket-snapshot` branch. The earlier
 Phase 0 checks were narrower (63 tests, 64 POS browser tests) and left
 development-dependency advisories; those numbers are historical, not the current
@@ -116,7 +120,7 @@ implemented. Dynamic `:id` and `:token` segments below are placeholders.
 | Supermarket inventory scale | `GET/POST /api/inventory/categories`, `DELETE /api/inventory/categories/:id`, `/api/inventory/catalog/*` | Tenant-scoped; category changes require catalog permission, safe image validation and writable subscription status. POS catalog tiles receive the saved category colors and images. |
 | Super Admin | `GET /api/superadmin/audit`, `/analytics`, `/license-codes`, `/renewal-requests`, `/support-tickets`; `POST /api/superadmin/license-codes`, `/license-codes/:id/revoke`, `/renewal-requests/:id/resolve`, `/support-tickets/:id/reply`, `/support-tickets/:id/status` | Platform-admin-only. Some sensitive reads and support reply/status writes do not create audit records. |
 | Workforce | `/api/workforce/my-time`, `/clock`, `/overtime/request`, `/overtime/review`, `/time-entries`, `/time-entries/:id`, `/timesheets/approve`, `/payroll/export`, `/employees`, `/employees/:id`, `/employees/:id/pin`, `/employees/:id/verification`, `/invites`, `/invites/:id`, `/invites/:id/revoke`, `/invites/:id/regenerate`, `/verify-email` | Permission matrix distinguishes own time, team/employee management, approvals, export and owner-only payroll. Employee verification exposes limited data to owner/manager. |
-| POS | `POST /api/pos/pin-session`; `GET /api/pos/catalog`, `/settings`, `/registers`, `/register-sessions/:id/summary`; `PUT /api/pos/settings`; `POST /api/pos/registers`, `/registers/:id/open`, `/sales`, `/refunds`, `/manager-override`, `/cash-movements`, `/register-sessions/:id/close` | Stateless signed POS bearer token (no D1 session row), active employee, tenant/branch validation, per-operation role checks, open-register checks and sale idempotency. |
+| POS | `POST /api/pos/pin-session`; `GET /api/pos/catalog`, `/settings`, `/registers`, `/register-sessions/:id/summary`, `/receipt/:saleId`; `PUT /api/pos/settings`; `POST /api/pos/registers`, `/registers/:id/open`, `/sales`, `/refunds`, `/manager-override`, `/cash-movements`, `/register-sessions/:id/close` | POS writes and private reads require a signed POS bearer token, active employee, tenant/branch validation, per-operation role checks and an open register where required. `GET /receipt/:saleId` is a public, read-only capability URL intended for customer QR scans; it returns receipt lines and merchant details, not cashier or customer identifiers. |
 
 `POST /api/tenants/register` returns a retired-route response; new registration
 uses `/api/auth/register`. The local Express E2E routes require `E2E_MODE=1`.
@@ -168,10 +172,12 @@ not the SPA shell.
     "0031_free_capacity_write_reduction.sql",
     "0032_cashier_role.sql",
     "0033_inventory_categories.sql",
-    "0034_supermarket_management.sql"
+    "0034_supermarket_management.sql",
+    "0035_pos_receipt_identity.sql"
   ],
   "spa": [
     { "path": "/", "status": 200 },
+    { "path": "/?receipt=00000000-0000-4000-8000-000000000000", "status": 200 },
     { "path": "/?view=pos", "status": 200 },
     { "path": "/?view=stock", "status": 200 },
     { "path": "/?view=overview", "status": 200 },

@@ -6,6 +6,9 @@ require __DIR__ . '/../config/bootstrap.php';
 use NileLink\Config;
 use NileLink\Db\Health;
 use NileLink\Db\SqlScript;
+use NileLink\Http\Request;
+use NileLink\Security\HttpError;
+use NileLink\Security\SameOrigin;
 
 $failures = [];
 $assert = static function (bool $condition, string $label) use (&$failures): void {
@@ -123,6 +126,36 @@ putenv('ALLOW_INSECURE_AUTH');
 rmdir($tempDirectory);
 $assert($localBypass && !$productionBypass,
     'insecure auth bypass is local-only');
+
+putenv('APP_BASE_URL=https://store.example:8443');
+Config::load(__DIR__ . '/../config');
+$originalServer = $_SERVER;
+$allowsOrigin = static function (string $origin, string $fetchSite = 'same-origin') use (&$originalServer): bool {
+    $_SERVER = [
+        'REQUEST_METHOD' => 'POST',
+        'REQUEST_URI' => '/api/test',
+        'HTTP_ORIGIN' => $origin,
+        'HTTP_HOST' => 'attacker-controlled.example',
+        'HTTP_SEC_FETCH_SITE' => $fetchSite
+    ];
+    try {
+        SameOrigin::assert(Request::fromGlobals());
+        return true;
+    } catch (HttpError) {
+        return false;
+    } finally {
+        $_SERVER = $originalServer;
+    }
+};
+$assert($allowsOrigin('https://store.example:8443'),
+    'same-origin validation accepts the configured scheme, host and port');
+$assert(!$allowsOrigin('http://store.example:8443')
+    && !$allowsOrigin('https://store.example')
+    && !$allowsOrigin('https://attacker.example'),
+    'same-origin validation rejects mismatched scheme, port and host');
+$assert(!$allowsOrigin('https://store.example:8443', 'cross-site'),
+    'same-origin validation rejects cross-site fetch metadata');
+putenv('APP_BASE_URL');
 
 if ($failures !== []) {
     fwrite(STDERR, 'Hostinger H1 tests failed: ' . count($failures) . ' check(s).' . PHP_EOL);

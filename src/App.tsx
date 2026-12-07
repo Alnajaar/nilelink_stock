@@ -62,6 +62,7 @@ import { UpgradeModal } from './components/UpgradeModal';
 import { PlanScreen } from './components/PlanScreen';
 import { ForbiddenScreen } from './components/ForbiddenScreen';
 import { PosScreen } from './components/PosScreen';
+import { PublicReceiptPage } from './components/PublicReceiptPage';
 import {
   can,
   canAccessView,
@@ -111,7 +112,8 @@ export default function App() {
     return url.searchParams.get('reset-token') || url.searchParams.get('reset_token') || null;
   });
   const [googleClientId, setGoogleClientId] = useState<string | null>(null);
-  const [googleSignupData, setGoogleSignupData] = useState<{ email: string; name: string; googleId: string } | null>(null);
+  const [googleSignupData, setGoogleSignupData] = useState<{ email: string; name: string; googleCredential: string } | null>(null);
+  const [publicReceiptId] = useState(() => new URL(window.location.href).searchParams.get('receipt'));
 
   // Active Tab & Prefill
   const [currentTab, setCurrentTab] = useState<TabId>('take');
@@ -574,7 +576,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
     try {
       const result = await ApiService.signInWithGoogle(credential);
       if ('needsRegistration' in result && result.needsRegistration) {
-        setGoogleSignupData({ email: result.email, name: result.name, googleId: result.googleId });
+        setGoogleSignupData({ email: result.email, name: result.name, googleCredential: credential });
         setAppMode('landing');
         showToast(t('auth:completeRegistrationRequired'), 'ok');
         return;
@@ -1157,6 +1159,10 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
   const reorderCount = metrics.needToOrder;
 
   // Password Reset view (from email link)
+  if (publicReceiptId) {
+    return <PublicReceiptPage saleId={publicReceiptId} />;
+  }
+
   if (resetToken) {
     return (
       <ResetPassword
@@ -1444,7 +1450,10 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             tenantId={activeCafe.id}
             branchId={activeCafe.id}
             currency={activeCafe.currency || 'USD'}
-            onExit={() => selectTab('take')}
+            onExit={() => selectTab(defaultViewForBusinessType(
+              activeCafe.businessType,
+              currentUser.role
+            ) as TabId)}
             canCreateProduct={can(currentUser.role, 'stock.catalog')}
             onCreateProduct={openAddItemWithBarcode}
             onShowToast={showToast}

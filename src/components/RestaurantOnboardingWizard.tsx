@@ -42,7 +42,7 @@ interface RestaurantOnboardingWizardProps {
   plans: SubscriptionPlan[];
   onComplete: (tenant: CafeTenant, ownerUser: Employee) => void;
   defaultPlanId?: string;
-  initialGoogleData?: { email: string; name: string; googleId: string } | null;
+  initialGoogleData?: { email: string; name: string; googleCredential: string } | null;
 }
 
 const BUSINESS_PLAN_NAME_KEYS: Record<string, string> = {
@@ -217,7 +217,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
         city: city.trim() || undefined,
         businessType,
         planId: selectedPlanId,
-        googleId: initialGoogleData?.googleId,
+        googleCredential: initialGoogleData?.googleCredential,
         currency: currency === '$' ? 'USD' : currency === '€' ? 'EUR' : currency === '£' ? 'GBP' :
           currency === 'AED' ? 'AED' : currency === 'SAR' ? 'SAR' :
           currency === 'CAD $' ? 'CAD' : currency === 'AUD $' ? 'AUD' : 'USD'

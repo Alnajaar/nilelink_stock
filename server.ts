@@ -168,9 +168,13 @@ for (const file of migrationFiles) {
 
 // Ensure default demo tenant and owner account exist
 async function ensureSeedData() {
+  if (process.env.E2E_MODE !== '1') return;
+  const seedEmail = process.env.E2E_OWNER_EMAIL;
+  const seedPassword = process.env.E2E_OWNER_PASSWORD;
+  if (!seedEmail || !seedPassword) return;
   const userCountRow = sqlite.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number };
   if (userCountRow.count === 0) {
-    const creds = await hashPassword('Password123456!');
+    const creds = await hashPassword(seedPassword);
     const tenantId = 'nile-flagship';
     const userId = crypto.randomUUID();
     const employeeId = crypto.randomUUID();
@@ -179,15 +183,13 @@ async function ensureSeedData() {
 
     sqlite.prepare(`
       INSERT OR IGNORE INTO tenants (id, name, admin_email, plan_id, status, currency, timezone, created_at, paid_until, organization_id, is_multi_branch)
-      VALUES (?, 'Demo Specialty Roastery', 'dggash15@gmail.com', 'plan-pro', 'ACTIVE', 'USD', 'UTC', ?, ?, 'org-nile', 1)
-    `).run(tenantId, now, expiry);
+      VALUES (?, 'Demo Specialty Roastery', ?, 'plan-pro', 'ACTIVE', 'USD', 'UTC', ?, ?, 'org-nile', 1)
+    `).run(tenantId, seedEmail, now, expiry);
 
     sqlite.prepare(`
       INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, created_at, email_verified)
-      VALUES (?, 'dggash15@gmail.com', 'Business Owner', ?, ?, 'owner', ?, 1, ?, 1)
-    `).run(userId, creds.hash, creds.salt, tenantId, now);
-
-    console.log('[DB] Seeded default owner account: dggash15@gmail.com (Password: Password123456!)');
+      VALUES (?, ?, 'Business Owner', ?, ?, 'owner', ?, 1, ?, 1)
+    `).run(userId, seedEmail, creds.hash, creds.salt, tenantId, now);
   }
 }
 
@@ -197,11 +199,11 @@ const env = {
   DB: sqliteD1,
   // Local dev/E2E only: no Turnstile, mail provider or authenticator here.
   // Production workers never receive this binding.
-  ALLOW_INSECURE_AUTH: '1',
-  BOOTSTRAP_ADMIN_EMAIL: process.env.BOOTSTRAP_ADMIN_EMAIL || 'dggash15@gmail.com',
-  BOOTSTRAP_ADMIN_TOKEN: process.env.BOOTSTRAP_ADMIN_TOKEN || '7e957abb71340b01b688bcfab5b502186afb305f4afb1da2ef2886f682325f54',
-  SUPER_ADMIN_PIN: process.env.SUPER_ADMIN_PIN || '426850',
-  EMPLOYEE_PIN_PEPPER: process.env.EMPLOYEE_PIN_PEPPER || 'a3ff4533973133d422adffacb0c7dc73a2b900dafc4c2cc80f63bcbe4685b352',
+  ALLOW_INSECURE_AUTH: !isProd && process.env.ALLOW_INSECURE_AUTH === '1' ? '1' : undefined,
+  BOOTSTRAP_ADMIN_EMAIL: process.env.BOOTSTRAP_ADMIN_EMAIL,
+  BOOTSTRAP_ADMIN_TOKEN: process.env.BOOTSTRAP_ADMIN_TOKEN,
+  SUPER_ADMIN_PIN: process.env.SUPER_ADMIN_PIN,
+  EMPLOYEE_PIN_PEPPER: process.env.EMPLOYEE_PIN_PEPPER,
   TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY,
   TURNSTILE_SITE_KEY: process.env.TURNSTILE_SITE_KEY,
   RESEND_API_KEY: e2eMailCapture ? 'e2e-local-mail-capture' : process.env.RESEND_API_KEY,

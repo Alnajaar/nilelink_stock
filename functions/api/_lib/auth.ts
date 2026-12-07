@@ -48,7 +48,7 @@ interface RegisterBody extends LoginBody {
   turnstileToken?: unknown;
   currency?: unknown;
   timezone?: unknown;
-  googleId?: unknown;
+  googleCredential?: unknown;
   businessType?: unknown;
 }
 
@@ -383,8 +383,7 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       success: false,
       needsRegistration: true,
       email: googlePayload.email,
-      name: googlePayload.name,
-      googleId: googlePayload.sub
+      name: googlePayload.name
     });
   }
 
@@ -548,9 +547,20 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     const credentials = await hashPassword(password);
     const pinCredentials = await hashPassword(ownerPinValue);
     const pinLookupHash = await hmacSha256(env.EMPLOYEE_PIN_PEPPER, `${tenantId}:${ownerPinValue}`);
-    const googleId = typeof body.googleId === 'string' && body.googleId.length > 0 ? body.googleId : null;
-    // Google has already proven ownership of the address. Every other signup
-    // must verify by email; only an explicit local dev flag may skip that.
+    let googleId: string | null = null;
+    if (body.googleCredential !== undefined) {
+      if (typeof body.googleCredential !== 'string' || body.googleCredential.length > 8192) {
+        throw new HttpError(400, 'google_credential_invalid');
+      }
+      const { verifyGoogleIdToken } = await import('./google');
+      const googlePayload = await verifyGoogleIdToken(body.googleCredential, env);
+      if (googlePayload.email.toLowerCase() !== email) {
+        throw new HttpError(400, 'google_email_mismatch');
+      }
+      googleId = googlePayload.sub;
+    }
+    // Only a Google credential verified by this server can skip email
+    // verification. A client-supplied Google subject is never proof of identity.
     const mailConfigured = emailDeliveryConfigured(env);
     const verificationRequired = !googleId && (mailConfigured || !devAuthBypassEnabled(env));
     if (verificationRequired && !mailConfigured) {

@@ -24,6 +24,7 @@ import type {
   PosSalesHistoryFilters,
   PosSalesHistoryOptions,
   ReceiptPaper,
+  ReceiptSnapshot,
   ZReport
 } from '../types/pos';
 import { LocalizedError, errorCodeFromBody } from '../i18n/errors';
@@ -330,6 +331,11 @@ export interface PosSettings {
   receiptFooter: string;
   /** Shown on the receipt as the tax invoice number; empty hides the heading. */
   taxNumber: string;
+  receiptCompanyName: string;
+  receiptAddress: string;
+  receiptPhone: string;
+  receiptEmail: string;
+  receiptLogoUrl: string;
   /** Who last changed the settings and when, from the audit log. */
   lastChange?: { at: string; by: string; byId: string } | null;
 }
@@ -344,6 +350,24 @@ export interface PosSettingsUpdate {
   receiptPaper?: ReceiptPaper;
   receiptFooter?: string;
   taxNumber?: string;
+  receiptCompanyName?: string;
+  receiptAddress?: string;
+  receiptPhone?: string;
+  receiptEmail?: string;
+  receiptLogoUrl?: string;
+}
+
+export interface PublicPosReceipt {
+  receipt: ReceiptSnapshot;
+  business: {
+    name: string;
+    address: string;
+    phone: string;
+    email: string;
+    taxNumber: string;
+    footer: string;
+    logoUrl: string;
+  };
 }
 
 export interface PosSaleDetail {
@@ -643,6 +667,11 @@ export class ApiService {
     });
     const data = await this.readResponse<{ settings: PosSettings }>(response);
     return data.settings;
+  }
+
+  public static async getPublicPosReceipt(saleId: string): Promise<PublicPosReceipt> {
+    const response = await fetch(`${this.baseUrl}/pos/receipt/${encodeURIComponent(saleId)}`);
+    return this.readResponse<PublicPosReceipt>(response);
   }
 
   public static async getPosRegisterCashSummary(
@@ -1408,7 +1437,7 @@ export class ApiService {
   }
 
   public static async signInWithGoogle(credential: string): Promise<
-    SessionUser | { needsRegistration: true; email: string; name: string; googleId: string }
+    SessionUser | { needsRegistration: true; email: string; name: string }
   > {
     const response = await fetch(`${this.baseUrl}/auth/google`, {
       method: 'POST',
@@ -1418,10 +1447,10 @@ export class ApiService {
     });
     const data = await this.readResponse<
       { user: SessionUser; needsRegistration?: false } |
-      { needsRegistration: true; email: string; name: string; googleId: string }
+      { needsRegistration: true; email: string; name: string }
     >(response);
     if ('needsRegistration' in data && data.needsRegistration) {
-      return { needsRegistration: true, email: data.email, name: data.name, googleId: data.googleId };
+      return { needsRegistration: true, email: data.email, name: data.name };
     }
     return (data as { user: SessionUser }).user;
   }
@@ -1488,7 +1517,7 @@ export class ApiService {
 
   public static async saveInventoryCategory(
     tenantId: string,
-    category: Pick<StockCategory, 'name' | 'color'> & Partial<Pick<StockCategory, 'id' | 'nameAr' | 'imageUrl' | 'sortOrder'>>
+    category: Pick<StockCategory, 'name' | 'color'> & Partial<Pick<StockCategory, 'id' | 'nameAr' | 'imageUrl' | 'sortOrder'>> & { previousName?: string }
   ): Promise<StockCategory> {
     const response = await fetch(`${this.baseUrl}/inventory/categories`, {
       method: 'POST',
@@ -1715,7 +1744,7 @@ export class ApiService {
     businessType?: BusinessType;
     planId: string;
     currency?: string;
-    googleId?: string;
+    googleCredential?: string;
   }): Promise<{
     success: true;
     requiresVerification: boolean;

@@ -9,6 +9,7 @@ locales/.staging/
 *.log
 .env*
 !.env.example
+.dev.vars
 *.pid
 *.out
 *.sqlite

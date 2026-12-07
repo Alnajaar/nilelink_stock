@@ -62,6 +62,8 @@ export interface StockCategory {
   color: string;
   imageUrl?: string;
   sortOrder: number;
+  /** Category inferred from products until it is saved in the tenant category list. */
+  legacy?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

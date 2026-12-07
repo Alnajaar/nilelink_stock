@@ -1725,32 +1725,60 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
   if (!session) {
     return (
-      <div className="min-h-[70vh] grid place-items-center px-4">
-        <form onSubmit={signIn} className="w-full max-w-sm space-y-4 retail-card retail-card-link p-6 shadow-sm">
-          <div>
-            <p className="text-xs font-semibold uppercase text-slate-500">{t('app:pos.title')}</p>
-            <h1 className="mt-1 text-xl font-bold text-slate-900">{cafeName}</h1>
+      <div className="relative grid min-h-[calc(100dvh-7rem)] place-items-center overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 px-4 py-8">
+        <div aria-hidden="true" className="pointer-events-none absolute -start-24 top-0 h-72 w-72 rounded-full bg-amber-400/10 blur-3xl" />
+        <div aria-hidden="true" className="pointer-events-none absolute -end-24 bottom-0 h-80 w-80 rounded-full bg-cyan-400/10 blur-3xl" />
+        <div className="relative grid w-full max-w-5xl overflow-hidden rounded-[2rem] border border-white/10 bg-white shadow-2xl shadow-black/30 md:grid-cols-[1fr_0.9fr]">
+          <div className="hidden flex-col justify-between bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 p-10 text-white md:flex">
+            <div className="grid h-14 w-14 place-items-center rounded-2xl border border-white/10 bg-white/10 text-amber-300 shadow-lg shadow-black/20">
+              <ShoppingCart className="h-7 w-7" />
+            </div>
+            <div className="py-12">
+              <p className="text-xs font-bold uppercase tracking-[0.22em] text-amber-300">{t('app:pos.title')}</p>
+              <h1 className="mt-4 max-w-sm text-4xl font-black leading-tight">{cafeName}</h1>
+              <p className="mt-4 max-w-sm text-sm leading-6 text-slate-300">{t('app:pos.rolePinHint')}</p>
+            </div>
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
+              <Lock className="h-4 w-4 text-emerald-400" />
+              <span>{t('app:pos.pinLabel')}</span>
+            </div>
           </div>
-          <label className="block text-sm font-semibold text-slate-700" htmlFor="pos-pin">{t('app:pos.pinLabel')}</label>
-          {isSupermarket && (
-            <p data-testid="pos-role-pin-hint" className="-mt-2 text-xs text-slate-500">{t('app:pos.rolePinHint')}</p>
-          )}
-          <input
-            id="pos-pin"
-            data-testid="pos-pin-input"
-            type="password"
-            inputMode="numeric"
-            autoComplete="off"
-            value={pin}
-            onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
-            className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-center font-mono text-xl tracking-[0.4em]"
-            ref={scannerInputRef}
-          />
-          <button data-testid="pos-login-submit" disabled={isBusy || pin.length < 6} className="h-12 w-full rounded-xl bg-slate-900 font-semibold text-white disabled:opacity-50">
-            {isBusy ? t('app:pos.signingIn') : t('app:pos.signIn')}
-          </button>
-          {onExit && <button type="button" onClick={onExit} className="w-full py-2 text-sm text-slate-500">{t('app:pos.exit')}</button>}
-        </form>
+          <form onSubmit={signIn} className="w-full space-y-5 p-6 sm:p-10">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-amber-700">{t('app:pos.title')}</p>
+              <h1 className="mt-2 text-2xl font-black text-slate-950 md:text-3xl">{cafeName}</h1>
+              <p className="mt-2 text-sm text-slate-600">{t('app:pos.pinLabel')}</p>
+            </div>
+            {isSupermarket && (
+              <p data-testid="pos-role-pin-hint" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
+                {t('app:pos.rolePinHint')}
+              </p>
+            )}
+            <label className="block text-sm font-semibold text-slate-800" htmlFor="pos-pin">{t('app:pos.pinLabel')}</label>
+            <input
+              id="pos-pin"
+              data-testid="pos-pin-input"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              value={pin}
+              onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
+              className="h-14 w-full rounded-2xl border border-slate-300 bg-slate-50 px-3 text-center font-mono text-2xl tracking-[0.5em] text-slate-950 outline-none transition focus:border-amber-500 focus:bg-white focus:ring-4 focus:ring-amber-500/15"
+              ref={scannerInputRef}
+            />
+            {error && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            <button data-testid="pos-login-submit" disabled={isBusy || pin.length < 6} className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-slate-950 font-bold text-white shadow-lg shadow-slate-950/20 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">
+              <LogIn className="h-4 w-4" />
+              {isBusy ? t('app:pos.signingIn') : t('app:pos.signIn')}
+            </button>
+            {onExit && (
+              <button type="button" onClick={onExit} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950">
+                <ArrowLeft className="h-4 w-4" />
+                {t('app:pos.exit')}
+              </button>
+            )}
+          </form>
+        </div>
       </div>
     );
   }
@@ -2265,6 +2293,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               paperOverride={devicePaper !== null}
               branchName={cafeName}
               cashierName={session?.user.name ?? ''}
+              businessName={settings?.receiptCompanyName || cafeName}
+              businessAddress={settings?.receiptAddress ?? ''}
+              businessPhone={settings?.receiptPhone ?? ''}
+              businessEmail={settings?.receiptEmail ?? ''}
+              businessLogoUrl={settings?.receiptLogoUrl ?? ''}
               taxNumber={settings?.taxNumber ?? ''}
               footer={settings?.receiptFooter ?? ''}
               onPaperChange={setReceiptPaper}
@@ -2589,8 +2622,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
       {/* Refund modal */}
       {isRefundOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/60 p-4">
-          <section role="dialog" aria-modal="true" aria-labelledby="pos-refund-title" className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-slate-950/60 p-2 sm:items-center sm:p-4">
+          <section role="dialog" aria-modal="true" aria-labelledby="pos-refund-title" className="my-auto max-h-[calc(100dvh-1rem)] w-full max-w-md space-y-4 overflow-y-auto overscroll-contain rounded-2xl bg-white p-4 shadow-xl sm:max-h-[min(90dvh,800px)] sm:p-5">
             <div className="flex items-center justify-between gap-2">
               <h2 id="pos-refund-title" className="text-lg font-bold text-slate-900">{t('app:pos.refund')}</h2>
               <button type="button" onClick={() => setIsRefundOpen(false)} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-slate-100"><X className="h-4 w-4" /></button>

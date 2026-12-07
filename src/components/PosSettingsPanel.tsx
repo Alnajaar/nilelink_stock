@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronLeft, Percent, ReceiptText, Save, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronLeft, Image as ImageIcon, Percent, ReceiptText, Save, ShieldCheck, Upload, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nProvider';
 import { LocalizedError } from '../i18n/errors';
 import { formatMinorAmount, parseMinorAmount, parsePercentToBps } from '../../shared/posMath';
+import { isSafeItemImageUrl } from '../../shared/itemImage';
+import { createItemImage, ItemImageError } from '../services/itemImage';
 import type { PosSettings, PosSettingsUpdate } from '../services/apiService';
 import { RECEIPT_PAPERS, receiptPaperLabel } from './PosReceipt';
 
@@ -21,6 +23,11 @@ interface FormState {
   receiptPaper: PosSettings['receiptPaper'];
   receiptFooter: string;
   taxNumber: string;
+  receiptCompanyName: string;
+  receiptAddress: string;
+  receiptPhone: string;
+  receiptEmail: string;
+  receiptLogoUrl: string;
 }
 
 /** 1_250 -> "12.5", 1_000 -> "10". Basis points, not money. */
@@ -39,7 +46,12 @@ function formFromSettings(settings: PosSettings): FormState {
     allowNegativeStock: settings.allowNegativeStock === true,
     receiptPaper: settings.receiptPaper,
     receiptFooter: settings.receiptFooter ?? '',
-    taxNumber: settings.taxNumber ?? ''
+    taxNumber: settings.taxNumber ?? '',
+    receiptCompanyName: settings.receiptCompanyName ?? '',
+    receiptAddress: settings.receiptAddress ?? '',
+    receiptPhone: settings.receiptPhone ?? '',
+    receiptEmail: settings.receiptEmail ?? '',
+    receiptLogoUrl: settings.receiptLogoUrl ?? ''
   };
 }
 
@@ -91,7 +103,9 @@ export const PosSettingsPanel: React.FC<PosSettingsPanelProps> = ({
   const [errors, setErrors] = useState<Partial<Record<FieldError | 'form', string>>>({});
   const [saving, setSaving] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [logoError, setLogoError] = useState('');
   const closeRef = useRef<HTMLButtonElement>(null);
+  const logoFileRef = useRef<HTMLInputElement | null>(null);
 
   const saved = useMemo(() => formFromSettings(settings), [settings]);
   const dirty = useMemo(
@@ -103,6 +117,7 @@ export const PosSettingsPanel: React.FC<PosSettingsPanelProps> = ({
     if (!open) return;
     setForm(saved);
     setErrors({});
+    setLogoError('');
     setConfirmDiscard(false);
     closeRef.current?.focus();
   }, [open, saved]);
@@ -146,6 +161,20 @@ export const PosSettingsPanel: React.FC<PosSettingsPanelProps> = ({
     });
   };
 
+  const handleLogoFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const receiptLogoUrl = await createItemImage(file);
+      update('receiptLogoUrl', receiptLogoUrl);
+      setLogoError('');
+    } catch (error) {
+      const code = error instanceof ItemImageError ? error.code : 'process';
+      setLogoError(t(`sales:addItem.error.image${code.charAt(0).toUpperCase()}${code.slice(1)}`));
+    }
+  };
+
   const submit = async (): Promise<void> => {
     if (!canEdit || saving) return;
     const found = validate(form);
@@ -163,7 +192,12 @@ export const PosSettingsPanel: React.FC<PosSettingsPanelProps> = ({
         allowNegativeStock: form.allowNegativeStock,
         receiptPaper: form.receiptPaper,
         receiptFooter: form.receiptFooter.trim(),
-        taxNumber: form.taxNumber.trim()
+        taxNumber: form.taxNumber.trim(),
+        receiptCompanyName: form.receiptCompanyName.trim(),
+        receiptAddress: form.receiptAddress.trim(),
+        receiptPhone: form.receiptPhone.trim(),
+        receiptEmail: form.receiptEmail.trim(),
+        receiptLogoUrl: form.receiptLogoUrl
       });
       setSaving(false);
       onClose();
@@ -369,6 +403,97 @@ export const PosSettingsPanel: React.FC<PosSettingsPanelProps> = ({
                 })}
               </div>
               {errorText('receiptPaper')}
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-slate-700">{t('app:pos.receiptBusinessDetails')}</p>
+              <p className="mt-1 text-xs text-slate-500">{t('app:pos.receiptBusinessDetailsHint')}</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <label className="block text-sm font-semibold text-slate-700">
+                  {t('app:pos.receiptBusinessName')}
+                  <input
+                    data-testid="settings-receipt-business-name"
+                    value={form.receiptCompanyName}
+                    readOnly={!canEdit}
+                    maxLength={120}
+                    onChange={event => update('receiptCompanyName', event.target.value)}
+                    className={`mt-1 ${fieldClass(false)}`}
+                  />
+                </label>
+                <label className="block text-sm font-semibold text-slate-700">
+                  {t('app:pos.receiptPhone')}
+                  <input
+                    data-testid="settings-receipt-phone"
+                    value={form.receiptPhone}
+                    readOnly={!canEdit}
+                    maxLength={40}
+                    onChange={event => update('receiptPhone', event.target.value)}
+                    className={`mt-1 ${fieldClass(false)}`}
+                  />
+                </label>
+                <label className="block text-sm font-semibold text-slate-700 sm:col-span-2">
+                  {t('app:pos.receiptAddress')}
+                  <textarea
+                    data-testid="settings-receipt-address"
+                    value={form.receiptAddress}
+                    readOnly={!canEdit}
+                    maxLength={240}
+                    rows={2}
+                    onChange={event => update('receiptAddress', event.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-slate-800"
+                  />
+                </label>
+                <label className="block text-sm font-semibold text-slate-700 sm:col-span-2">
+                  {t('app:pos.receiptEmail')}
+                  <input
+                    data-testid="settings-receipt-email"
+                    type="email"
+                    value={form.receiptEmail}
+                    readOnly={!canEdit}
+                    maxLength={254}
+                    onChange={event => update('receiptEmail', event.target.value)}
+                    className={`mt-1 ${fieldClass(false)}`}
+                  />
+                </label>
+              </div>
+              <div className="mt-3">
+                <span className="text-sm font-semibold text-slate-700">{t('app:pos.receiptLogo')}</span>
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <div className="grid h-14 w-14 place-items-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 text-slate-400">
+                    {form.receiptLogoUrl && isSafeItemImageUrl(form.receiptLogoUrl)
+                      ? <img data-testid="settings-receipt-logo-preview" src={form.receiptLogoUrl} alt="" className="h-full w-full object-contain" />
+                      : <ImageIcon className="h-5 w-5" />}
+                  </div>
+                  <input
+                    ref={logoFileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+                    data-testid="settings-receipt-logo-file"
+                    className="hidden"
+                    disabled={!canEdit}
+                    onChange={event => void handleLogoFile(event)}
+                  />
+                  <button
+                    type="button"
+                    data-testid="settings-receipt-logo-upload"
+                    disabled={!canEdit}
+                    onClick={() => logoFileRef.current?.click()}
+                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700 disabled:opacity-50"
+                  >
+                    <Upload className="h-4 w-4" />{t('app:pos.receiptLogoUpload')}
+                  </button>
+                  {form.receiptLogoUrl && (
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => update('receiptLogoUrl', '')}
+                      className="h-10 rounded-xl px-2 text-sm font-semibold text-red-600 disabled:opacity-50"
+                    >
+                      {t('app:pos.receiptLogoRemove')}
+                    </button>
+                  )}
+                </div>
+                {logoError && <p role="alert" className="mt-1 text-xs text-red-700">{logoError}</p>}
+              </div>
             </div>
             <div>
               <label htmlFor="pos-settings-footer" className="text-sm font-semibold text-slate-700">

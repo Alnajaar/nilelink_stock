@@ -332,18 +332,19 @@ for (const role of ROLES) {
         for (const view of viewsFor(role.id)) {
           const issues: string[] = [];
           const screenshot = join(ARTIFACT_DIR, `${role.id}-${language.id}-${viewport.id}-${view}.png`);
+          const expectedDir = language.id === 'ar' ? 'rtl' : 'ltr';
 
           const url = role.id === 'platform_admin'
             ? `/?mode=superadmin&view=${view}`
             : `/?view=${view}`;
 
           await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+          await expect(page.locator('html')).toHaveAttribute('dir', expectedDir);
+          await expect(page.locator('html')).toHaveAttribute('lang', language.id);
           await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
-          await page.waitForTimeout(400);
 
           const audit = await auditPage(page);
 
-          const expectedDir = language.id === 'ar' ? 'rtl' : 'ltr';
           if (audit.dir !== expectedDir) {
             issues.push(`document dir is "${audit.dir}", expected "${expectedDir}"`);
           }

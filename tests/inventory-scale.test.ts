@@ -66,12 +66,6 @@ test('supermarket inventory catalog search, scan lookup, bulk edit and reports a
     );
     assert.equal(crossTenantCategories.status, 403);
 
-    const categoryDelete = await backend.call(
-      `/api/inventory/categories/${createdCategory.id}?tenantId=${POS_TENANT_ID}`,
-      { method: 'DELETE', headers: headers() }
-    );
-    assert.equal(categoryDelete.status, 200);
-
     backend.sqlite.prepare(
       `INSERT INTO inventory_items (tenant_id, id, name, current_stock, data_json, updated_at)
        VALUES (?, ?, ?, ?, ?, ?)`
@@ -85,7 +79,7 @@ test('supermarket inventory catalog search, scan lookup, bulk edit and reports a
         nameAr: 'حليب كامل الدسم',
         sku: 'AR-MILK-01',
         barcode: '6900000099999',
-        category: 'Dairy',
+        category: 'Fresh Produce',
         unit: 'bottle',
         sellPriceMinor: 425,
         costMinor: 180,
@@ -96,6 +90,33 @@ test('supermarket inventory catalog search, scan lookup, bulk edit and reports a
       }),
       timestamp
     );
+
+    const categoryRename = await backend.call(
+      `/api/inventory/categories/${createdCategory.id}?tenantId=${POS_TENANT_ID}`,
+      {
+        method: 'PUT',
+        headers: { ...headers(), 'content-type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: POS_TENANT_ID,
+          id: createdCategory.id,
+          previousName: 'Fresh Produce',
+          name: 'Produce & Greens',
+          color: '#16A34A',
+          sortOrder: 2
+        })
+      }
+    );
+    assert.equal(categoryRename.status, 200, await categoryRename.clone().text());
+    const renamedItem = backend.sqlite.prepare(
+      'SELECT data_json AS dataJson FROM inventory_items WHERE tenant_id = ? AND id = ?'
+    ).get(POS_TENANT_ID, 'arabic-milk-01') as { dataJson: string };
+    assert.equal((JSON.parse(renamedItem.dataJson) as { category: string }).category, 'Produce & Greens');
+
+    const categoryDelete = await backend.call(
+      `/api/inventory/categories/${createdCategory.id}?tenantId=${POS_TENANT_ID}`,
+      { method: 'DELETE', headers: headers() }
+    );
+    assert.equal(categoryDelete.status, 200);
 
     const searchResponse = await backend.call(
       `/api/inventory/catalog/search?tenantId=${POS_TENANT_ID}&q=${encodeURIComponent('حليب')}`,
