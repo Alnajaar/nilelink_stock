@@ -94,10 +94,15 @@ for (const scenario of SCENARIOS) {
     await page.goto(`${origin}/pos`, { waitUntil: 'domcontentloaded' });
     await page.getByLabel(scenario.pinLabel).waitFor();
     await page.getByLabel(scenario.pinLabel).fill(CASHIER_PIN);
-    await page.getByRole('button', { name: scenario.signIn }).click();
+    const manualSignIn = page.getByRole('button', { name: scenario.signIn });
+    if (await manualSignIn.isVisible().catch(() => false) && await manualSignIn.isEnabled().catch(() => false)) {
+      await manualSignIn.click().catch(() => undefined);
+    }
     await page.getByRole('button', { name: /Citrus Juice/ }).waitFor();
 
-    const drinks = page.locator('[data-testid="pos-category"][data-category="Drinks"]');
+    const drinks = scenario.viewport.width >= 768
+      ? page.locator('[data-testid="pos-category-rail"][data-category="Drinks"]')
+      : page.locator('[data-testid="pos-category"][data-category="Drinks"]');
     await expect(drinks).toBeVisible();
     await expect(drinks.locator('img')).toBeVisible();
     expect(await drinks.evaluate(element => getComputedStyle(element).borderColor)).toBe(
@@ -109,7 +114,10 @@ for (const scenario of SCENARIOS) {
     expect(await drinks.evaluate(element => (element as HTMLElement).style.backgroundColor)).toBe(
       'rgb(124, 58, 237)'
     );
-    await expect(page.locator('[data-testid="pos-category"][data-category="Bakery"]')).toBeVisible();
+    const bakery = scenario.viewport.width >= 768
+      ? page.locator('[data-testid="pos-category-rail"][data-category="Bakery"]')
+      : page.locator('[data-testid="pos-category"][data-category="Bakery"]');
+    await expect(bakery).toBeVisible();
     await page.screenshot({
       path: `test-results/category-${scenario.id}-pos.png`,
       fullPage: false

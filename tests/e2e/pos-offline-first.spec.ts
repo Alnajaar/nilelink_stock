@@ -53,7 +53,10 @@ async function openPos(
   await page.goto(`${origin}/pos`, { waitUntil: 'domcontentloaded' });
   await page.getByLabel(language.pinLabel).waitFor();
   await page.getByLabel(language.pinLabel).fill(CASHIER_PIN);
-  await page.getByRole('button', { name: language.signIn }).click();
+  const manualSignIn = page.getByRole('button', { name: language.signIn });
+  if (await manualSignIn.isVisible().catch(() => false) && await manualSignIn.isEnabled().catch(() => false)) {
+    await manualSignIn.click().catch(() => undefined);
+  }
   await page.getByRole('button', { name: /Citrus Juice/ }).waitFor();
 }
 
@@ -194,7 +197,10 @@ for (const language of LANGUAGES) {
 
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.getByLabel(language.pinLabel).fill(CASHIER_PIN);
-      await page.getByRole('button', { name: language.signIn }).click();
+      const manualSignIn = page.getByRole('button', { name: language.signIn });
+      if (await manualSignIn.isVisible().catch(() => false) && await manualSignIn.isEnabled().catch(() => false)) {
+        await manualSignIn.click().catch(() => undefined);
+      }
       await page.getByTestId('pos-held-carts').waitFor();
       await expect(page.getByTestId('recall-held')).toHaveCount(1);
 

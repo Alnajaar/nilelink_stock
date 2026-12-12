@@ -86,7 +86,10 @@ async function recordCashSale(
   await page.goto(`${origin}/pos`, { waitUntil: 'domcontentloaded' });
   await page.getByLabel(language.pinLabel).waitFor();
   await page.getByLabel(language.pinLabel).fill(CASHIER_PIN);
-  await page.getByRole('button', { name: language.signIn }).click();
+  const manualSignIn = page.getByRole('button', { name: language.signIn });
+  if (await manualSignIn.isVisible().catch(() => false) && await manualSignIn.isEnabled().catch(() => false)) {
+    await manualSignIn.click().catch(() => undefined);
+  }
   await page.getByRole('button', { name: /Citrus Juice/ }).waitFor();
 
   await page.getByRole('button', { name: /Citrus Juice/ }).click();

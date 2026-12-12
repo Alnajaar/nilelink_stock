@@ -37,7 +37,10 @@ test('POS auto-prints only a new online sale when the owner preference is on', a
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${origin}/pos`, { waitUntil: 'domcontentloaded' });
   await page.getByLabel(CASHIER_PIN_LABEL).fill(OWNER_PIN);
-  await page.getByRole('button', { name: SIGN_IN }).click();
+  const manualSignIn = page.getByRole('button', { name: SIGN_IN });
+  if (await manualSignIn.isVisible().catch(() => false) && await manualSignIn.isEnabled().catch(() => false)) {
+    await manualSignIn.click().catch(() => undefined);
+  }
   await page.getByRole('button', { name: /Citrus Juice/ }).waitFor();
 
   await page.getByTestId('open-pos-settings').click();

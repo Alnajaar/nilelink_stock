@@ -110,7 +110,10 @@ async function recordCustomerSale(
   await page.goto(`${origin}/pos`, { waitUntil: 'domcontentloaded' });
   await page.getByLabel(language.pinLabel).waitFor();
   await page.getByLabel(language.pinLabel).fill(CASHIER_PIN);
-  await page.getByRole('button', { name: language.signIn }).click();
+  const manualSignIn = page.getByRole('button', { name: language.signIn });
+  if (await manualSignIn.isVisible().catch(() => false) && await manualSignIn.isEnabled().catch(() => false)) {
+    await manualSignIn.click().catch(() => undefined);
+  }
   await page.getByRole('button', { name: /Citrus Juice/ }).waitFor();
 
   await page.getByRole('button', { name: /Citrus Juice/ }).click();
@@ -166,7 +169,10 @@ for (const language of LANGUAGES) {
       await page.getByTestId('sales-history-detail-refund').click();
       await page.getByLabel(language.pinLabel).waitFor();
       await page.getByLabel(language.pinLabel).fill(CASHIER_PIN);
-      await page.getByRole('button', { name: language.signIn }).click();
+      const manualSignIn = page.getByRole('button', { name: language.signIn });
+      if (await manualSignIn.isVisible().catch(() => false) && await manualSignIn.isEnabled().catch(() => false)) {
+        await manualSignIn.click().catch(() => undefined);
+      }
       await expect(page.getByTestId('refund-manager-pin')).toBeVisible();
       await page.getByLabel(language.refundReason).fill('Browser refund verification');
       await page.locator('[role="dialog"] input[type="number"]').first().fill('1');

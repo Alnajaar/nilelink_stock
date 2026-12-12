@@ -279,6 +279,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [clearCartConfirm, setClearCartConfirm] = useState(false);
   const [customer, setCustomer] = useState('');
   const [heldSales, setHeldSales] = useState<HeldSale[]>([]);
   const [unknownBarcode, setUnknownBarcode] = useState('');
@@ -978,13 +979,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     }
   };
 
-  const signIn = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!/^\d{6,8}$/.test(pin)) return;
+  const signIn = async (event?: React.FormEvent, pinOverride?: string) => {
+    event?.preventDefault();
+    const candidate = pinOverride ?? pin;
+    if (!/^\d{6,8}$/.test(candidate)) return;
     setIsBusy(true);
     setError('');
     try {
-      const activeSession = await ApiService.createPosSession({ tenantId, branchId, pin });
+      const activeSession = await ApiService.createPosSession({ tenantId, branchId, pin: candidate });
       setSession(activeSession);
       onSessionRoleChange?.(activeSession.user.role);
       setPin('');
@@ -1788,21 +1790,62 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                 {t('app:pos.rolePinHint')}
             </p>
             <label className="block text-sm font-semibold text-slate-800 dark:text-slate-100" htmlFor="pos-pin">{t('app:pos.pinLabel')}</label>
-            <input
-              id="pos-pin"
-              data-testid="pos-pin-input"
-              type="password"
-              inputMode="numeric"
-              autoComplete="off"
-              dir="ltr"
-              aria-describedby={error ? 'pos-pin-error' : undefined}
-              value={pin}
-              onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
-              className="h-14 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-center font-mono text-2xl tracking-[0.5em] text-slate-950 outline-none transition focus:border-amber-500 focus:bg-white focus:ring-4 focus:ring-amber-500/15 dark:border-slate-600 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-800"
-              ref={scannerInputRef}
-            />
+            <div className="space-y-3" dir="ltr">
+              <input
+                id="pos-pin"
+                data-testid="pos-pin-input"
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                dir="ltr"
+                aria-describedby={error ? 'pos-pin-error' : undefined}
+                value={pin}
+                onChange={event => {
+                  const next = event.target.value.replace(/\D/g, '').slice(0, 8);
+                  setPin(next);
+                  if (next.length === 6 || next.length === 8) void signIn(undefined, next);
+                }}
+                className="h-14 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-center font-mono text-2xl tracking-[0.5em] text-slate-950 outline-none transition focus:border-amber-500 focus:bg-white focus:ring-4 focus:ring-amber-500/15 dark:border-slate-600 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-800"
+                ref={scannerInputRef}
+              />
+              <fieldset className="grid grid-cols-3 gap-2 border-0 p-0 m-0">
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(digit => (
+                  <button
+                    key={digit}
+                    type="button"
+                    disabled={isBusy || pin.length >= 8}
+                    onClick={() => {
+                      const next = `${pin}${digit}`.slice(0, 8);
+                      setPin(next);
+                      if (next.length === 6 || next.length === 8) void signIn(undefined, next);
+                    }}
+                    className="h-16 rounded-xl border border-slate-300 bg-white text-xl font-bold text-slate-900 shadow-sm active:scale-[0.98] disabled:opacity-50"
+                  >
+                    {digit}
+                  </button>
+                ))}
+                <button type="button" disabled={isBusy || pin.length === 0} onClick={() => setPin('')} className="h-16 rounded-xl border border-slate-300 bg-slate-100 text-sm font-bold text-slate-700 active:scale-[0.98]">
+                  {t('common:clear')}
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy || pin.length >= 8}
+                  onClick={() => {
+                    const next = `${pin}0`.slice(0, 8);
+                    setPin(next);
+                    if (next.length === 6 || next.length === 8) void signIn(undefined, next);
+                  }}
+                  className="h-16 rounded-xl border border-slate-300 bg-white text-xl font-bold text-slate-900 shadow-sm active:scale-[0.98]"
+                >
+                  0
+                </button>
+                <button type="button" disabled={isBusy || pin.length === 0} onClick={() => setPin(pin.slice(0, -1))} className="h-16 rounded-xl border border-slate-300 bg-slate-100 text-sm font-bold text-slate-700 active:scale-[0.98]" aria-label={t('app:pos.backspace')}>
+                  <span aria-hidden="true">&larr;</span>
+                </button>
+              </fieldset>
+            </div>
             {error && <p id="pos-pin-error" role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{error}</p>}
-            <button data-testid="pos-login-submit" disabled={isBusy || pin.length < 6} className="retail-primary flex h-14 w-full items-center justify-center gap-2 rounded-xl font-bold shadow-sm transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50">
+            <button type="submit" data-testid="pos-login-submit" disabled={isBusy || pin.length < 6} className="retail-primary flex h-14 w-full items-center justify-center gap-2 rounded-xl font-bold shadow-sm transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50">
               <LogIn className="h-4 w-4" />
               {isBusy ? t('app:pos.signingIn') : t('app:pos.signIn')}
             </button>
@@ -1933,9 +1976,48 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         </div>
       </header>
 
-      <div className="grid gap-0 md:grid-cols-[minmax(0,1fr)_420px] md:pb-0 pb-[56vh]">
-        {/* LEFT: search + catalog */}
-        <section className="space-y-3 p-4 sm:p-5">
+      <div className="grid gap-0 pb-[56vh] md:h-[calc(100dvh-69px)] md:grid-cols-[220px_minmax(0,1fr)_420px] md:overflow-hidden md:pb-0">
+        {/* LEFT: category rail */}
+        <aside className="hidden overflow-y-auto border-s-0 border-e border-slate-200 bg-white p-3 md:block" aria-label={t('app:pos.allCategories')}>
+          <div className="mb-3 px-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">{t('app:pos.allCategories')}</div>
+          <div className="space-y-2">
+            <button
+              type="button"
+              aria-pressed={activeCategory === null}
+              onClick={() => setActiveCategory(null)}
+              className={`flex min-h-12 w-full items-center gap-2 rounded-xl border px-3 text-xs font-bold ${activeCategory === null ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}
+            >
+              <span className="min-w-0 flex-1 text-start">{t('app:pos.allCategories')}</span>
+              <span className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${activeCategory === null ? 'bg-white/15' : 'bg-slate-100 text-slate-600'}`}>{catalog.length}</span>
+            </button>
+            {Array.from(categoryCounts.keys()).map(cat => {
+              const meta = categoryMeta.get(cat);
+              const color = meta?.color;
+              const active = activeCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  data-testid="pos-category-rail"
+                  data-category={cat}
+                  aria-pressed={active}
+                  onClick={() => setActiveCategory(cat)}
+                  style={active
+                    ? { backgroundColor: color || '#0F172A', color: categoryForeground(color), borderColor: color || '#0F172A' }
+                    : { backgroundColor: color ? `color-mix(in srgb, ${color} 12%, white)` : '#F8FAFC', borderColor: color || '#E2E8F0' }}
+                  className="flex min-h-12 w-full items-center gap-2 rounded-xl border px-3 text-xs font-semibold"
+                >
+                  {meta?.imageUrl && isSafeItemImageUrl(meta.imageUrl) && <img src={meta.imageUrl} alt="" className="h-7 w-7 shrink-0 rounded-lg object-cover" />}
+                  <span className="min-w-0 flex-1 truncate text-start">{translateCategory(t, cat)}</span>
+                  <span className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${active ? 'bg-black/10' : 'bg-white/75 text-slate-600'}`}>{categoryCounts.get(cat)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* CENTER: search + catalog */}
+        <section className="min-w-0 space-y-3 overflow-y-auto p-4 sm:p-5">
           <div className="relative">
             <ScanLine className="absolute left-3 top-3 h-5 w-5 text-amber-600" />
             <input
@@ -1949,7 +2031,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               className="pos-search h-12 w-full rounded-xl border border-slate-300 bg-white ps-11 pe-3 text-base focus:border-slate-700"
             />
           </div>
-          <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label={t('app:pos.allCategories')}>
+          <div className="flex gap-2 overflow-x-auto pb-1 md:hidden" role="group" aria-label={t('app:pos.allCategories')}>
             <button
               type="button"
               aria-pressed={activeCategory === null}
@@ -2089,7 +2171,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         </section>
 
         {/* RIGHT: cart + actions */}
-        <aside className="border-l border-slate-200 bg-white p-4 sm:p-5 flex flex-col h-full md:static md:h-auto md:border-l md:rounded-xl md:shadow-sm">
+        <aside className="flex h-full flex-col overflow-hidden border-s border-slate-200 bg-white p-4 sm:p-5 md:h-full md:border-s md:rounded-none md:shadow-none">
           <div className="flex items-center justify-between mb-2">
             <h2 className="text-lg font-bold text-slate-900">{t('app:pos.currentTicket')}</h2>
             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
@@ -2216,9 +2298,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   <ShoppingCart className="h-5 w-5" />{t('app:pos.charge')}
                 </button>
               </div>
-              <button type="button" onClick={() => void holdSale()} data-testid="hold-cart" className="w-full h-11 rounded-xl border border-slate-300 flex items-center justify-center gap-2 text-sm font-semibold text-slate-700">
-                <FolderKanban className="h-4 w-4" /> {t('app:pos.hold')}
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => void holdSale()} data-testid="hold-cart" className="h-11 rounded-xl border border-slate-300 flex items-center justify-center gap-2 text-sm font-semibold text-slate-700">
+                  <FolderKanban className="h-4 w-4" /> {t('app:pos.hold')}
+                </button>
+                <button type="button" onClick={() => setClearCartConfirm(true)} data-testid="clear-cart" className="h-11 rounded-xl border border-red-200 text-red-700 flex items-center justify-center gap-2 text-sm font-semibold hover:bg-red-50">
+                  <Trash2 className="h-4 w-4" /> {t('app:pos.clearCart')}
+                </button>
+              </div>
             </div>
           )}
 
@@ -2355,6 +2442,32 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           )}
         </aside>
       </div>
+
+      {/* Clear-cart confirmation */}
+      {clearCartConfirm && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/60 p-4">
+          <section role="dialog" aria-modal="true" aria-labelledby="clear-cart-title" className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+            <h2 id="clear-cart-title" className="text-lg font-bold text-slate-900">{t('app:pos.clearCart')}</h2>
+            <p className="mt-2 text-sm text-slate-600">{t('app:pos.clearCartConfirm')}</p>
+            <div className="mt-5 flex gap-2">
+              <button type="button" onClick={() => setClearCartConfirm(false)} className="h-12 flex-1 rounded-xl border border-slate-300 font-semibold">{t('app:pos.cancel')}</button>
+              <button
+                type="button"
+                data-testid="confirm-clear-cart"
+                onClick={() => {
+                  setCart([]);
+                  setCartDiscount(null);
+                  setVoidedLines([]);
+                  setClearCartConfirm(false);
+                }}
+                className="h-12 flex-1 rounded-xl bg-red-600 font-bold text-white"
+              >
+                {t('app:pos.clearCart')}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* Cart discount modal */}
       {discountDraft && (
@@ -2574,8 +2687,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         </div>
       )}
       {isPaymentOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/60 p-4">
-          <section role="dialog" aria-modal="true" aria-labelledby="pos-payment-title" className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl">
+        <div className="fixed inset-0 z-50 grid place-items-stretch bg-slate-950/60 p-0 sm:place-items-center sm:p-4">
+          <section role="dialog" aria-modal="true" aria-labelledby="pos-payment-title" className="flex h-full w-full flex-col overflow-y-auto bg-white p-5 shadow-xl sm:max-w-lg sm:rounded-2xl sm:max-h-[calc(100dvh-2rem)]">
             <div className="flex items-center justify-between gap-2">
               <h2 id="pos-payment-title" className="text-lg font-bold text-slate-900">{t('app:pos.checkoutTitle')}</h2>
               <button type="button" title={t('app:pos.cancel')} onClick={() => setIsPaymentOpen(false)} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-slate-100"><X className="h-4 w-4" /></button>
@@ -2596,19 +2709,28 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             <div className="space-y-3">
               {paymentLines.map((line, index) => (
                 <div key={line.id} className="grid grid-cols-[minmax(0,1fr)_120px_40px] gap-2">
-                  <select
-                    aria-label={t('app:pos.paymentMethod')}
-                    value={line.method}
-                    onChange={event => setPaymentLines(current => current.map(payment => payment.id === line.id
-                      ? { ...payment, method: event.target.value as PaymentMethod }
-                      : payment))}
-                    className="h-11 min-w-0 rounded-xl border border-slate-300 px-2 text-sm"
-                  >
-                    <option value="cash">{t('app:pos.cash')}</option>
-                    <option value="card">{t('app:pos.card')}</option>
-                    <option value="other">{t('app:pos.other')}</option>
-                    <option value="store_credit">{t('app:pos.storeCredit')}</option>
-                  </select>
+                  <div className="col-span-full grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('app:pos.paymentMethod')}>
+                    {([
+                      ['cash', 'pos.cash', DollarSign],
+                      ['card', 'pos.card', CreditCard],
+                      ['other', 'pos.other', Wallet],
+                      ['store_credit', 'pos.storeCredit', ShieldAlert]
+                    ] as const).map(([method, labelKey, Icon]) => (
+                      <button
+                        key={method}
+                        type="button"
+                        role="radio"
+                        aria-checked={line.method === method}
+                        onClick={() => setPaymentLines(current => current.map(payment => payment.id === line.id
+                          ? { ...payment, method: method as PaymentMethod }
+                          : payment))}
+                        className={`flex min-h-14 items-center gap-2 rounded-xl border px-3 text-sm font-bold ${line.method === method ? 'border-emerald-700 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-700/15' : 'border-slate-300 bg-white text-slate-700'}`}
+                      >
+                        <Icon className="h-5 w-5 shrink-0" />
+                        <span>{t(`app:${labelKey}`)}</span>
+                      </button>
+                    ))}
+                  </div>
                   <input
                     aria-label={t('app:pos.tenderAmount')}
                     value={line.amount}

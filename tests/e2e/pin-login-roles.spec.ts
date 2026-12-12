@@ -186,7 +186,10 @@ for (const language of LANGUAGES) {
 
         const tillStarted = Date.now();
         await page.getByTestId('pos-pin-input').fill(role.pin);
-        await page.getByTestId('pos-login-submit').click();
+        const posManualSignIn = page.getByTestId('pos-login-submit');
+        if (await posManualSignIn.isVisible().catch(() => false) && await posManualSignIn.isEnabled().catch(() => false)) {
+          await posManualSignIn.click().catch(() => undefined);
+        }
         await expect(page.getByTestId('pos-session-role')).toContainText(language.roles[role.labelKey]);
         await expect(page.getByRole('button', { name: /Citrus Juice/ })).toBeVisible();
         const tillMs = Date.now() - tillStarted;
