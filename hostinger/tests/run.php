@@ -9,6 +9,7 @@ use NileLink\Db\SqlScript;
 use NileLink\Http\Request;
 use NileLink\Security\GeoFence;
 use NileLink\Security\HttpError;
+use NileLink\Security\Password;
 use NileLink\Security\SameOrigin;
 
 $failures = [];
@@ -18,6 +19,15 @@ $assert = static function (bool $condition, string $label) use (&$failures): voi
         $failures[] = $label;
     }
 };
+
+$newPasswordHash = Password::hash('test-password-for-hash-upgrade');
+$legacyPasswordHash = Password::hash('test-password-for-hash-upgrade', 'legacy-test-salt');
+$assert(preg_match('/^pbkdf2-sha256\\$600000\\$/', $newPasswordHash['salt']) === 1
+    && !Password::needsRehash($newPasswordHash['salt']),
+    'new password hashes use the current PBKDF2 work factor');
+$assert(Password::verify('test-password-for-hash-upgrade', $legacyPasswordHash['salt'], $legacyPasswordHash['hash'])
+    && Password::needsRehash($legacyPasswordHash['salt']),
+    'legacy password hashes remain verifiable and are marked for upgrade');
 
 $sql = (string) file_get_contents(__DIR__ . '/../sql/001_init_mysql.sql');
 $categorySql = (string) file_get_contents(__DIR__ . '/../sql/002_inventory_categories.sql');

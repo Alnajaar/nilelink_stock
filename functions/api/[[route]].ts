@@ -19,6 +19,7 @@ import {
   requireRole,
   requireSameOrigin,
   requireSession,
+  upgradeEmployeePinHash,
   requireTenantRole,
   hmacSha256,
   createSession,
@@ -3192,6 +3193,14 @@ async function inviteRequest(request: Request, env: Env, url: URL): Promise<Resp
       ).bind(attempts, lockUntil, invite.employeeId, invite.tenantId).run();
       throw new HttpError(401, 'pin_incorrect');
     }
+    await upgradeEmployeePinHash(
+      db,
+      invite.employeeId,
+      employee.id,
+      pin,
+      employee.pinHash,
+      employee.pinSalt
+    );
     await db.prepare(
       'UPDATE employees SET failed_pin_attempts = 0, pin_locked_until = NULL WHERE id = ? AND tenant_id = ?'
     ).bind(invite.employeeId, invite.tenantId).run();

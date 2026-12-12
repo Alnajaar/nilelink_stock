@@ -27,7 +27,7 @@ import { useI18n } from '../i18n/I18nProvider';
 interface HeaderProps {
   user: Employee;
   cafe: CafeTenant;
-  license: LicenseInfo;
+  license: LicenseInfo | null;
   availableBranches?: CafeTenant[];
   onSelectBranch?: (tenant: CafeTenant) => void;
   onLogout: () => void;
@@ -65,7 +65,7 @@ export const Header: React.FC<HeaderProps> = ({
   canViewPlan = false
 }) => {
   const { t, language, isRtl } = useI18n();
-  const isExpiringSoon = license.status === 'warning' && canViewPlan;
+  const isExpiringSoon = license?.status === 'warning' && canViewPlan;
   const [syncStatus, setSyncStatus] = useState<SyncStatusInfo>(StorageService.getSyncStatus());
   const [showBranchDropdown, setShowBranchDropdown] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
@@ -111,7 +111,7 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Optional Top Expiry Notice Bar */}
       {isExpiringSoon && (
         <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-200 px-4 py-1.5 text-xs text-center flex items-center justify-center gap-2">
-          <span>{t('navigation:header.licenseExpiring', { days: license.daysLeft })}</span>
+          <span>{t('navigation:header.licenseExpiring', { days: license?.daysLeft ?? 0 })}</span>
           {Boolean(onOpenLicenseModal) && (
             <button
               onClick={onOpenLicenseModal}
@@ -227,7 +227,7 @@ export const Header: React.FC<HeaderProps> = ({
             {canViewPlan && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-slate-400">{cafe.plan || t('navigation:header.planLabel', { tier: license.tier })}</span>
+                <span className="text-slate-400">{cafe.plan || t('navigation:header.planLabel', { tier: license?.tier ?? 'Starter' })}</span>
               </>
             )}
           </div>

@@ -14,6 +14,7 @@ import {
   hmacSha256,
   id,
   json,
+  passwordHashNeedsRehash,
   randomToken,
   readJson,
   requireDatabase,
@@ -21,6 +22,7 @@ import {
   requireSuperAdminMfa,
   sha256,
   superAdminPinConfigured,
+  upgradeEmployeePinHash,
   validateEmail,
   validatePassword,
   verificationHtmlHeaders,
@@ -99,8 +101,19 @@ async function authenticate(db: D1Database, email: string, password: string): Pr
      FROM users WHERE email = ? COLLATE NOCASE AND active = 1`
   ).bind(email).first<StoredUser>();
 
-  const candidate = await hashPassword(password, row?.passwordSalt || 'nilelink-invalid-account-salt');
+  const candidate = await hashPassword(
+    password,
+    row?.passwordSalt || 'pbkdf2-sha256$600000$nilelink-invalid-account-salt'
+  );
   if (!row || candidate.hash !== row.passwordHash) return null;
+  if (passwordHashNeedsRehash(row.passwordSalt)) {
+    const upgraded = await hashPassword(password);
+    await db.prepare(
+      'UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ? AND password_hash = ? AND password_salt = ?'
+    ).bind(upgraded.hash, upgraded.salt, row.id, row.passwordHash, row.passwordSalt).run();
+    row.passwordHash = upgraded.hash;
+    row.passwordSalt = upgraded.salt;
+  }
   return row;
 }
 
@@ -493,6 +506,14 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
       ).bind(attempts, lockedUntil, employee.employeeRowId).run();
       throw new HttpError(401, 'pin_incorrect');
     }
+    await upgradeEmployeePinHash(
+      db,
+      employee.employeeRowId,
+      employee.id,
+      body.pin,
+      employee.pinHash,
+      employee.pinSalt
+    );
     await clearLoginRateLimit(db, deviceSubject);
     await clearLoginRateLimit(db, tenantSubject);
     // A valid PIN never writes: failed-attempt state is only persisted after a

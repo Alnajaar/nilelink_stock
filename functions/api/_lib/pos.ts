@@ -15,7 +15,8 @@ import {
   requireDatabase,
   requireSameOrigin,
   requireSession,
-  sha256
+  sha256,
+  upgradeEmployeePinHash
 } from './security';
 import { can, Permission } from '../../../shared/permissions';
 import { isSafeItemImageUrl } from '../../../shared/itemImage';
@@ -299,8 +300,8 @@ async function pinEmployee(
   if (row.employeeBranchId && row.employeeBranchId !== branchId && !['owner', 'admin'].includes(row.role)) {
     throw new HttpError(403, 'pos_branch_forbidden');
   }
-  // The lockout counter is only advanced on failure. A successful PIN check
-  // must not write: cashier sign-in is a high-frequency path on Workers Free.
+  await upgradeEmployeePinHash(db, row.employeeId, row.id, pin, row.pinHash, row.pinSalt);
+  // The lockout counter is only advanced on failure.
   return row;
 }
 

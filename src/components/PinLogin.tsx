@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
-import { Lock, Coffee, AlertCircle, KeyRound, ShieldCheck, ChevronRight, Store, Sparkles, Link2 } from 'lucide-react';
-import { Employee, CafeTenant, LicenseInfo } from '../types/stock';
-import { LicenseManager } from '../services/licenseService';
+import { Coffee, AlertCircle, KeyRound, ShieldCheck, ChevronRight, Store, Sparkles, Link2 } from 'lucide-react';
+import { Employee, CafeTenant } from '../types/stock';
 import { useI18n } from '../i18n/I18nProvider';
 import { useTheme } from '../hooks/useTheme';
 import { PIN_MAX_LENGTH, PIN_MIN_LENGTH } from '../../shared/pinPolicy';
@@ -10,10 +9,8 @@ interface PinLoginProps {
   cafe: CafeTenant;
   tenants: CafeTenant[];
   onSelectCafe: (tenant: CafeTenant) => void;
-  license: LicenseInfo;
   onVerifyPin: (pin: string) => Promise<{ success: boolean; user?: Employee; message?: string }>;
   onLoginSuccess: (user: Employee) => void;
-  onLicenseRenewed: () => void;
   onGoToLanding?: () => void;
   logoUrl?: string;
   brandName?: string;
@@ -25,16 +22,14 @@ export const PinLogin: React.FC<PinLoginProps> = ({
   cafe,
   tenants,
   onSelectCafe,
-  license,
   onVerifyPin,
   onLoginSuccess,
-  onLicenseRenewed,
   onGoToLanding,
   logoUrl,
   brandName,
   supermarketPin = false
 }) => {
-  const { t, formatDate } = useI18n();
+  const { t } = useI18n();
   useTheme();
   // Cafe/restaurant keep the original 4-digit DEV shortcut. Supermarket
   // terminals use the production employee PIN format even in local/E2E mode.
@@ -42,10 +37,6 @@ export const PinLogin: React.FC<PinLoginProps> = ({
   const pinDots = supermarketPin ? PIN_MAX_LENGTH : (import.meta.env.DEV ? 4 : PIN_MAX_LENGTH);
   const [pin, setPin] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
-  const [renewalCode, setRenewalCode] = useState('');
-  const [renewing, setRenewing] = useState(false);
-  const [renewMsg, setRenewMsg] = useState('');
-  const [renewSuccess, setRenewSuccess] = useState(false);
   const [inputAccessCode, setInputAccessCode] = useState('');
   const [showCodeInput, setShowCodeInput] = useState(false);
   const [isCheckingPin, setIsCheckingPin] = useState(false);
@@ -108,92 +99,6 @@ export const PinLogin: React.FC<PinLoginProps> = ({
       setErrorMsg(t('shell:pin.error.noCafeForCode', { code }));
     }
   };
-
-  const handleApplyRenewal = async () => {
-    if (!renewalCode.trim()) {
-      setRenewMsg(t('shell:pin.renew.error.emptyCode'));
-      return;
-    }
-    setRenewing(true);
-    setRenewMsg('');
-    const res = await LicenseManager.verifyAndRedeemCode(renewalCode, cafe.id);
-    setRenewing(false);
-    if (res.success && res.expiryDate) {
-      LicenseManager.saveLicense(cafe.id, res.expiryDate, res.tier || 'Enterprise', false);
-      setRenewSuccess(true);
-      setRenewMsg(res.message);
-      setTimeout(() => {
-        onLicenseRenewed();
-      }, 1200);
-    } else {
-      setRenewSuccess(false);
-      setRenewMsg(res.message);
-    }
-  };
-
-  // If system is hard-locked due to expiration or remote kill-switch
-  if (license.status === 'expired' || license.status === 'revoked') {
-    return (
-      <div className="min-h-screen bg-slate-900 text-slate-100 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-slate-800 border border-slate-700 rounded-3xl p-6 sm:p-8 text-center shadow-2xl">
-          <div className="w-16 h-16 bg-red-950/80 border border-red-500/30 rounded-2xl flex items-center justify-center mx-auto mb-4 text-red-400">
-            <Lock className="w-8 h-8" />
-          </div>
-
-          <h1 className="text-xl font-bold text-white tracking-tight">{t('shell:pin.locked.title')}</h1>
-          <p className="text-sm font-semibold text-amber-400 mt-1">{cafe.name}</p>
-
-          <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-3 my-4 text-xs text-red-300">
-            {license.status === 'revoked'
-              ? t('shell:pin.locked.revoked')
-              : t('shell:pin.locked.expired', { date: formatDate(license.expiryDate) })}
-          </div>
-
-          <div className="mt-4 text-start">
-            <label className="text-xs font-medium text-slate-400 mb-1.5 block">
-              {t('shell:pin.locked.renewalKeyLabel')}
-            </label>
-            <div className="relative">
-              <input
-                type="text"
-                value={renewalCode}
-                onChange={e => setRenewalCode(e.target.value.toUpperCase())}
-                placeholder={t('shell:pin.locked.renewalKeyPlaceholder')}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
-              />
-              <KeyRound className="w-4 h-4 text-slate-500 absolute end-3.5 top-3" />
-            </div>
-
-            <button
-              onClick={handleApplyRenewal}
-              disabled={renewing}
-              className="w-full mt-3 h-11 bg-amber-600 hover:bg-amber-500 text-white font-medium text-sm rounded-xl transition-colors flex items-center justify-center gap-2 shadow-lg shadow-amber-900/30 active:scale-[0.98]"
-            >
-              {renewing ? t('shell:pin.locked.verifying') : t('shell:pin.locked.unlock')}
-            </button>
-
-            {renewMsg && (
-              <p className={`mt-3 text-xs text-center ${renewSuccess ? 'text-emerald-400' : 'text-red-400'}`}>
-                {renewMsg}
-              </p>
-            )}
-
-            <div className="mt-6 pt-4 border-t border-slate-700 text-center">
-              <p className="text-xs text-slate-400">
-                {t('shell:pin.locked.demoCode', { cafe: cafe.name })}
-              </p>
-              <button
-                onClick={() => setRenewalCode(`20271231-${cafe.id.toUpperCase().slice(0, 8)}-ANY`)}
-                className="text-xs font-mono text-amber-400 hover:underline mt-1"
-              >
-                {t('shell:pin.locked.autoFill')}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div data-testid="pin-login-screen" className="min-h-screen bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 flex flex-col justify-between p-4 sm:p-6 text-slate-100">

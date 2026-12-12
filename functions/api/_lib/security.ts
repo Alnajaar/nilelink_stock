@@ -25,6 +25,8 @@ export interface AuthEnv {
   DB?: D1Database;
   /** Local dev/E2E only. Never set this in preview or production. */
   ALLOW_INSECURE_AUTH?: string;
+  /** Cloudflare Pages system variable; present in deployed Pages environments. */
+  CF_PAGES?: string;
   BOOTSTRAP_ADMIN_EMAIL?: string;
   BOOTSTRAP_ADMIN_TOKEN?: string;
   BOOTSTRAP_ADMIN_TOTP_SECRET?: string;
@@ -96,7 +98,9 @@ export function normalizeErrorCode(code: string): string {
 }
 
 const encoder = new TextEncoder();
-const PBKDF2_ITERATIONS = 100_000;
+const PBKDF2_ITERATIONS = 600_000;
+const LEGACY_PBKDF2_ITERATIONS = 100_000;
+const PASSWORD_SALT_PREFIX = 'pbkdf2-sha256$';
 const MAX_BODY_BYTES = 32_768;
 
 const HSTS = 'max-age=31536000; includeSubDomains; preload';
@@ -133,7 +137,7 @@ export function json(data: unknown, status = 200, extraHeaders?: HeadersInit): R
  * unless the flag is explicitly enabled by a local process.
  */
 export function devAuthBypassEnabled(env: AuthEnv): boolean {
-  return env.ALLOW_INSECURE_AUTH === '1';
+  return env.ALLOW_INSECURE_AUTH === '1' && !env.CF_PAGES;
 }
 
 export function requireDatabase(env: AuthEnv): D1Database {
@@ -178,14 +182,54 @@ export function validatePassword(value: unknown): string {
   return value;
 }
 
-export async function hashPassword(password: string, salt = randomToken(16)): Promise<{ hash: string; salt: string }> {
+function passwordSaltParameters(salt: string): { salt: string; iterations: number } {
+  const match = /^pbkdf2-sha256\$(\d+)\$(.+)$/.exec(salt);
+  const iterations = match ? Number(match[1]) : 0;
+  if (
+    match &&
+    Number.isInteger(iterations) &&
+    iterations >= LEGACY_PBKDF2_ITERATIONS &&
+    iterations <= PBKDF2_ITERATIONS
+  ) {
+    return { salt: match[2], iterations };
+  }
+  return { salt, iterations: LEGACY_PBKDF2_ITERATIONS };
+}
+
+export function passwordHashNeedsRehash(salt: string): boolean {
+  return passwordSaltParameters(salt).iterations < PBKDF2_ITERATIONS;
+}
+
+export async function hashPassword(password: string, salt?: string): Promise<{ hash: string; salt: string }> {
+  const storedSalt = salt ?? `${PASSWORD_SALT_PREFIX}${PBKDF2_ITERATIONS}$${randomToken(16)}`;
+  const parameters = passwordSaltParameters(storedSalt);
   const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: encoder.encode(salt), iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
+    { name: 'PBKDF2', salt: encoder.encode(parameters.salt), iterations: parameters.iterations, hash: 'SHA-256' },
     key,
     256
   );
-  return { hash: toHex(new Uint8Array(bits)), salt };
+  return { hash: toHex(new Uint8Array(bits)), salt: storedSalt };
+}
+
+export async function upgradeEmployeePinHash(
+  db: D1Database,
+  employeeRowId: string,
+  userId: string,
+  pin: string,
+  oldHash: string,
+  oldSalt: string
+): Promise<void> {
+  if (!passwordHashNeedsRehash(oldSalt)) return;
+  const upgraded = await hashPassword(pin);
+  await db.batch([
+    db.prepare(
+      'UPDATE employees SET pin_hash = ?, pin_salt = ? WHERE id = ? AND pin_hash = ? AND pin_salt = ?'
+    ).bind(upgraded.hash, upgraded.salt, employeeRowId, oldHash, oldSalt),
+    db.prepare(
+      'UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ? AND password_hash = ? AND password_salt = ?'
+    ).bind(upgraded.hash, upgraded.salt, userId, oldHash, oldSalt)
+  ]);
 }
 
 export function randomToken(bytes = 32): string {

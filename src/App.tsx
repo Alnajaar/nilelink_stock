@@ -99,14 +99,21 @@ export default function App() {
     document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', publicContent.brandName);
     document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute('href', publicContent.logoUrl || '/icon.svg');
   }, [publicContent]);
-  const [license, setLicense] = useState(LicenseManager.getLicenseStatus('nile-flagship', 'Store'));
-
   // Authenticated User
   const [currentUser, setCurrentUser] = useState<Employee | null>(null);
   const [emailVerificationRequired, setEmailVerificationRequired] = useState(false);
 
   // Subscriptions / entitlements
   const [entitlements, setEntitlements] = useState<TenantEntitlements | null>(null);
+  const license = useMemo(
+    () => activeCafe
+      ? LicenseManager.getLicenseStatus(
+        activeCafe,
+        entitlements?.tenantId === activeCafe.id ? entitlements : undefined
+      )
+      : null,
+    [activeCafe, entitlements]
+  );
   const [isUpgradeOpen, setIsUpgradeOpen] = useState(false);
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [resetToken, setResetToken] = useState<string | null>(() => {
@@ -224,13 +231,17 @@ export default function App() {
     }
   }, []);
 
+  const refreshEntitlementsStrict = useCallback(async (tenantId: string) => {
+    setEntitlements(await ApiService.getEntitlements(tenantId));
+  }, []);
+
   const refreshEntitlements = useCallback(async (tenantId: string) => {
     try {
-      setEntitlements(await ApiService.getEntitlements(tenantId));
+      await refreshEntitlementsStrict(tenantId);
     } catch (error) {
       if (!import.meta.env.DEV) console.error('Could not load subscription details:', error);
     }
-  }, []);
+  }, [refreshEntitlementsStrict]);
 
   /**
    * Single entry point for navigation. A view is only opened when the shared
@@ -356,7 +367,6 @@ export default function App() {
     if (!import.meta.env.DEV && tenantParam) {
       ApiService.lookupTenant(tenantParam).then(tenant => {
         setActiveCafe(tenant);
-        setLicense(LicenseManager.getLicenseStatus(tenant.id, tenant.name));
         loadTenantData(tenant.id);
         setAppMode('store');
       }).catch(error => {
@@ -366,8 +376,6 @@ export default function App() {
 
     setActiveCafe(initialTenant);
     if (initialTenant) {
-      const lic = LicenseManager.getLicenseStatus(initialTenant.id, initialTenant.name);
-      setLicense(lic);
       loadTenantData(initialTenant.id);
     }
 
@@ -418,7 +426,6 @@ export default function App() {
           setTenants(accountTenants);
           StorageService.saveTenants(accountTenants);
           setActiveCafe(tenant);
-          setLicense(LicenseManager.getLicenseStatus(tenant.id, tenant.name));
           loadTenantData(tenant.id);
           void loadInventoryFromServer(tenant.id);
           setCurrentUser({
@@ -480,19 +487,11 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
     StorageService.saveTenants(tenants);
     StorageService.setActiveTenantId(tenant.id);
     setActiveCafe(tenant);
-    const lic = LicenseManager.getLicenseStatus(tenant.id, tenant.name);
-    setLicense(lic);
     setCurrentUser(null);
     loadTenantData(tenant.id);
     void refreshEntitlements(tenant.id);
     showToast(t('app:toast.switchedCafe', { cafe: tenant.name }), 'ok');
   };
-
-  const refreshLicense = useCallback(() => {
-    if (!activeCafe) return;
-    const lic = LicenseManager.getLicenseStatus(activeCafe.id, activeCafe.name);
-    setLicense(lic);
-  }, [activeCafe]);
 
   // Auth
   const isSupermarketTerminal = Boolean(activeCafe && getBusinessType(activeCafe.businessType) === 'supermarket');
@@ -584,7 +583,6 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
     setTenants(accountTenants);
     StorageService.saveTenants(accountTenants);
     setActiveCafe(tenant);
-    setLicense(LicenseManager.getLicenseStatus(tenant.id, tenant.name));
     loadTenantData(tenant.id);
     void loadInventoryFromServer(tenant.id);
     ApiService.getEmployees(tenant.id).then(setEmployees).catch(error => {
@@ -619,7 +617,6 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
       }
       setTenants(accountTenants);
       setActiveCafe(tenant);
-      setLicense(LicenseManager.getLicenseStatus(tenant.id, tenant.name));
       loadTenantData(tenant.id);
       void loadInventoryFromServer(tenant.id);
       ApiService.getEmployees(tenant.id).then(setEmployees).catch(error => {
@@ -648,7 +645,6 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
       StorageService.saveTenants(accountTenants);
       if (!tenant) throw new Error('Your invite is not linked to an accessible business.');
       setActiveCafe(tenant);
-      setLicense(LicenseManager.getLicenseStatus(tenant.id, tenant.name));
       loadTenantData(tenant.id);
       void loadInventoryFromServer(tenant.id);
       const invitedRole = user.role === 'owner' ? 'admin' : user.role as Employee['role'];
@@ -1322,10 +1318,8 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
           cafe={activeCafe}
           tenants={tenants}
           onSelectCafe={handleSelectCafe}
-          license={license}
           onVerifyPin={handleVerifyPin}
           onLoginSuccess={handleLoginSuccess}
-          onLicenseRenewed={refreshLicense}
           onGoToLanding={() => setAppMode('landing')}
           logoUrl={publicContent.logoUrl}
           brandName={publicContent.brandName}
@@ -1831,14 +1825,12 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
           <SupportScreen branchName={activeCafe?.name} />
         )}
 
-        {currentTab === 'license' && isOwnerRole(currentUser.role) && (
+        {currentTab === 'license' && isOwnerRole(currentUser.role) && license && (
           <LicenseScreen
             license={license}
             activeCafe={activeCafe}
-            tenants={tenants}
-            onRenewLicense={refreshLicense}
+            onRefreshEntitlements={() => refreshEntitlementsStrict(activeCafe.id)}
             onShowToast={showToast}
-            isPlatformAdmin={isPlatformRole(currentUser.role)}
           />
         )}
         </>) : (

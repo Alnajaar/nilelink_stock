@@ -586,6 +586,14 @@ final class AuthHandler implements Handler
             self::recordFailedPin($pdo, (string) ($row['employeeRowId'] ?? ''), (int) ($row['failedAttempts'] ?? 0));
             throw new HttpError(401, 'pin_incorrect');
         }
+        self::upgradeEmployeePin(
+            $pdo,
+            (string) ($row['id'] ?? ''),
+            (string) ($row['employeeRowId'] ?? ''),
+            $pin,
+            (string) ($row['pinHash'] ?? ''),
+            (string) ($row['pinSalt'] ?? '')
+        );
 
         RateLimit::clear($pdo, 'auth:pin-device', $deviceSubject);
         RateLimit::clear($pdo, 'auth:pin-tenant', $tenantSubject);
@@ -959,6 +967,14 @@ final class AuthHandler implements Handler
             self::recordFailedPin($pdo, $employeeId, (int) ($row['failedAttempts'] ?? 0));
             throw new HttpError(401, 'pin_incorrect');
         }
+        self::upgradeEmployeePin(
+            $pdo,
+            (string) ($row['id'] ?? ''),
+            $employeeId,
+            $pin,
+            (string) ($row['pinHash'] ?? ''),
+            (string) ($row['pinSalt'] ?? '')
+        );
         $clear = $pdo->prepare('UPDATE employees SET failed_pin_attempts = 0, pin_locked_until = NULL WHERE id = ? AND tenant_id = ?');
         $clear->execute([$employeeId, (string) $invite['tenantId']]);
         return self::sessionResult($pdo, self::shapeUser($row));
@@ -1219,14 +1235,61 @@ final class AuthHandler implements Handler
         $statement->execute([$email]);
         $row = $statement->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row)) {
-            $candidate = Password::hash($password, 'nilelink-invalid-account-salt');
+            $candidate = Password::hash($password, 'pbkdf2-sha256$600000$nilelink-invalid-account-salt');
             Hmac::equals($candidate['hash'], 'invalid');
             return null;
         }
         if (!Password::verify($password, (string) ($row['passwordSalt'] ?? ''), (string) ($row['passwordHash'] ?? ''))) {
             return null;
         }
+        if (Password::needsRehash((string) ($row['passwordSalt'] ?? ''))) {
+            $upgraded = Password::hash($password);
+            $update = $pdo->prepare(
+                'UPDATE users SET password_hash = ?, password_salt = ?
+                  WHERE id = ? AND password_hash = ? AND password_salt = ?'
+            );
+            $update->execute([
+                $upgraded['hash'],
+                $upgraded['salt'],
+                (string) ($row['id'] ?? ''),
+                (string) ($row['passwordHash'] ?? ''),
+                (string) ($row['passwordSalt'] ?? '')
+            ]);
+            $row['passwordHash'] = $upgraded['hash'];
+            $row['passwordSalt'] = $upgraded['salt'];
+        }
         return self::shapeUser($row);
+    }
+
+    private static function upgradeEmployeePin(
+        PDO $pdo,
+        string $userId,
+        string $employeeId,
+        string $pin,
+        string $oldHash,
+        string $oldSalt
+    ): void {
+        if (!Password::needsRehash($oldSalt)) {
+            return;
+        }
+        $upgraded = Password::hash($pin);
+        $pdo->beginTransaction();
+        try {
+            $employeeUpdate = $pdo->prepare(
+                'UPDATE employees SET pin_hash = ?, pin_salt = ? WHERE id = ? AND pin_hash = ? AND pin_salt = ?'
+            );
+            $employeeUpdate->execute([$upgraded['hash'], $upgraded['salt'], $employeeId, $oldHash, $oldSalt]);
+            $userUpdate = $pdo->prepare(
+                'UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ? AND password_hash = ? AND password_salt = ?'
+            );
+            $userUpdate->execute([$upgraded['hash'], $upgraded['salt'], $userId, $oldHash, $oldSalt]);
+            $pdo->commit();
+        } catch (\Throwable $error) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $error;
+        }
     }
 
     /** @param array<string, mixed> $row */
