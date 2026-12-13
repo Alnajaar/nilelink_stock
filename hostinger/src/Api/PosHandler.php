@@ -1363,20 +1363,33 @@ final class PosHandler
         ]);
     }
 
-    private static function changeInventory(Store $store, string $tenantId, string $itemId, int $deltaMilli): void
+    private static function changeInventory(
+        Store $store,
+        string $tenantId,
+        string $itemId,
+        int $deltaMilli,
+        bool $allowNegativeStock = false
+    ): void
     {
         $item = self::first($store, 'inventory', ['tenantId' => $tenantId, 'id' => $itemId], ['limit' => 1]);
         if ($item === []) {
             return;
         }
-        $nextMilli = max(0, (int) ($item['currentStockMilli'] ?? 0) + $deltaMilli);
+        $currentMilli = (int) ($item['currentStockMilli'] ?? 0);
+        $nextMilli = $currentMilli + $deltaMilli;
+        if (!$allowNegativeStock && $nextMilli < 0) {
+            throw Support::error(409, 'pos_insufficient_stock');
+        }
         $data = Support::productData($item);
         $data['currentStock'] = round($nextMilli / 1000, 3);
-        $store->update('inventory', ['tenantId' => $tenantId, 'id' => $itemId], [
-            'currentStockMilli' => $nextMilli,
-            'data' => $data,
-            'updatedAt' => Support::now()
-        ]);
+        $changed = $store->update(
+            'inventory',
+            ['tenantId' => $tenantId, 'id' => $itemId, 'currentStockMilli' => $currentMilli],
+            ['currentStockMilli' => $nextMilli, 'data' => $data, 'updatedAt' => Support::now()]
+        );
+        if ($changed !== 1) {
+            throw Support::error(409, 'pos_insufficient_stock');
+        }
     }
 
     /** @param array<string,mixed> $sale @return array<string,mixed> */
@@ -1625,6 +1638,7 @@ final class PosHandler
             $itemTotals[$line['itemId']] = $current;
         }
         $stockUpdates = [];
+        $allowNegativeStock = ($settings['allowNegativeStock'] ?? false) === true;
         foreach ($aggregateQuantities as $itemId => $quantityMilli) {
             $stockUpdates[] = [
                 'id' => (string) $itemId,
@@ -1636,7 +1650,7 @@ final class PosHandler
             $saleId, $canonicalHash, $currency, $customer, $subtotalMinor, $taxMinor, $discountMinor,
             $totalMinor, $now, $summaryDay, $summaryHour, $parsedLines, $payments, $voidedLines,
             $voidTotalMinor, $aggregateQuantities, $itemTotals, $approvedBy, $approvalNonce,
-            $stockUpdates, $grossTotalMinor, $discount
+            $stockUpdates, $grossTotalMinor, $discount, $allowNegativeStock
         ): ApiResult {
             $tx->insert('sales', [
                 'id' => $saleId, 'tenantId' => $tenantId, 'branchId' => $branchId,
@@ -1694,7 +1708,13 @@ final class PosHandler
                 ]);
             }
             foreach ($aggregateQuantities as $itemId => $quantityMilli) {
-                self::changeInventory($tx, $tenantId, (string) $itemId, -(int) $quantityMilli);
+                self::changeInventory(
+                    $tx,
+                    $tenantId,
+                    (string) $itemId,
+                    -(int) $quantityMilli,
+                    $allowNegativeStock
+                );
             }
             $tx->upsert('summaryDay', [
                 'tenantId' => $tenantId, 'branchId' => $branchId, 'day' => $summaryDay,

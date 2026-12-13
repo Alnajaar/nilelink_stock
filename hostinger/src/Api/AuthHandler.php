@@ -1554,6 +1554,10 @@ final class AuthHandler implements Handler
         if (!is_string($value) || !preg_match('/^[A-Z]{3}$/', $value)) {
             throw new HttpError(400, 'invalid_currency');
         }
+        $supported = ['USD', 'EUR', 'GBP', 'AED', 'SAR', 'CAD', 'AUD', 'LBP', 'SDG'];
+        if (!in_array($value, $supported, true)) {
+            throw new HttpError(400, 'invalid_currency');
+        }
         return $value;
     }
 

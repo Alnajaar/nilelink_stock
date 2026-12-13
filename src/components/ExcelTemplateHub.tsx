@@ -289,7 +289,7 @@ export const ExcelTemplateHub: React.FC<ExcelTemplateHubProps> = ({
                       <td className="py-2 px-2.5 text-end text-slate-700 tabular-nums">{it.openingStock}</td>
                       <td className="py-2 px-2.5 text-end text-slate-500 tabular-nums">{it.minLevel}</td>
                       <td className="py-2 px-2.5 text-end text-slate-500 tabular-nums">{it.maxLevel}</td>
-                      <td className="py-2 px-2.5 text-end text-slate-700 tabular-nums">{formatCurrency(it.unitCost || 0, '$')}</td>
+                      <td className="py-2 px-2.5 text-end text-slate-700 tabular-nums">{formatCurrency(it.unitCost || 0, cafe.currency || 'USD')}</td>
                       <td className="py-2 px-3 text-slate-500 text-[11px]">{it.barcode || t('admin:templates.table.autoBarcode')}</td>
                     </tr>
                   ))}

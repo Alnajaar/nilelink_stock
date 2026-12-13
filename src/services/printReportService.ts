@@ -33,11 +33,11 @@ export class PrintReportService {
     }).format(value);
   }
 
-  private static formatCurrency(value: number, fractionDigits = 2): string {
+  private static formatCurrency(value: number, currency = 'USD', fractionDigits = 2): string {
     const preferences = getActivePreferences();
     return new Intl.NumberFormat(preferences.language === 'ar' ? 'ar' : 'en-US', {
       style: 'currency',
-      currency: 'USD',
+      currency,
       numberingSystem: preferences.numerals === 'arab' ? 'arab' : 'latn',
       minimumFractionDigits: fractionDigits,
       maximumFractionDigits: fractionDigits
@@ -166,7 +166,7 @@ export class PrintReportService {
       },
       {
         label: t('pdf.audit.metric.shrinkageLoss'),
-        value: `-${this.formatCurrency(summary.totalShrinkageLoss)}`,
+        value: `-${this.formatCurrency(summary.totalShrinkageLoss, options.currency)}`,
         tone: 'danger'
       },
       {
@@ -184,10 +184,10 @@ export class PrintReportService {
             : `${item.varianceUnits > 0 ? '+' : ''}${this.formatNumber(item.varianceUnits, 0)}`;
         const impact =
           item.varianceUnits < 0
-            ? `-${this.formatCurrency(item.dollarImpact)}`
+            ? `-${this.formatCurrency(item.dollarImpact, options.currency)}`
             : item.varianceUnits > 0
-              ? `+${this.formatCurrency(item.dollarImpact)}`
-              : this.formatCurrency(0);
+              ? `+${this.formatCurrency(item.dollarImpact, options.currency)}`
+              : this.formatCurrency(0, options.currency);
         const severityTone = item.varianceUnits < 0 ? 'danger' : item.varianceUnits > 0 ? 'good' : '';
         return `<tr>
           <td><bdi>${this.escape(item.itemName)}</bdi></td>
@@ -195,7 +195,7 @@ export class PrintReportService {
           <td class="num">${this.escape(this.formatNumber(item.expectedStock, 2))} ${this.escape(item.unit)}</td>
           <td class="num">${this.escape(this.formatNumber(item.currentStock, 2))} ${this.escape(item.unit)}</td>
           <td class="num ${severityTone}">${variance}</td>
-          <td class="num">${this.escape(this.formatCurrency(item.unitCost))}</td>
+          <td class="num">${this.escape(this.formatCurrency(item.unitCost, options.currency))}</td>
           <td class="num ${severityTone}">${impact}</td>
           <td class="center">${this.escape(t(`enums:severity.${item.severity}`))}</td>
           <td class="center ${item.suspectedTheft ? 'danger' : ''}">${this.escape(
@@ -300,7 +300,7 @@ export class PrintReportService {
     const rows = logs
       .map(log => {
         const match = items.find(item => item.name === log.itemName);
-        const estCost = match?.unitCost ? this.formatCurrency(match.unitCost * log.qtyTaken) : '—';
+        const estCost = match?.unitCost ? this.formatCurrency(match.unitCost * log.qtyTaken, options.currency) : '—';
         return `<tr>
           <td>${this.escape(this.formatDateTime(log.timestamp))}</td>
           <td><bdi>${this.escape(log.itemName)}</bdi></td>

@@ -20,6 +20,7 @@ import {
   writeStoredPreferences
 } from './preferences';
 import { loadAccountPreferences, saveAccountPreferences } from '../services/preferencesService';
+import { getCurrencyConfig, minorToMajor, normalizeCurrencyCode } from '../../shared/currency';
 import {
   CalendarSystem,
   Language,
@@ -240,20 +241,20 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
   const formatCurrencyMinor = useCallback(
     (minor: number, currency: string, options?: Intl.NumberFormatOptions) => {
+      const normalized = normalizeCurrencyCode(currency);
+      const config = getCurrencyConfig(normalized);
       const rounded = Math.trunc(minor);
-      const whole = Math.trunc(Math.abs(rounded) / 100);
-      const cents = String(Math.abs(rounded) % 100).padStart(2, '0');
-      const decimal = `${rounded < 0 ? '-' : ''}${whole}.${cents}`;
+      const amount = minorToMajor(rounded, normalized);
       try {
         return new Intl.NumberFormat(localeFor(preferences.language), numberOptions({
           style: 'currency',
-          currency,
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
+          currency: normalized,
+          minimumFractionDigits: config.fractionDigits,
+          maximumFractionDigits: config.fractionDigits,
           ...options
-        })).format(decimal as unknown as number);
+        })).format(amount);
       } catch {
-        return `${decimal} ${currency}`;
+        return `${amount.toFixed(config.fractionDigits)} ${config.symbol}`;
       }
     },
     [preferences.language, numberOptions]

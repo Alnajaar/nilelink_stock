@@ -27,6 +27,7 @@ import { useI18n } from '../i18n/I18nProvider';
 import { InvitesPanel } from './InvitesPanel';
 import { getBusinessType, getBusinessTypeCopyKey } from '../businessTypes';
 import { createItemImage, ItemImageError } from '../services/itemImage';
+import { SUPPORTED_CURRENCIES } from '../../shared/currency';
 
 interface ManageScreenProps {
   items: StockItem[];
@@ -381,9 +382,14 @@ export const ManageScreen: React.FC<ManageScreenProps> = ({
                   className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" />
               </label>
               <label className="block text-xs font-semibold text-slate-700">{t('admin:settings.field.currency')}
-                <input value={storeForm.currency} maxLength={3}
-                  onChange={e => setStoreForm({ ...storeForm, currency: e.target.value.toUpperCase().slice(0, 3) })}
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono" />
+                <select value={storeForm.currency} onChange={e => setStoreForm({ ...storeForm, currency: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono">
+                  {SUPPORTED_CURRENCIES.map(currencyOption => (
+                    <option key={currencyOption.code} value={currencyOption.code}>
+                      {currencyOption.code} - {currencyOption.symbol}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
 

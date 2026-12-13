@@ -49,7 +49,7 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
   currentItems,
   transfers,
   adminName,
-  currency = '$',
+  currency = 'USD',
   onTransferComplete,
   onShowToast
 }) => {
@@ -563,7 +563,7 @@ export const BranchTransferScreen: React.FC<BranchTransferScreenProps> = ({
                           {transfer.totalUnits}
                         </td>
                         <td className="py-3 text-end font-bold text-emerald-700">
-                          {currency}{transfer.totalValue.toFixed(2)}
+                          {formatCurrency(transfer.totalValue, currency)}
                         </td>
                         <td className="py-3 text-end font-sans">
                           <button

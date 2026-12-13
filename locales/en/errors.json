@@ -35,6 +35,7 @@
   "invalid_clock_action": "Invalid clock action.",
   "invalid_content": "The website content is not valid.",
   "invalid_currency": "Invalid currency code.",
+  "currency_change_requires_migration": "This business already has products or financial records. Contact support to change its operating currency without reinterpreting existing amounts.",
   "invalid_date_range": "A valid date range of at most 366 days is required.",
   "invalid_email": "Invalid email address.",
   "invalid_employee_role": "Invalid employee role.",

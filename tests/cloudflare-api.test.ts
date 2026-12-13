@@ -157,6 +157,28 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     const cookie = registration.headers.get('set-cookie')?.split(';')[0];
     assert.ok(cookie);
 
+    const changeCurrencyToLbp = await call(
+      `/api/tenants/${registrationData.tenant.id}`,
+      'PUT',
+      { currency: 'LBP' },
+      cookie
+    );
+    assert.equal(changeCurrencyToLbp.status, 200);
+    const changeCurrencyBackToUsd = await call(
+      `/api/tenants/${registrationData.tenant.id}`,
+      'PUT',
+      { currency: 'USD' },
+      cookie
+    );
+    assert.equal(changeCurrencyBackToUsd.status, 200);
+    const unsupportedCurrency = await call(
+      `/api/tenants/${registrationData.tenant.id}`,
+      'PUT',
+      { currency: 'EGP' },
+      cookie
+    );
+    assert.equal(unsupportedCurrency.status, 400);
+
     for (const weakPin of ['000000', '123456', '987654']) {
       const weakRegistration = await call('/api/auth/register', 'POST', {
         name: 'Weak PIN Cafe',
@@ -722,6 +744,13 @@ test('Cloudflare API registration, PIN timekeeping, approval, and CSV export wor
     assert.equal(crossTenantSale.status, 403);
     const postedSale = await callPos('/api/pos/sales', 'POST', saleBody, cashierToken);
     assert.equal(postedSale.status, 201, await postedSale.clone().text());
+    const currencyChangeAfterSale = await call(
+      `/api/tenants/${registrationData.tenant.id}`,
+      'PUT',
+      { currency: 'EUR' },
+      cookie
+    );
+    assert.equal(currencyChangeAfterSale.status, 409);
     const publicReceipt = await callPos(`/api/pos/receipt/${saleBody.saleId}`, 'GET', undefined, '');
     assert.equal(publicReceipt.status, 200, await publicReceipt.clone().text());
     const publicReceiptBody = await publicReceipt.json() as {

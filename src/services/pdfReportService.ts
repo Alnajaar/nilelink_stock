@@ -30,11 +30,11 @@ function formatNumber(value: number, fractionDigits = 2): string {
   }).format(value);
 }
 
-function formatCurrency(value: number, fractionDigits = 2): string {
+function formatCurrency(value: number, currency = 'USD', fractionDigits = 2): string {
   const preferences = getActivePreferences();
   return new Intl.NumberFormat(preferences.language === 'ar' ? 'ar' : 'en-US', {
     style: 'currency',
-    currency: 'USD',
+    currency,
     numberingSystem: preferences.numerals === 'arab' ? 'arab' : 'latn',
     minimumFractionDigits: fractionDigits,
     maximumFractionDigits: fractionDigits
@@ -93,7 +93,7 @@ export class PDFReportService {
         row.cashierName || row.cashierId,
         row.registerName || row.registerId,
         (row.paymentMethods || '').split(',').join(', '),
-        formatNumber(Number(row.totalMinor) / 100),
+        formatCurrency(Number(row.totalMinor) / 100, row.currency),
         row.voided ? labels.voided : row.refundedMinor > 0 ? labels.refunded : labels.sale
       ]),
       styles: { fontSize: 8, cellPadding: 1.5 },
@@ -196,7 +196,7 @@ export class PDFReportService {
       cardWidth,
       cardHeight,
       t('pdf.audit.metric.shrinkageLoss'),
-      `-${formatCurrency(summary.totalShrinkageLoss)}`,
+      `-${formatCurrency(summary.totalShrinkageLoss, options.currency)}`,
       [220, 38, 38]
     );
 
@@ -221,12 +221,12 @@ export class PDFReportService {
       `${formatNumber(item.expectedStock)} ${item.unit}`,
       `${formatNumber(item.currentStock)} ${item.unit}`,
       item.varianceUnits === 0 ? '0' : `${item.varianceUnits > 0 ? '+' : ''}${formatNumber(item.varianceUnits, 0)}`,
-      formatCurrency(item.unitCost),
+      formatCurrency(item.unitCost, options.currency),
       item.varianceUnits < 0
-        ? `-${formatCurrency(item.dollarImpact)}`
+        ? `-${formatCurrency(item.dollarImpact, options.currency)}`
         : item.varianceUnits > 0
-          ? `+${formatCurrency(item.dollarImpact)}`
-          : formatCurrency(0),
+          ? `+${formatCurrency(item.dollarImpact, options.currency)}`
+          : formatCurrency(0, options.currency),
       t(`enums:severity.${item.severity}`).toUpperCase(),
       item.suspectedTheft ? t('pdf.audit.flaggedYes') : t('excel.value.no')
     ]);
@@ -411,7 +411,7 @@ export class PDFReportService {
     // 3. TABLE BODY
     const tableBody = logs.map(l => {
       const match = items.find(i => i.name === l.itemName);
-      const estCost = match?.unitCost ? formatCurrency(match.unitCost * l.qtyTaken) : '—';
+      const estCost = match?.unitCost ? formatCurrency(match.unitCost * l.qtyTaken, options.currency) : '—';
       return [
         formatDateTime(l.timestamp),
         l.itemName,

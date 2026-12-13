@@ -177,7 +177,9 @@ not the SPA shell.
     "0033_inventory_categories.sql",
     "0034_supermarket_management.sql",
     "0035_pos_receipt_identity.sql",
-    "0036_pos_auto_print_receipt.sql"
+    "0036_pos_auto_print_receipt.sql",
+    "0037_atomic_stock_guard.sql",
+    "0038_normalize_legacy_tenant_currency.sql"
   ],
   "spa": [
     { "path": "/", "status": 200 },

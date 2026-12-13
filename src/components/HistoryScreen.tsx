@@ -12,6 +12,7 @@ interface HistoryScreenProps {
   staffName: string;
   items?: StockItem[];
   cafeName?: string;
+  currency: string;
   businessType?: string | null;
   userRole?: UserRole;
   tenantId?: string;
@@ -26,6 +27,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   staffName,
   items = [],
   cafeName = 'Store',
+  currency,
   businessType = 'coffee_shop',
   userRole = 'staff',
   tenantId,
@@ -52,7 +54,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
         reportType: 'PAYROLL_USAGE',
         cafeName,
         businessType: getBusinessType(businessType),
-        currency: '$',
+        currency,
         taxRegistrationNumber: 'CR-9042-881',
         auditorName: staffName || 'Store Manager',
         auditorRole: userRole.toUpperCase(),

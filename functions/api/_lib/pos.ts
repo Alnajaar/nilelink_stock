@@ -1070,8 +1070,11 @@ async function postSale(request: Request, env: PosEnv): Promise<Response> {
     statements.push(db.prepare(
       `UPDATE inventory_items SET current_stock = current_stock - ?,
         data_json = json_set(data_json, '$.currentStock', current_stock - ?), updated_at = ?
-       WHERE tenant_id = ? AND id = ?`
-    ).bind(quantity, quantity, now, tenantId, itemId));
+       WHERE tenant_id = ? AND id = ?
+         AND (? = 1 OR current_stock >= ?)`
+    ).bind(quantity, quantity, now, tenantId, itemId,
+      Number(settingsRow?.allowNegativeStock || 0) === 1 ? 1 : 0,
+      quantity));
   }
   // Bounded dashboard aggregates are updated in the same batch as the sale.
   // A second sale never rewrites the whole aggregate; each upsert is atomic,

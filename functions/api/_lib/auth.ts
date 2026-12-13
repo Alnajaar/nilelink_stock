@@ -29,6 +29,7 @@ import {
   verifySuperAdminPin
 } from './security';
 import { can } from '../../../shared/permissions';
+import { isSupportedCurrencyCode } from '../../../shared/currency';
 import { checkPin, pinErrorCode } from '../../../shared/pinPolicy';
 import { appBaseUrl, emailDeliveryConfigured, sendVerificationEmail, sendPasswordResetEmail } from './email';
 
@@ -837,8 +838,10 @@ function validatePasswordForLogin(value: unknown): string {
 
 function validCurrency(value: unknown): string {
   if (value === undefined) return 'USD';
-  if (typeof value !== 'string' || !/^[A-Z]{3}$/.test(value)) throw new HttpError(400, 'invalid_currency');
-  return value;
+  if (typeof value !== 'string') throw new HttpError(400, 'invalid_currency');
+  const code = value.trim().toUpperCase();
+  if (!isSupportedCurrencyCode(code)) throw new HttpError(400, 'invalid_currency');
+  return code;
 }
 
 function validTimezone(value: unknown): string {

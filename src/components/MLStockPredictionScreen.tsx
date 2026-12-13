@@ -47,11 +47,11 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
   stockOutLogs,
   wasteLogs,
   cafeName = 'Store',
-  currency = '$',
+  currency = 'USD',
   onNavigateToAutoOrder,
   onShowToast
 }) => {
-  const { t } = useI18n();
+  const { t, formatCurrency } = useI18n();
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [filterRisk, setFilterRisk] = useState<string>('ALL');
@@ -699,7 +699,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                         </div>
                         <div className="text-end ps-3 border-s border-slate-700">
                           <div className="text-[10px] uppercase font-bold text-emerald-400">{t('admin:prediction.draft.estimatedTotal')}</div>
-                          <div className="text-base font-bold text-emerald-400 font-mono">{currency}{totalCost.toFixed(2)}</div>
+                          <div className="text-base font-bold text-emerald-400 font-mono">{formatCurrency(totalCost, currency)}</div>
                         </div>
                       </div>
                     </div>
@@ -742,10 +742,10 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                                   +{p.suggestedRestockQty} {p.unit}
                                 </td>
                                 <td className="py-2.5 px-3 text-end text-slate-600">
-                                  {currency}{cost.toFixed(2)}
+                                  {formatCurrency(cost, currency)}
                                 </td>
                                 <td className="py-2.5 px-3 text-end font-bold text-slate-900">
-                                  {currency}{lineTotal.toFixed(2)}
+                                  {formatCurrency(lineTotal, currency)}
                                 </td>
                               </tr>
                             );
@@ -770,7 +770,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                             draftPredictions.forEach(p => {
                               text += `${t('admin:prediction.draft.waItem', { name: p.itemName, qty: p.suggestedRestockQty, unit: p.unit, rate: p.dailyBurnRate })}\n`;
                             });
-                            text += `\n${t('admin:prediction.draft.waValue', { value: `${currency}${totalCost.toFixed(2)}` })}\n`;
+                            text += `\n${t('admin:prediction.draft.waValue', { value: formatCurrency(totalCost, currency) })}\n`;
                             text += t('admin:prediction.draft.waClosing');
 
                             navigator.clipboard.writeText(text);
@@ -788,7 +788,7 @@ export const MLStockPredictionScreen: React.FC<MLStockPredictionScreenProps> = (
                       <div className="bg-white p-3 rounded-xl border border-emerald-200/80 font-mono text-[11px] text-slate-700 whitespace-pre-line leading-relaxed max-h-36 overflow-y-auto">
                         {t('admin:prediction.draft.waPreviewHeader', { cafeName: cafeName.toUpperCase(), poNumber, date: new Date().toLocaleDateString() }) +
                           draftPredictions.map(p => t('admin:prediction.draft.waPreviewItem', { name: p.itemName, qty: p.suggestedRestockQty, unit: p.unit })).join('\n') +
-                          `\n\n${t('admin:prediction.draft.waPreviewTotal', { value: `${currency}${totalCost.toFixed(2)}` })}`}
+                          `\n\n${t('admin:prediction.draft.waPreviewTotal', { value: formatCurrency(totalCost, currency) })}`}
                       </div>
                     </div>
                   </>

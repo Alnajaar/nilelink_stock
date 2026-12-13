@@ -42,6 +42,7 @@ interface SmartInventoryAuditScreenProps {
   wasteLogs: WasteLog[];
   stockCounts: StockCountRecord[];
   cafeName: string;
+  currency?: string;
   adminName: string;
   onReconcileItem: (itemName: string, newQty: number, notes: string) => void;
   onLogShrinkageAsWaste: (itemName: string, missingQty: number, reason: string) => void;
@@ -55,6 +56,7 @@ export const SmartInventoryAuditScreen: React.FC<SmartInventoryAuditScreenProps>
   wasteLogs,
   stockCounts,
   cafeName,
+  currency = 'USD',
   adminName,
   onReconcileItem,
   onLogShrinkageAsWaste,
@@ -172,7 +174,7 @@ export const SmartInventoryAuditScreen: React.FC<SmartInventoryAuditScreenProps>
       PDFReportService.generateAuditPDF(auditItems, summary, {
         reportType: 'INVENTORY_AUDIT',
         cafeName,
-        currency: '$',
+        currency,
         taxRegistrationNumber: 'CR-8820-994',
         auditorName: adminName,
         auditorRole: t('stock:audit.role.auditor'),

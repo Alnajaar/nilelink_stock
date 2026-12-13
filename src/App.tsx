@@ -19,6 +19,7 @@ import {
 } from './types/stock';
 import { AlertTriangle, Sparkles, Lock } from 'lucide-react';
 import { DEFAULT_SUBSCRIPTION_PLANS } from './data/initialData';
+import { normalizeCurrencyCode } from '../shared/currency';
 import { featureEnabled, featureForView } from './data/entitlementMeta';
 import { PinLogin } from './components/PinLogin';
 import { Header } from './components/Header';
@@ -1473,7 +1474,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             cafeName={activeCafe.name}
             tenantId={activeCafe.id}
             branchId={activeCafe.id}
-            currency={activeCafe.currency || 'USD'}
+            currency={normalizeCurrencyCode(activeCafe.currency)}
             onExit={() => selectTab(defaultViewForBusinessType(
               activeCafe.businessType,
               currentUser.role
@@ -1512,7 +1513,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             tenantId={activeCafe.id}
             tenantName={activeCafe.name}
             role={currentUser.role}
-            currency={activeCafe.currency || '$'}
+            currency={normalizeCurrencyCode(activeCafe.currency)}
             initialView="variance"
             onRecordStockIn={handleRecordStockIn}
             onRecordCount={handleRecordCount}
@@ -1530,6 +1531,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             wasteLogs={wasteLogs}
             stockCounts={stockCounts}
             cafeName={activeCafe.name}
+            currency={normalizeCurrencyCode(activeCafe.currency)}
             adminName={currentUser.name}
             onReconcileItem={(itemName, newQty, notes) => {
               handleRecordCount('night', itemName, newQty, notes);
@@ -1559,7 +1561,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             tenantId={activeCafe.id}
             tenantName={activeCafe.name}
             role={currentUser.role}
-            currency={activeCafe.currency || '$'}
+            currency={normalizeCurrencyCode(activeCafe.currency)}
             initialView="catalog"
             onRecordStockIn={handleRecordStockIn}
             onRecordCount={handleRecordCount}
@@ -1576,7 +1578,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             stockOutLogs={stockOutLogs}
             wasteLogs={wasteLogs}
             cafeName={activeCafe.name}
-            currency={activeCafe.currency || '$'}
+            currency={normalizeCurrencyCode(activeCafe.currency)}
             onNavigateToAutoOrder={prefill => {
               setPrefillAutoOrderItems(prefill);
               selectTab('autoorder');
@@ -1614,7 +1616,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             tenantId={activeCafe.id}
             tenantName={activeCafe.name}
             role={currentUser.role}
-            currency={activeCafe.currency || '$'}
+            currency={normalizeCurrencyCode(activeCafe.currency)}
             initialView="receiving"
             onRecordStockIn={handleRecordStockIn}
             onRecordCount={handleRecordCount}
@@ -1631,7 +1633,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
                 wasteLogs={wasteLogs}
                 onRecordWaste={handleRecordWaste}
                 staffName={currentUser.name}
-                currency={activeCafe.currency || '$'}
+                currency={normalizeCurrencyCode(activeCafe.currency)}
                 onUnknownBarcode={openAddItemWithBarcode}
               />
         )}
@@ -1641,7 +1643,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             tenantId={activeCafe.id}
             tenantName={activeCafe.name}
             role={currentUser.role}
-            currency={activeCafe.currency || '$'}
+            currency={normalizeCurrencyCode(activeCafe.currency)}
             initialView="waste"
             onRecordStockIn={handleRecordStockIn}
             onRecordCount={handleRecordCount}
@@ -1657,7 +1659,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
                 suppliers={suppliers}
                 cafeName={activeCafe.name}
                 cafeId={activeCafe.id}
-                currency={activeCafe.currency || '$'}
+                currency={normalizeCurrencyCode(activeCafe.currency)}
                 logoUrl={publicContent.logoUrl}
                 staffName={currentUser.name}
                 stockOutLogs={stockOutLogs}
@@ -1683,7 +1685,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             tenantId={activeCafe.id}
             tenantName={activeCafe.name}
             role={currentUser.role}
-            currency={activeCafe.currency || '$'}
+            currency={normalizeCurrencyCode(activeCafe.currency)}
             initialView="count"
             onRecordStockIn={handleRecordStockIn}
             onRecordCount={handleRecordCount}
@@ -1699,6 +1701,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             staffName={currentUser.name}
             items={items}
             cafeName={activeCafe.name}
+            currency={normalizeCurrencyCode(activeCafe.currency)}
             businessType={activeCafe.businessType}
             userRole={currentUser.role}
             tenantId={activeCafe.id}
@@ -1743,7 +1746,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
         {currentTab === 'team' && (
           <TeamScreen
             employees={employees}
-            currency={activeCafe.currency || 'USD'}
+            currency={normalizeCurrencyCode(activeCafe.currency)}
             businessType={activeCafe.businessType}
             canManage={can(currentUser.role, 'team.manage')}
             canVerify={can(currentUser.role, 'team.verify')}
@@ -1765,7 +1768,7 @@ setCurrentTab(defaultViewForBusinessType(activeCafe?.businessType, user.role ===
             employees={employees}
             suppliers={suppliers}
             schedules={shiftSchedules}
-            currency={activeCafe.currency || 'USD'}
+            currency={normalizeCurrencyCode(activeCafe.currency)}
             tenant={activeCafe}
             user={currentUser}
             canManagePeople={['admin', 'superadmin'].includes(currentUser.role)}

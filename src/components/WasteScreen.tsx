@@ -64,7 +64,7 @@ export const WasteScreen: React.FC<WasteScreenProps> = ({
   businessType,
   onRecordWaste,
   staffName,
-  currency = '$',
+  currency = 'USD',
   onUnknownBarcode
 }) => {
   const { t, formatDate, formatNumber } = useI18n();

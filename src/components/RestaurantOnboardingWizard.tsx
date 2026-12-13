@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { SUPPORTED_CURRENCIES } from '../../shared/currency';
 import {
   Store,
   Sparkles,
@@ -82,7 +83,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
     }
   }, [initialGoogleData]);
   const [city, setCity] = useState('');
-  const [currency, setCurrency] = useState('$');
+  const [currency, setCurrency] = useState('USD');
 
   // Step 2: Subscription Plan
   const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'annual'>('monthly');
@@ -218,9 +219,7 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
         businessType,
         planId: selectedPlanId,
         googleCredential: initialGoogleData?.googleCredential,
-        currency: currency === '$' ? 'USD' : currency === '€' ? 'EUR' : currency === '£' ? 'GBP' :
-          currency === 'AED' ? 'AED' : currency === 'SAR' ? 'SAR' :
-          currency === 'CAD $' ? 'CAD' : currency === 'AUD $' ? 'AUD' : 'USD'
+        currency
       });
 
       const tenant = res.tenant;
@@ -576,13 +575,11 @@ export const RestaurantOnboardingWizard: React.FC<RestaurantOnboardingWizardProp
                     onChange={e => setCurrency(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
                   >
-                    <option value="$">{t('shell:wizard.currency.usd')}</option>
-                    <option value="€">{t('shell:wizard.currency.eur')}</option>
-                    <option value="£">{t('shell:wizard.currency.gbp')}</option>
-                    <option value="AED">{t('shell:wizard.currency.aed')}</option>
-                    <option value="SAR">{t('shell:wizard.currency.sar')}</option>
-                    <option value="CAD $">{t('shell:wizard.currency.cad')}</option>
-                    <option value="AUD $">{t('shell:wizard.currency.aud')}</option>
+                    {SUPPORTED_CURRENCIES.map(currencyOption => (
+                      <option key={currencyOption.code} value={currencyOption.code}>
+                        {currencyOption.code} — {currencyOption.symbol}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

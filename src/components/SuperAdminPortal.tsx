@@ -1,4 +1,5 @@
 ﻿import React, { useCallback, useEffect, useState } from 'react';
+import { SUPPORTED_CURRENCIES } from '../../shared/currency';
 import {
   ShieldAlert,
   Building2,
@@ -166,7 +167,7 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
   const [newClientCity, setNewClientCity] = useState('');
   const [newClientPlanId, setNewClientPlanId] = useState(plans[1]?.id || 'plan-pro');
   const [newClientDays, setNewClientDays] = useState('30');
-  const [newClientCurrency, setNewClientCurrency] = useState('$');
+  const [newClientCurrency, setNewClientCurrency] = useState('USD');
 
   // New Plan Modal
   const [isAddingPlan, setIsAddingPlan] = useState(false);
@@ -1898,13 +1899,11 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
                     onChange={e => setNewClientCurrency(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-slate-800 font-mono"
                   >
-                    <option value="$">{t('superAdmin:currency.usd')}</option>
-                    <option value="â‚¬">{t('superAdmin:currency.eur')}</option>
-                    <option value="Â£">{t('superAdmin:currency.gbp')}</option>
-                    <option value="AED">{t('superAdmin:currency.aed')}</option>
-                    <option value="SAR">{t('superAdmin:currency.sar')}</option>
-                    <option value="EGP">{t('superAdmin:currency.egp')}</option>
-                    <option value="LBP">{t('superAdmin:currency.lbp')}</option>
+                    {SUPPORTED_CURRENCIES.map(currency => (
+                      <option key={currency.code} value={currency.code}>
+                        {currency.code} — {currency.symbol}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

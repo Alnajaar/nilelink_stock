@@ -39,6 +39,7 @@ import {
   requireTenantAccess
 } from './_lib/entitlements';
 import { can, matchApiRouteRule } from '../../shared/permissions';
+import { isSupportedCurrencyCode, normalizeCurrencyCode } from '../../shared/currency';
 import { isSafeItemImageUrl } from '../../shared/itemImage';
 import { checkPin, pinErrorCode } from '../../shared/pinPolicy';
 import {
@@ -1198,6 +1199,27 @@ async function updateTenant(
   if (keys.length === 0 || keys.some(key => !allowed.includes(key))) {
     throw new HttpError(400, 'unsupported_tenant_fields');
   }
+  if (keys.includes('currency')) {
+    if (typeof body.currency !== 'string' || !isSupportedCurrencyCode(body.currency.trim().toUpperCase())) {
+      throw new HttpError(400, 'invalid_currency');
+    }
+    const current = await db.prepare('SELECT currency FROM tenants WHERE id = ?')
+      .bind(tenantId).first<{ currency: string }>();
+    if (current && normalizeCurrencyCode(current.currency) !== body.currency.trim().toUpperCase()) {
+      const usage = await db.prepare(
+        `SELECT
+          (SELECT COUNT(*) FROM inventory_items WHERE tenant_id = ?) AS inventory_count,
+          (SELECT COUNT(*) FROM pos_sales WHERE tenant_id = ?) AS sales_count,
+          (SELECT COUNT(*) FROM supermarket_expenses WHERE tenant_id = ?) AS expense_count,
+          (SELECT COUNT(*) FROM supermarket_purchase_orders WHERE tenant_id = ?) AS purchase_count,
+          (SELECT COUNT(*) FROM supermarket_customers WHERE tenant_id = ?) AS customer_count`
+      ).bind(tenantId, tenantId, tenantId, tenantId, tenantId)
+        .first<{ inventory_count: number; sales_count: number; expense_count: number; purchase_count: number; customer_count: number }>();
+      if (usage && Object.values(usage).some(count => count > 0)) {
+        throw new HttpError(409, 'currency_change_requires_migration');
+      }
+    }
+  }
   const fields: string[] = [];
   const values: unknown[] = [];
   const columnMap: Record<string, string> = {
@@ -1272,7 +1294,7 @@ async function updateTenant(
     if (key === 'adminEmail' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
       throw new HttpError(400, 'invalid_email');
     }
-    if (key === 'currency' && !/^[A-Z]{3}$/.test(value)) throw new HttpError(400, 'invalid_currency');
+    if (key === 'currency' && !isSupportedCurrencyCode(value)) throw new HttpError(400, 'invalid_currency');
     if (key === 'paidUntil' && value !== '' && !isDate(value)) throw new HttpError(400, 'invalid_subscription_date');
     if (key === 'planId') {
       const plan = await db.prepare('SELECT id FROM plans WHERE id = ?').bind(value).first<{ id: string }>();

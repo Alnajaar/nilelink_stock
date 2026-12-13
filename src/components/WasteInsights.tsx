@@ -38,9 +38,9 @@ const SHIFT_COLORS: { [key: string]: string } = {
 export const WasteInsights: React.FC<WasteInsightsProps> = ({
   wasteLogs,
   items,
-  currency = '$'
+  currency = 'USD'
 }) => {
-  const { t } = useI18n();
+  const { t, formatCurrency } = useI18n();
 
   // Map of item name to unit cost for accurate financial waste valuation
   const costMap = useMemo(() => {
@@ -242,7 +242,7 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
           <div className="px-3 py-1.5 rounded-xl bg-red-50 border border-red-200/60 text-end">
             <div className="text-[10px] uppercase font-bold text-red-600 tracking-wider">{t('stock:insights.kpi.estSpoilageLoss')}</div>
             <div className="text-sm font-black text-red-700 font-mono">
-              {currency}{totalCategoryCost.toFixed(2)}
+              {formatCurrency(totalCategoryCost, currency)}
             </div>
           </div>
           <div className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-end">
@@ -270,7 +270,7 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
             <div className="my-2">
               {renderSvgDonut(
                 categoryData,
-                `${currency}${totalCategoryCost.toFixed(0)}`,
+                formatCurrency(totalCategoryCost, currency, { maximumFractionDigits: 0 }),
                 t('stock:insights.chart.totalLoss')
               )}
             </div>
@@ -288,7 +288,7 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
                 </div>
                 <div className="flex items-center gap-2 shrink-0 font-mono">
                   <span className="text-slate-500 font-semibold">{slice.percentage.toFixed(0)}%</span>
-                  <span className="font-bold text-slate-900">{currency}{slice.value.toFixed(2)}</span>
+                  <span className="font-bold text-slate-900">{formatCurrency(slice.value, currency)}</span>
                 </div>
               </div>
             ))}
@@ -327,7 +327,7 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
                 </div>
                 <div className="flex items-center gap-2 shrink-0 font-mono">
                   <span className="text-slate-500 font-semibold">{slice.percentage.toFixed(0)}%</span>
-                  <span className="font-bold text-slate-900">{currency}{slice.value.toFixed(2)}</span>
+                  <span className="font-bold text-slate-900">{formatCurrency(slice.value, currency)}</span>
                 </div>
               </div>
             ))}
@@ -345,7 +345,7 @@ export const WasteInsights: React.FC<WasteInsightsProps> = ({
             {t('stock:insights.recommendation.lead')}{' '}
             <strong className="font-mono">{topContributor.percentage.toFixed(0)}%</strong>{' '}
             {t('stock:insights.recommendation.tail', {
-              value: `${currency}${topContributor.value.toFixed(2)}`
+              value: formatCurrency(topContributor.value, currency)
             })}
           </div>
         </div>

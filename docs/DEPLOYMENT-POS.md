@@ -56,7 +56,8 @@ Apply migrations in filename order, `0001_core.sql` through
 `0030_landing_default_copy_sync.sql`, `0031_free_capacity_write_reduction.sql`,
 `0032_cashier_role.sql`, `0033_inventory_categories.sql`,
 `0034_supermarket_management.sql`, `0035_pos_receipt_identity.sql`, and
-`0036_pos_auto_print_receipt.sql`. The full ordered list is:
+`0036_pos_auto_print_receipt.sql`, `0037_atomic_stock_guard.sql`, and
+`0038_normalize_legacy_tenant_currency.sql`. The full ordered list is:
 
 ```text
 0001_core.sql
@@ -95,6 +96,8 @@ Apply migrations in filename order, `0001_core.sql` through
 0034_supermarket_management.sql
 0035_pos_receipt_identity.sql
 0036_pos_auto_print_receipt.sql
+0037_atomic_stock_guard.sql
+0038_normalize_legacy_tenant_currency.sql
 ```
 
 The release-route manifest in `docs/RELEASE-AUDIT.md` must match this list;

@@ -54,7 +54,7 @@ export const AutoOrderScreen: React.FC<AutoOrderScreenProps> = ({
   suppliers,
   cafeName,
   cafeId,
-  currency = '$',
+  currency = 'USD',
   logoUrl,
   staffName,
   stockOutLogs = [],

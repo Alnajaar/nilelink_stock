@@ -14,6 +14,30 @@ import {
   parsePercentToBps,
   validateSplitPayments
 } from '../shared/posMath';
+import {
+  SUPPORTED_CURRENCIES,
+  getCurrencyConfig,
+  isSupportedCurrencyCode,
+  minorToMajor,
+  normalizeCurrencyCode
+} from '../shared/currency';
+
+test('supported currencies use ISO codes and distinct LBP/SDG symbols', () => {
+  assert.deepEqual(SUPPORTED_CURRENCIES.map(currency => currency.code), [
+    'USD', 'EUR', 'GBP', 'AED', 'SAR', 'CAD', 'AUD', 'LBP', 'SDG'
+  ]);
+  assert.equal(normalizeCurrencyCode('$'), 'USD');
+  assert.equal(normalizeCurrencyCode('lbp'), 'LBP');
+  assert.equal(normalizeCurrencyCode('sdg'), 'SDG');
+  assert.equal(getCurrencyConfig('LBP').symbol, 'ل.ل');
+  assert.equal(getCurrencyConfig('SDG').symbol, 'ج.س');
+  assert.equal(normalizeCurrencyCode('JPY'), 'JPY');
+  assert.equal(isSupportedCurrencyCode('JPY'), false);
+  assert.equal(isSupportedCurrencyCode('LBP'), true);
+  assert.equal(minorToMajor(1_234, 'USD'), 12.34);
+  assert.equal(minorToMajor(1_234, 'SDG'), 12.34);
+  assert.throws(() => minorToMajor(1.5, 'USD'), /currency_minor_invalid/);
+});
 
 test('tax uses integer minor-unit rounding for exclusive and inclusive prices', () => {
   assert.deepEqual(calculateSaleLineTotals(100, 1_000, 500, false), {

@@ -194,6 +194,29 @@ test('every migration is safe to re-apply on a database that already holds data'
   assert.equal(salesTotal.totalMinor, 678, 'the sale total was rewritten by a migration re-run');
 });
 
+test('0037 blocks negative inventory stock unless the tenant setting allows it', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('CREATE TABLE pos_settings (tenant_id TEXT PRIMARY KEY, allow_negative_stock INTEGER NOT NULL DEFAULT 0)');
+    db.exec('CREATE TABLE inventory_items (tenant_id TEXT NOT NULL, id TEXT NOT NULL, current_stock REAL NOT NULL, PRIMARY KEY (tenant_id, id))');
+    db.exec("INSERT INTO pos_settings (tenant_id, allow_negative_stock) VALUES ('tenant-a', 0)");
+    db.exec("INSERT INTO inventory_items (tenant_id, id, current_stock) VALUES ('tenant-a', 'item-a', 1)");
+    db.exec(readFileSync('migrations/0037_atomic_stock_guard.sql', 'utf8'));
+
+    assert.throws(
+      () => db.exec("UPDATE inventory_items SET current_stock = current_stock - 2 WHERE tenant_id='tenant-a' AND id='item-a'"),
+      /pos_insufficient_stock/
+    );
+    assert.equal(db.prepare("SELECT current_stock FROM inventory_items WHERE id='item-a'").get()?.current_stock, 1);
+
+    db.exec("UPDATE pos_settings SET allow_negative_stock = 1 WHERE tenant_id='tenant-a'");
+    db.exec("UPDATE inventory_items SET current_stock = current_stock - 2 WHERE tenant_id='tenant-a' AND id='item-a'");
+    assert.equal(db.prepare("SELECT current_stock FROM inventory_items WHERE id='item-a'").get()?.current_stock, -1);
+  } finally {
+    db.close();
+  }
+});
+
 /**
  * LandingPage translates CMS copy only while it equals DEFAULT_PUBLIC_SITE_CONTENT.
  * A stale seed therefore silently leaves the Arabic landing page in English,

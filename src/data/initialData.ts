@@ -143,7 +143,7 @@ export const INITIAL_TENANTS: CafeTenant[] = [
     specialLink: 'https://nilelink.pages.dev/access?code=DEMO-ENTERPRISE-01',
     paidUntil: '2026-12-31',
     status: 'ACTIVE',
-    currency: '$',
+    currency: 'USD',
     created: '2026-01-15',
     organizationId: 'org-nile',
     isMultiBranch: true
@@ -161,7 +161,7 @@ export const INITIAL_TENANTS: CafeTenant[] = [
     specialLink: 'https://nilelink.pages.dev/access?code=DEMO-ENTERPRISE-02',
     paidUntil: '2026-12-31',
     status: 'ACTIVE',
-    currency: '$',
+    currency: 'USD',
     created: '2026-03-01',
     organizationId: 'org-nile',
     isMultiBranch: true
@@ -179,7 +179,7 @@ export const INITIAL_TENANTS: CafeTenant[] = [
     specialLink: 'https://nilelink.pages.dev/access?code=DEMO-STARTER-01',
     paidUntil: '2026-11-30',
     status: 'ACTIVE',
-    currency: '$',
+    currency: 'USD',
     created: '2026-02-10',
     organizationId: 'org-apex',
     isMultiBranch: false
