@@ -13,7 +13,7 @@ npm run dev
 
 The local Express server starts on port `3000` by default. Set `PORT` to use a different port.
 
-GitHub Actions runs the dependency audit, API/security tests, TypeScript and ESLint checks, i18n coverage, migration and workerd checks, performance harnesses, release build verification, and the full Playwright suite on pushes and pull requests. A separate manual, environment-approved workflow performs the Cloudflare Direct Upload deployment; CI does not deploy or replace authenticated staging and release checks.
+GitHub Actions runs the dependency audit, API/security tests, TypeScript and ESLint checks, i18n coverage, migration and workerd checks, performance harnesses, release build verification, and the full Playwright suite on pushes and pull requests. Although the repository also provides a manual, environment-approved Cloudflare Direct Upload workflow, the connected Pages project currently deploys pushes to `main` automatically. Treat every `main` push as a production deployment until that Git integration is disabled or gated; its deployments do not wait for the manual workflow's release checks.
 
 ## Available scripts
 
@@ -81,7 +81,7 @@ npm run deploy -- --confirm preview
 
 The backup contains business data: protect it, do not commit or upload it, and remove it only according to the organization's retention policy. Confirm the Preview deployment URL and verify `/api/health` reports HTTP 200 with `status` equal to `ready` and `devAuthBypass` false. Complete authenticated owner and Super Admin login/MFA checks, registration and Turnstile checks, tenant/role isolation, inventory writes and refresh, timekeeping and manager review, CMS draft/publish, and browser reload/offline checks. Do not proceed if a check fails.
 
-Production must stay blocked until the Preview acceptance checks pass, the production secrets are configured, and a production D1 backup has been exported and its restore verified against a separate disposable database. Confirm in Cloudflare Pages settings that `main` is the configured production branch; this project is Direct Upload and GitHub pushes do not deploy it. Review the exact production migrations and pending list before applying:
+Production must stay blocked until the Preview acceptance checks pass, the production secrets are configured, and a production D1 backup has been exported and its restore verified against a separate disposable database. The connected Pages project currently deploys pushes to `main` automatically, so treat every such push as a production deployment unless the Git integration has been disabled or gated. Review the exact production migrations and pending list before applying:
 
 ```powershell
 npx wrangler d1 export nilelink-stock-production --remote --output "$env:USERPROFILE\nilelink-stock-production-backup.sql"

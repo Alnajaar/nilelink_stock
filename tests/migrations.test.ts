@@ -217,6 +217,50 @@ test('0037 blocks negative inventory stock unless the tenant setting allows it',
   }
 });
 
+test('0039 rejects sales that exceed available stock before recording the sale', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('CREATE TABLE pos_settings (tenant_id TEXT PRIMARY KEY, allow_negative_stock INTEGER NOT NULL DEFAULT 0)');
+    db.exec('CREATE TABLE inventory_items (tenant_id TEXT NOT NULL, id TEXT NOT NULL, current_stock REAL NOT NULL, PRIMARY KEY (tenant_id, id))');
+    db.exec('CREATE TABLE pos_sales (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, lines_json TEXT NOT NULL)');
+    db.exec("INSERT INTO pos_settings (tenant_id, allow_negative_stock) VALUES ('tenant-a', 0)");
+    db.exec("INSERT INTO inventory_items (tenant_id, id, current_stock) VALUES ('tenant-a', 'item-a', 1)");
+    db.exec(readFileSync('migrations/0039_pos_sale_stock_guard.sql', 'utf8'));
+
+    const insertSale = db.prepare('INSERT INTO pos_sales (id, tenant_id, lines_json) VALUES (?, ?, ?)');
+    const saleLines = JSON.stringify([{ itemId: 'item-a', quantityMilli: 600 }]);
+    insertSale.run('sale-a', 'tenant-a', saleLines);
+    db.exec("UPDATE inventory_items SET current_stock = 0.4 WHERE tenant_id='tenant-a' AND id='item-a'");
+    assert.throws(
+      () => insertSale.run('sale-b', 'tenant-a', saleLines),
+      /pos_insufficient_stock/
+    );
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM pos_sales').get()?.count, 1);
+
+    const duplicateItemLines = JSON.stringify([
+      { itemId: 'item-a', quantityMilli: 600 },
+      { itemId: 'item-a', quantityMilli: 600 }
+    ]);
+    assert.throws(
+      () => insertSale.run('sale-c', 'tenant-a', duplicateItemLines),
+      /pos_insufficient_stock/
+    );
+
+    const missingItemLines = JSON.stringify([{ itemId: 'missing-item', quantityMilli: 1_000 }]);
+    assert.throws(
+      () => insertSale.run('sale-d', 'tenant-a', missingItemLines),
+      /pos_insufficient_stock/
+    );
+
+    db.exec("UPDATE pos_settings SET allow_negative_stock = 1 WHERE tenant_id='tenant-a'");
+    const negativeAllowedLines = JSON.stringify([{ itemId: 'item-a', quantityMilli: 1_001 }]);
+    insertSale.run('sale-e', 'tenant-a', negativeAllowedLines);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM pos_sales').get()?.count, 2);
+  } finally {
+    db.close();
+  }
+});
+
 /**
  * LandingPage translates CMS copy only while it equals DEFAULT_PUBLIC_SITE_CONTENT.
  * A stale seed therefore silently leaves the Arabic landing page in English,

@@ -2,13 +2,11 @@
 
 ## Executive summary
 
-**Release is not verified against Cloudflare.** Repository evidence confirms that
-NileLink Stock is a Cloudflare Pages **Direct Upload** project. GitHub pushes
-still do not deploy it. A manual, environment-approved deploy workflow now
-exists, and `npm run predeploy` fails closed, but neither has been executed
-against Cloudflare in this work. A push-only release still would not update the
-live site; the exact cause of any past deployment failure cannot be established
-without the Pages deployment history.
+**Release is not verified for real-user launch.** The v1.0.13 commit was pushed
+to `main` and Cloudflare Pages automatically deployed it to production. Health
+and read-only route checks passed, but remote migrations and full acceptance
+gates remain outstanding. A manual, environment-approved deploy workflow also
+exists, but it does not gate the connected Git integration.
 
 The registration/MFA hardening items from this audit have since been closed in
 source: owner verification and Turnstile now fail closed outside a local-only
@@ -65,10 +63,10 @@ environment-variable **names** are listed for configuration inventory only.
 |---|---|---|
 | Pages project | `wrangler.toml`: project `nilelink-stock`, output `./dist`, compatibility date `2026-06-02` | Pages output is built by Vite; Cloudflare project configuration still needs live verification. |
 | D1 bindings | Root binding `DB` names `nilelink-stock-production`; `env.preview` names `nilelink-stock-staging` | Binding names are repository evidence only; no remote connection was made. |
-| Deployment mode | `README.md` says the project is Direct Upload and GitHub pushes do not deploy; deployment is through the manual workflow or `npm run deploy -- --confirm <branch>` | A Git push alone cannot be treated as a release. The deploy script now refuses a dirty checkout and passes `--commit-hash` so the uploaded build is tied to an exact commit. |
+| Deployment mode | The manual workflow and `npm run deploy -- --confirm <branch>` use Direct Upload; the connected Pages project also automatically deploys pushes to `main` | Treat pushes to `main` as production deployments until Git integration is disabled or gated. Automatic deployment does not wait for the manual workflow's approval or release gates. |
 | Production branch | README says `main` must be configured as the Pages production branch | The actual Pages branch setting was not inspected. This checkout is `pos-supermarket-snapshot`, not `main`. |
 | CI | `.github/workflows/ci.yml` runs install, full dependency audit, TypeScript, ESLint, API/security tests, i18n coverage and source-key scan, migration checks, real-workerd HTTP, performance harnesses, release build, local Pages/D1 route verification, dist scan, and the full Playwright suite on push/PR | CI verifies code but does not deploy. Cloudflare state and authenticated release acceptance remain external gates. |
-| Release gate | `package.json` defines `predeploy` and `deploy`; `.github/workflows/deploy.yml` is manual, branch-restricted, environment-approved and requires a clean checkout with a recorded commit hash | A release is explicit. The predeploy gate reruns the mandatory local checks and the deploy workflow records the deployed commit; it has not been run against Cloudflare here. |
+| Release gate | `package.json` defines `predeploy` and `deploy`; `.github/workflows/deploy.yml` is manual, branch-restricted, environment-approved and requires a clean checkout with a recorded commit hash | The manual workflow's predeploy gate does not govern automatic Git deployments. Disable or gate the Pages Git integration before relying on this release workflow. |
 | SPA/functions routing | `functions/api/[[route]].ts` is the catch-all Pages API function. The G4 release process adds `public/_routes.json` to invoke Functions for `/api/*` only while static navigation uses the SPA fallback. | `release:build` verifies the generated route configuration and root `functions/` source. |
 
 ### Fresh release-build `dist` file inventory
@@ -179,7 +177,8 @@ not the SPA shell.
     "0035_pos_receipt_identity.sql",
     "0036_pos_auto_print_receipt.sql",
     "0037_atomic_stock_guard.sql",
-    "0038_normalize_legacy_tenant_currency.sql"
+    "0038_normalize_legacy_tenant_currency.sql",
+    "0039_pos_sale_stock_guard.sql"
   ],
   "spa": [
     { "path": "/", "status": 200 },

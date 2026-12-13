@@ -2,18 +2,24 @@
 
 ## Release mode and one-command deployment
 
-This project uses Cloudflare Pages **Direct Upload**. A GitHub push does not
-deploy it. Uploading or dragging only `dist/` in the dashboard is not a complete
+The deployment workflow in this repository uses Cloudflare Pages **Direct
+Upload**. However, the connected Pages project also has Git-based deployments
+enabled: pushing to `main` automatically deployed the v1.0.13 commit to
+production. Until that integration is disabled or explicitly controlled, treat
+every push to `main` as a production deployment. Git-based deployment does not
+wait for the manual workflow's environment approval or release gates.
+
+Uploading or dragging only `dist/` in the dashboard is not a complete
 deployment: Pages Functions are in the repository-root `functions/` directory,
-not inside `dist/`. Deploy from the project root so Wrangler packages the
-functions together with the static output.
+not inside `dist/`. Use the deployment workflow or Wrangler from the project
+root so Pages packages the functions together with the static output.
 
 The reviewed release path is the manual `Deploy to Cloudflare Pages` workflow in
 `.github/workflows/deploy.yml`. Dispatch it with branch `preview` or `main`.
 Configure the matching GitHub environment (`preview` or `production`) with
 required reviewers plus the Cloudflare account/API-token secrets. The workflow
 runs `predeploy` without secrets, then deploys with `--commit-hash` recorded.
-A GitHub push never triggers it.
+This workflow does not control or gate the connected Git integration.
 
 The local equivalent is:
 
@@ -57,7 +63,8 @@ Apply migrations in filename order, `0001_core.sql` through
 `0032_cashier_role.sql`, `0033_inventory_categories.sql`,
 `0034_supermarket_management.sql`, `0035_pos_receipt_identity.sql`, and
 `0036_pos_auto_print_receipt.sql`, `0037_atomic_stock_guard.sql`, and
-`0038_normalize_legacy_tenant_currency.sql`. The full ordered list is:
+`0038_normalize_legacy_tenant_currency.sql`, and
+`0039_pos_sale_stock_guard.sql`. The full ordered list is:
 
 ```text
 0001_core.sql
@@ -98,6 +105,7 @@ Apply migrations in filename order, `0001_core.sql` through
 0036_pos_auto_print_receipt.sql
 0037_atomic_stock_guard.sql
 0038_normalize_legacy_tenant_currency.sql
+0039_pos_sale_stock_guard.sql
 ```
 
 The release-route manifest in `docs/RELEASE-AUDIT.md` must match this list;
