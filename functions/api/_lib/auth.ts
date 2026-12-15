@@ -355,7 +355,15 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
   if (request.method === 'POST' && pathname === '/api/auth/reset-password') {
     const body = await readJson<{ token?: unknown; newPassword?: unknown }>(request);
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-    await enforceLoginRateLimit(db, `reset:${ip}`);
+    try {
+      await enforceLoginRateLimit(db, `reset:${ip}`);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      console.error('Password reset rate-limit failed', {
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
+      return json({ error: 'reset_rate_failed' }, 500);
+    }
 
     if (typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 256) {
       throw new HttpError(400, 'This reset link is invalid or has expired.');
