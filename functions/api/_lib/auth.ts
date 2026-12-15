@@ -360,10 +360,27 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
     if (typeof body.token !== 'string' || body.token.length < 16 || body.token.length > 256) {
       throw new HttpError(400, 'This reset link is invalid or has expired.');
     }
-    const tokenHash = await sha256(body.token);
-    const resetRow = await db.prepare(
-      `SELECT user_id AS userId, expires_at AS expiresAt FROM password_reset_tokens WHERE token_hash = ?`
-    ).bind(tokenHash).first<{ userId: string; expiresAt: string }>();
+    let tokenHash: string;
+    try {
+      tokenHash = await sha256(body.token);
+    } catch (error) {
+      console.error('Password reset token hashing failed', {
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
+      return json({ error: 'reset_hash_failed' }, 500);
+    }
+
+    let resetRow: { userId: string; expiresAt: string } | null;
+    try {
+      resetRow = await db.prepare(
+        `SELECT user_id AS userId, expires_at AS expiresAt FROM password_reset_tokens WHERE token_hash = ?`
+      ).bind(tokenHash).first<{ userId: string; expiresAt: string }>();
+    } catch (error) {
+      console.error('Password reset token lookup failed', {
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
+      return json({ error: 'reset_lookup_failed' }, 500);
+    }
 
     if (!resetRow) throw new HttpError(400, 'This reset link is invalid or has expired.');
     if (resetRow.expiresAt < new Date().toISOString()) {
