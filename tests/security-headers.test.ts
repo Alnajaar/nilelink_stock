@@ -23,6 +23,16 @@ test('permissions policy allows the shipped shift geolocation feature', () => {
   assert.match(policy, /usb=\(\)/);
 });
 
+test('static Content Security Policy permits required font and analytics requests', () => {
+  const headers = readFileSync('public/_headers', 'utf8');
+  const policy = headers.match(/^\s*Content-Security-Policy:\s*(.+)$/m)?.[1] ?? '';
+
+  assert.match(policy, /script-src[^;]*https:\/\/static\.cloudflareinsights\.com/);
+  assert.match(policy, /connect-src[^;]*https:\/\/fonts\.googleapis\.com/);
+  assert.match(policy, /connect-src[^;]*https:\/\/fonts\.gstatic\.com/);
+  assert.match(policy, /connect-src[^;]*https:\/\/static\.cloudflareinsights\.com/);
+});
+
 test('server-rendered verification pages carry the same security headers as JSON', () => {
   const headers = verificationHtmlHeaders();
   const jsonHeaders = json({ ok: true }).headers;
