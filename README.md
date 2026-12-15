@@ -23,11 +23,11 @@ GitHub Actions runs the dependency audit, API/security tests, TypeScript and ESL
 | `npm run build` | Build the production frontend |
 | `npm run preview` | Preview the production frontend |
 | `npm run lint` | Run the TypeScript check |
-| `npm test` | Run API and security tests |
+| `npm test` | Run API and security tests on the local Node test backend |
 | `npm run check:i18n` | Check English/Arabic key coverage |
 | `npm run check:missing-keys` | Find source keys with no translation |
 | `npm run check:migrations` | Re-apply every migration against populated data |
-| `npm run test:http:workerd` | Run the POS HTTP scenario on real workerd |
+| `npm run test:http:workerd` | Run the POS HTTP scenario on real workerd + D1; also required by `npm run predeploy` |
 | `npm run test:e2e` | Run the full Playwright suite |
 | `npm run perf:pos-till`, `npm run perf:inventory-scale`, `npm run perf:pos-dashboard` | Run POS performance gates |
 | `npm run release:build`, `npm run release:verify-local`, `npm run release:verify-url`, `npm run release:scan-dist` | Build and verify the exact release artifact |
