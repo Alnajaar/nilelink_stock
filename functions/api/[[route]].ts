@@ -1053,6 +1053,12 @@ async function routeRequest(context: {
       method: request.method,
       error: error instanceof Error ? error.message : 'Unknown error'
     });
+    if (url.pathname === '/api/auth/reset-password') {
+      return json({
+        error: 'request_failed',
+        resetError: error instanceof Error ? error.message : 'Unknown error'
+      }, 500);
+    }
     return json({ error: 'request_failed' }, 500);
   }
 }
