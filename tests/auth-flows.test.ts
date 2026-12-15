@@ -125,6 +125,28 @@ test('Password reset flow: forgot password, token generation, reset, and login w
       password: oldPassword
     });
     assert.equal(loginRes1.status, 200);
+    const sessionCookie = loginRes1.headers.get('set-cookie')?.split(';', 1)[0];
+    assert.ok(sessionCookie, 'login should set a session cookie');
+
+    const getPreferences = await call('/api/me/preferences', 'GET', undefined, sessionCookie);
+    assert.equal(getPreferences.status, 200);
+    assert.deepEqual((await getPreferences.json() as { preferences: unknown }).preferences, {
+      language: 'en',
+      numerals: 'latn',
+      calendar: 'gregory'
+    });
+
+    const putPreferences = await call('/api/me/preferences', 'PUT', {
+      language: 'ar',
+      numerals: 'arab',
+      calendar: 'islamic-umalqura'
+    }, sessionCookie);
+    assert.equal(putPreferences.status, 200);
+    assert.deepEqual((await putPreferences.json() as { preferences: unknown }).preferences, {
+      language: 'ar',
+      numerals: 'arab',
+      calendar: 'islamic-umalqura'
+    });
 
     // 2. Request forgot-password
     const forgotRes = await call('/api/auth/forgot-password', 'POST', {
@@ -167,6 +189,32 @@ test('Password reset flow: forgot password, token generation, reset, and login w
       newPassword: 'another-password-14'
     });
     assert.equal(reuseFail.status, 400);
+
+    const superAdminCredentials = await hashPassword('super-admin-current-password-14');
+    sqlite.prepare(`
+      INSERT INTO users (id, email, name, password_hash, password_salt, role, tenant_id, active, created_at, email_verified)
+      VALUES ('u-superadmin', 'superadmin@example.com', 'Platform Super Admin', ?, ?, 'platform_admin', NULL, 1, '2026-01-01', 1)
+    `).run(superAdminCredentials.hash, superAdminCredentials.salt);
+
+    const superAdminForgot = await call('/api/auth/forgot-password', 'POST', {
+      email: 'superadmin@example.com'
+    });
+    assert.equal(superAdminForgot.status, 200);
+    assert.ok(deliveredBody, 'super admin reset email should be sent');
+    const superAdminEmail = JSON.parse(deliveredBody) as { html: string };
+    const superAdminMatch = superAdminEmail.html.match(/reset-token=([^"&\s]+)/);
+    assert.ok(superAdminMatch, 'super admin reset email should contain reset token');
+    const superAdminToken = decodeURIComponent(superAdminMatch[1]);
+    const superAdminReset = await call('/api/auth/reset-password', 'POST', {
+      token: superAdminToken,
+      newPassword: 'super-admin-new-password-14'
+    });
+    assert.equal(superAdminReset.status, 200);
+    assert.equal(
+      sqlite.prepare('SELECT password_hash FROM users WHERE id = ?').get('u-superadmin')?.password_hash === superAdminCredentials.hash,
+      false,
+      'super admin password hash should change'
+    );
 
     env.RESEND_API_KEY = '';
     env.MAIL_FROM = '';

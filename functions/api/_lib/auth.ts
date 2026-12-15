@@ -132,6 +132,41 @@ function asSessionUser(row: StoredUser): AuthenticatedUser {
 
 export async function handleAuthRequest(request: Request, env: AuthEnv): Promise<Response | null> {
   const { pathname } = new URL(request.url);
+  if (pathname === '/api/me/preferences') {
+    const db = requireDatabase(env);
+    const user = await getSession(request, env);
+    if (!user) return json({ authenticated: false }, 401);
+
+    if (request.method === 'GET') {
+      const row = await db.prepare(
+        'SELECT language, numerals, calendar FROM users_cashier_role_base WHERE id = ?'
+      ).bind(user.id).first<{ language?: string; numerals?: string; calendar?: string }>();
+      return json({
+        preferences: {
+          language: row?.language === 'ar' ? 'ar' : 'en',
+          numerals: row?.numerals === 'arab' ? 'arab' : 'latn',
+          calendar: row?.calendar === 'islamic-umalqura' ? 'islamic-umalqura' : 'gregory'
+        }
+      });
+    }
+
+    if (request.method === 'PUT') {
+      requireSameOrigin(request);
+      const body = await readJson<{ language?: unknown; numerals?: unknown; calendar?: unknown }>(request);
+      const preferences = {
+        language: body.language === 'ar' ? 'ar' : 'en',
+        numerals: body.numerals === 'arab' ? 'arab' : 'latn',
+        calendar: body.calendar === 'islamic-umalqura' ? 'islamic-umalqura' : 'gregory'
+      };
+      await db.prepare(
+        'UPDATE users_cashier_role_base SET language = ?, numerals = ?, calendar = ? WHERE id = ?'
+      ).bind(preferences.language, preferences.numerals, preferences.calendar, user.id).run();
+      return json({ preferences });
+    }
+
+    throw new HttpError(405, 'method_not_allowed');
+  }
+
   if (!pathname.startsWith('/api/auth/')) return null;
 
   if (request.method === 'GET' && pathname === '/api/auth/config') {
@@ -342,7 +377,7 @@ export async function handleAuthRequest(request: Request, env: AuthEnv): Promise
 
     await db.batch([
       db.prepare(
-        'UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?'
+        'UPDATE users_cashier_role_base SET password_hash = ?, password_salt = ? WHERE id = ?'
       ).bind(credentials.hash, credentials.salt, resetRow.userId),
       db.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').bind(resetRow.userId),
       db.prepare(
